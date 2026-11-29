@@ -102,7 +102,7 @@ export const PartnerEarningsPortalView: React.FC<PartnerEarningsPortalViewProps>
       amountEGP: number;
       amountEUR: number;
       calculationNote: string;
-      payoutStatus: 'credited' | 'settled' | 'reversed';
+      payoutStatus: 'credited' | 'settled' | 'reversed' | 'pending_collection';
       allocationStatus: BookingFinancialAllocation['status'];
     }> = [];
 
@@ -370,10 +370,12 @@ export const PartnerEarningsPortalView: React.FC<PartnerEarningsPortalViewProps>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70">
                   {myPayoutRows.map((row) => {
+                    const isPendingCollection = row.payoutStatus === 'pending_collection';
                     const isReversed =
-                      row.payoutStatus === 'reversed' ||
-                      row.allocationStatus === 'refunded' ||
-                      row.amountEGP <= 0;
+                      !isPendingCollection &&
+                      (row.payoutStatus === 'reversed' ||
+                        row.allocationStatus === 'refunded' ||
+                        row.amountEGP <= 0);
                     return (
                       <tr key={row.id} className="hover:bg-slate-800/30 transition-colors">
                         <td className="py-3 px-4 font-mono text-cyan-300 font-bold whitespace-nowrap">
@@ -401,20 +403,33 @@ export const PartnerEarningsPortalView: React.FC<PartnerEarningsPortalViewProps>
                         </td>
                         <td
                           className={`py-3 px-4 font-mono tabular-nums font-bold whitespace-nowrap ${
-                            isReversed ? 'text-slate-500 line-through' : 'text-emerald-400'
+                            isReversed
+                              ? 'text-slate-500 line-through'
+                              : isPendingCollection
+                                ? 'text-amber-300'
+                                : 'text-emerald-400'
                           }`}
                         >
                           {row.amountEGP.toLocaleString('en-US')} ج.م
                         </td>
                         <td
                           className={`py-3 px-4 font-mono tabular-nums font-bold whitespace-nowrap ${
-                            isReversed ? 'text-slate-500 line-through' : 'text-cyan-300'
+                            isReversed
+                              ? 'text-slate-500 line-through'
+                              : isPendingCollection
+                                ? 'text-amber-300'
+                                : 'text-cyan-300'
                           }`}
                         >
                           €{row.amountEUR.toFixed(2)}
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
-                          {isReversed ? (
+                          {isPendingCollection ? (
+                            <span className="inline-flex items-center gap-1 text-amber-300 font-semibold">
+                              <Clock className="w-3.5 h-3.5" />
+                              معلق لحين التحصيل الكامل
+                            </span>
+                          ) : isReversed ? (
                             <span className="inline-flex items-center gap-1 text-rose-400 font-semibold">
                               <RotateCcw className="w-3.5 h-3.5" />
                               تم عكس القيد (ملغي)

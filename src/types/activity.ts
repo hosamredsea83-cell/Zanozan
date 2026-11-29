@@ -58,19 +58,24 @@ export type PrivateTripPricingType = 'total_group' | 'per_person_min' | 'custom_
 export interface PriceTier {
   adultEGP: number;
   adultEUR: number;
+  adultUSD?: number;
   childEGP: number;
   childEUR: number;
+  childUSD?: number;
   infantEGP: number; // often 0
   infantEUR: number;
-  
+  infantUSD?: number;
+
   // Private trip options
   privatePricingType: PrivateTripPricingType;
   privateTotalEGP?: number;
   privateTotalEUR?: number;
+  privateTotalUSD?: number;
   privateMaxPax?: number;
   privatePerPersonMinPax?: number;
   privatePerPersonEGP?: number;
   privatePerPersonEUR?: number;
+  privatePerPersonUSD?: number;
   customQuoteAvailable?: boolean;
 }
 
@@ -83,6 +88,7 @@ export interface SeasonalDiscount {
   discountType: 'percentage' | 'fixed_amount';
   valueEGP: number;
   valueEUR: number;
+  valueUSD?: number;
   appliesToEgyptian: boolean;
   appliesToForeigner: boolean;
 }
@@ -170,6 +176,10 @@ export interface ActivityInclusions {
     unitLabel?: string;
     priceEGP: number;
     priceEUR: number;
+    costEGP?: number;
+    costEUR?: number;
+    supplierProfileId?: string;
+    supplierName?: string;
   }[];
 }
 
@@ -269,10 +279,42 @@ export interface Activity {
   id: string;
   name: string;
   summary?: string;
-  translations: {
-    en: { name: string; description: string };
-    ru?: { name: string; description: string };
-    de?: { name: string; description: string };
+  highlights?: string[];
+  translations: Record<
+    string,
+    {
+      name?: string;
+      description?: string;
+      summary?: string;
+      highlights?: string[];
+      locationCity?: string;
+      locationSite?: string;
+    }
+  > & {
+    en: {
+      name: string;
+      description: string;
+      summary?: string;
+      highlights?: string[];
+      locationCity?: string;
+      locationSite?: string;
+    };
+    ru?: {
+      name: string;
+      description: string;
+      summary?: string;
+      highlights?: string[];
+      locationCity?: string;
+      locationSite?: string;
+    };
+    de?: {
+      name: string;
+      description: string;
+      summary?: string;
+      highlights?: string[];
+      locationCity?: string;
+      locationSite?: string;
+    };
   };
   description: string;
   categoryPath: string[]; // e.g. ["الأنشطة السياحية", "الأنشطة البحرية", "رحلات اليخوت", "يخوت خاصة"]
@@ -295,6 +337,7 @@ export interface Activity {
   supplierCustody?: SupplierCustodyMeta;
   media: ActivityMediaItem[];
   pricing: CustomerAudiencePricing;
+  preDiscountPricingBackup?: CustomerAudiencePricing;
   dynamicPricing?: {
     baseRate: {
       currency: 'EGP' | 'USD' | 'EUR';
@@ -306,6 +349,23 @@ export interface Activity {
   };
   selectedPricingProperties?: ActivitySelectedPricingProperty[];
   seasonalDiscounts: SeasonalDiscount[];
+  discountAppliedLock?: boolean;
+  discountAppliedMeta?: {
+    appliedAt: string;
+    mode: 'percentage' | 'fixed_price';
+  };
+  ageRanges?: {
+    adult: string;
+    child: string;
+    infant: string;
+  };
+  bookingAvailabilitySlots?: Array<{
+    date: string; // YYYY-MM-DD (start date when endDate is provided)
+    endDate?: string; // YYYY-MM-DD (optional end date for range bookings)
+    timeSlots: string[];
+    maxCapacity?: number;
+    showTimeToClient?: boolean;
+  }>;
   minPax: number;
   maxPax: number;
   slots: TimeSlotCapacity[];

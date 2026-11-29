@@ -16,8 +16,10 @@ import {
 import {
   Activity,
   ActivitySelectedPricingProperty,
+  CustomerAudiencePricing,
   DynamicPricingRuleType,
   DynamicPricingRuleEntry,
+  PriceTier,
   PricingPropertyItem,
   SeasonalDiscount
 } from '../../types/activity';
@@ -25,6 +27,35 @@ import {
   ACTIVITY_TERMINOLOGY,
   type EntityTerminologyConfig
 } from '../reference/creation/entityCreationTerminology';
+import { formatPricingPropertyAgeRange } from '../../utils/activityDisplayHelpers';
+
+export interface PricingEditorEntity {
+  id: string;
+  maxPax?: number;
+  ageRanges?: Activity['ageRanges'];
+  pricing?: CustomerAudiencePricing;
+  dynamicPricing?: Activity['dynamicPricing'];
+  selectedPricingProperties?: ActivitySelectedPricingProperty[];
+  seasonalDiscounts?: SeasonalDiscount[];
+}
+
+export type PricingEditorTerms = Pick<
+  EntityTerminologyConfig,
+  | 'pricingAgeTiersTitle'
+  | 'pricingAgeTiersCountLabel'
+  | 'pricingAgeTiersHint'
+  | 'pricingDynamicChipsTitle'
+>;
+
+const EMPTY_PRICE_TIER: PriceTier = {
+  adultEGP: 0,
+  adultEUR: 0,
+  childEGP: 0,
+  childEUR: 0,
+  infantEGP: 0,
+  infantEUR: 0,
+  privatePricingType: 'total_group'
+};
 
 export type BaseCurrency = 'EGP' | 'USD' | 'EUR';
 
@@ -151,24 +182,17 @@ const PRICING_CHIPS: ChipDefinition[] = [
     subtitle: 'سعر إجمالي للمجموعة وحد أقصى للأفراد',
     icon: <Crown className="w-3.5 h-3.5" />,
     accentClass: 'text-cyan-300 border-cyan-500/30 hover:border-cyan-400 hover:bg-cyan-950/40'
-  },
-  {
-    type: 'promo_discount',
-    label: 'إضافة خصم / عرض ترويجي',
-    subtitle: 'عرض موسمي أو كود خصم لفترة محددة',
-    icon: <Tag className="w-3.5 h-3.5" />,
-    accentClass: 'text-rose-300 border-rose-500/30 hover:border-rose-400 hover:bg-rose-950/40'
   }
 ];
 
-interface DynamicPricingRulesEditorProps {
-  formData: Activity;
-  setFormData: React.Dispatch<React.SetStateAction<Activity>>;
+interface DynamicPricingRulesEditorProps<T extends PricingEditorEntity> {
+  formData: T;
+  setFormData: React.Dispatch<React.SetStateAction<T>>;
   pricingProperties?: PricingPropertyItem[];
-  terms?: EntityTerminologyConfig;
+  terms?: PricingEditorTerms;
 }
 
-function hydrateInitialRules(activity: Activity): ActiveRuleState[] {
+function hydrateInitialRules(activity: PricingEditorEntity): ActiveRuleState[] {
   if (activity.dynamicPricing?.activeRules && activity.dynamicPricing.activeRules.length > 0) {
     return activity.dynamicPricing.activeRules
       .filter((r) => r.rule_type !== 'age_tiers')
@@ -207,73 +231,75 @@ function hydrateInitialRules(activity: Activity): ActiveRuleState[] {
   const p = activity.pricing;
   const adultEGP = p?.egyptianB2C?.adultEGP || 0;
 
-  if ((p?.egyptianB2C?.adultEGP ?? 0) > 0) {
-    rules.push({
-      id: 'rule-egyptian-init',
-      rule_type: 'egyptian_pricing',
-      isExpanded: false,
-      priority: 5,
-      config: {
-        currency: 'EGP',
-        adultPrice: p.egyptianB2C.adultEGP,
-        childPrice: p.egyptianB2C.childEGP || 0,
-        infantPrice: p.egyptianB2C.infantEGP || 0
-      }
-    });
-  }
+  if (p) {
+    if ((p.egyptianB2C?.adultEGP ?? 0) > 0) {
+      rules.push({
+        id: 'rule-egyptian-init',
+        rule_type: 'egyptian_pricing',
+        isExpanded: false,
+        priority: 5,
+        config: {
+          currency: 'EGP',
+          adultPrice: p.egyptianB2C.adultEGP,
+          childPrice: p.egyptianB2C.childEGP || 0,
+          infantPrice: p.egyptianB2C.infantEGP || 0
+        }
+      });
+    }
 
-  if ((p?.foreignerB2C?.adultEUR ?? 0) > 0) {
-    rules.push({
-      id: 'rule-foreign-init',
-      rule_type: 'foreigner_pricing',
-      isExpanded: false,
-      priority: 10,
-      config: {
-        currency: 'EUR',
-        adultPrice: p.foreignerB2C.adultEUR,
-        childPrice: p.foreignerB2C.childEUR || 0,
-        infantPrice: p.foreignerB2C.infantEUR || 0
-      }
-    });
-  }
+    if ((p.foreignerB2C?.adultEUR ?? 0) > 0) {
+      rules.push({
+        id: 'rule-foreign-init',
+        rule_type: 'foreigner_pricing',
+        isExpanded: false,
+        priority: 10,
+        config: {
+          currency: 'EUR',
+          adultPrice: p.foreignerB2C.adultEUR,
+          childPrice: p.foreignerB2C.childEUR || 0,
+          infantPrice: p.foreignerB2C.infantEUR || 0
+        }
+      });
+    }
 
-  if (
-    ((p?.egyptianB2B?.adultEGP ?? 0) > 0 && p.egyptianB2B.adultEGP !== adultEGP) ||
-    ((p?.foreignerB2B?.adultEUR ?? 0) > 0 && p.foreignerB2B.adultEUR !== (p?.foreignerB2C?.adultEUR ?? 0))
-  ) {
-    rules.push({
-      id: 'rule-b2b-init',
-      rule_type: 'b2b_rate',
-      isExpanded: false,
-      priority: 30,
-      config: {
-        strategy: 'fixed_price',
-        discountPercent: adultEGP > 0 ? Math.max(0, Math.round(((adultEGP - p.egyptianB2B.adultEGP) / adultEGP) * 100)) : 15,
-        adultPriceLocal: p.egyptianB2B.adultEGP,
-        childPriceLocal: p.egyptianB2B.childEGP || 0,
-        infantPriceLocal: p.egyptianB2B.infantEGP || 0,
-        adultPriceForeign: p.foreignerB2B?.adultEUR || Math.round((p.foreignerB2C?.adultEUR || 30) * 0.8),
-        childPriceForeign: p.foreignerB2B?.childEUR || 0,
-        infantPriceForeign: p.foreignerB2B?.infantEUR || 0
-      }
-    });
-  }
+    if (
+      ((p.egyptianB2B?.adultEGP ?? 0) > 0 && p.egyptianB2B.adultEGP !== adultEGP) ||
+      ((p.foreignerB2B?.adultEUR ?? 0) > 0 && p.foreignerB2B.adultEUR !== (p.foreignerB2C?.adultEUR ?? 0))
+    ) {
+      rules.push({
+        id: 'rule-b2b-init',
+        rule_type: 'b2b_rate',
+        isExpanded: false,
+        priority: 30,
+        config: {
+          strategy: 'fixed_price',
+          discountPercent: adultEGP > 0 ? Math.max(0, Math.round(((adultEGP - p.egyptianB2B.adultEGP) / adultEGP) * 100)) : 15,
+          adultPriceLocal: p.egyptianB2B.adultEGP,
+          childPriceLocal: p.egyptianB2B.childEGP || 0,
+          infantPriceLocal: p.egyptianB2B.infantEGP || 0,
+          adultPriceForeign: p.foreignerB2B?.adultEUR || Math.round((p.foreignerB2C?.adultEUR || 30) * 0.8),
+          childPriceForeign: p.foreignerB2B?.childEUR || 0,
+          infantPriceForeign: p.foreignerB2B?.infantEUR || 0
+        }
+      });
+    }
 
-  if ((p?.egyptianB2C?.privateTotalEGP ?? 0) > 0 || (p?.foreignerB2C?.privateTotalEUR ?? 0) > 0) {
-    rules.push({
-      id: 'rule-private-init',
-      rule_type: 'private_charter',
-      isExpanded: false,
-      priority: 40,
-      config: {
-        pricingType: p.egyptianB2C.privatePricingType === 'per_person_min' ? 'per_person_min' : 'total_group',
-        totalPriceLocal: p.egyptianB2C.privateTotalEGP || 0,
-        totalPriceForeign: p.foreignerB2C?.privateTotalEUR || 0,
-        maxPax: p.egyptianB2C.privateMaxPax ?? activity.maxPax ?? 10,
-        perPersonMinPax: p.egyptianB2C.privatePerPersonMinPax || 4,
-        perPersonPriceLocal: p.egyptianB2C.privatePerPersonEGP || adultEGP
-      }
-    });
+    if ((p.egyptianB2C?.privateTotalEGP ?? 0) > 0 || (p.foreignerB2C?.privateTotalEUR ?? 0) > 0) {
+      rules.push({
+        id: 'rule-private-init',
+        rule_type: 'private_charter',
+        isExpanded: false,
+        priority: 40,
+        config: {
+          pricingType: p.egyptianB2C.privatePricingType === 'per_person_min' ? 'per_person_min' : 'total_group',
+          totalPriceLocal: p.egyptianB2C.privateTotalEGP || 0,
+          totalPriceForeign: p.foreignerB2C?.privateTotalEUR || 0,
+          maxPax: p.egyptianB2C.privateMaxPax ?? activity.maxPax ?? 10,
+          perPersonMinPax: p.egyptianB2C.privatePerPersonMinPax || 4,
+          perPersonPriceLocal: p.egyptianB2C.privatePerPersonEGP || adultEGP
+        }
+      });
+    }
   }
 
   if (activity.seasonalDiscounts && activity.seasonalDiscounts.length > 0) {
@@ -298,12 +324,12 @@ function hydrateInitialRules(activity: Activity): ActiveRuleState[] {
   return rules;
 }
 
-export const DynamicPricingRulesEditor: React.FC<DynamicPricingRulesEditorProps> = ({
+export function DynamicPricingRulesEditor<T extends PricingEditorEntity>({
   formData,
   setFormData,
   pricingProperties = [],
   terms = ACTIVITY_TERMINOLOGY
-}) => {
+}: DynamicPricingRulesEditorProps<T>) {
   const activePricingProps = pricingProperties.filter((p) => p.isActive);
   const selectedProps = formData.selectedPricingProperties ?? [];
   const selectedAdultProp = selectedProps.find((p) => p.category === 'adult');
@@ -344,10 +370,27 @@ export const DynamicPricingRulesEditor: React.FC<DynamicPricingRulesEditorProps>
       nextSelected = [...selectedProps, snapshot];
     }
 
-    setFormData((prev) => ({
-      ...prev,
-      selectedPricingProperties: nextSelected
-    }));
+    setFormData((prev) => {
+      const nextAdultProp = nextSelected.find((s) => s.category === 'adult');
+      const nextChildProp = nextSelected.find((s) => s.category === 'child');
+      const nextInfantProp = nextSelected.find((s) => s.category === 'infant');
+
+      return {
+        ...prev,
+        selectedPricingProperties: nextSelected,
+        ageRanges: {
+          adult: nextAdultProp
+            ? formatPricingPropertyAgeRange(nextAdultProp) || prev.ageRanges?.adult || '12+ سنة'
+            : prev.ageRanges?.adult || '12+ سنة',
+          child: nextChildProp
+            ? formatPricingPropertyAgeRange(nextChildProp) || prev.ageRanges?.child || '2 – 11 سنة'
+            : prev.ageRanges?.child || '2 – 11 سنة',
+          infant: nextInfantProp
+            ? formatPricingPropertyAgeRange(nextInfantProp) || prev.ageRanges?.infant || 'أقل من سنتين'
+            : prev.ageRanges?.infant || 'أقل من سنتين'
+        }
+      };
+    });
   };
 
   useEffect(() => {
@@ -509,35 +552,40 @@ export const DynamicPricingRulesEditor: React.FC<DynamicPricingRulesEditorProps>
         activeRules: cleanPayload
       },
       pricing: {
-        ...prev.pricing,
+        ...(prev.pricing || {
+          egyptianB2C: { ...EMPTY_PRICE_TIER },
+          foreignerB2C: { ...EMPTY_PRICE_TIER },
+          egyptianB2B: { ...EMPTY_PRICE_TIER },
+          foreignerB2B: { ...EMPTY_PRICE_TIER }
+        }),
         egyptianB2C: {
-          ...prev.pricing.egyptianB2C,
+          ...(prev.pricing?.egyptianB2C || EMPTY_PRICE_TIER),
           adultEGP: effectiveAdultLocal,
           childEGP: childLocal,
           infantEGP: infantLocal,
           privatePricingType: privateRule?.config.pricingType ?? 'total_group',
           privateTotalEGP: privateRule ? privateRule.config.totalPriceLocal : 0,
-          privateMaxPax: privateRule ? privateRule.config.maxPax : prev.maxPax,
+          privateMaxPax: privateRule ? privateRule.config.maxPax : (prev.maxPax ?? 10),
           privatePerPersonMinPax: privateRule?.config.perPersonMinPax,
           privatePerPersonEGP: privateRule?.config.perPersonPriceLocal
         },
         foreignerB2C: {
-          ...prev.pricing.foreignerB2C,
+          ...(prev.pricing?.foreignerB2C || EMPTY_PRICE_TIER),
           adultEUR: foreignAdult,
           childEUR: childForeign,
           infantEUR: infantForeign,
           privatePricingType: privateRule?.config.pricingType ?? 'total_group',
           privateTotalEUR: privateRule ? privateRule.config.totalPriceForeign : 0,
-          privateMaxPax: privateRule ? privateRule.config.maxPax : prev.maxPax
+          privateMaxPax: privateRule ? privateRule.config.maxPax : (prev.maxPax ?? 10)
         },
         egyptianB2B: {
-          ...prev.pricing.egyptianB2B,
+          ...(prev.pricing?.egyptianB2B || EMPTY_PRICE_TIER),
           adultEGP: b2bAdultLocal,
           childEGP: b2bChildLocal,
           infantEGP: b2bInfantLocal
         },
         foreignerB2B: {
-          ...prev.pricing.foreignerB2B,
+          ...(prev.pricing?.foreignerB2B || EMPTY_PRICE_TIER),
           adultEUR: b2bAdultForeign,
           childEUR: b2bChildForeign,
           infantEUR: b2bInfantForeign
@@ -781,7 +829,7 @@ export const DynamicPricingRulesEditor: React.FC<DynamicPricingRulesEditorProps>
             <span>{terms.pricingDynamicChipsTitle}</span>
           </span>
           <span className="text-[10px] font-mono text-slate-400">
-            {activeRules.length} / {PRICING_CHIPS.length} مفعّلة
+            {activeRules.filter((r) => PRICING_CHIPS.some((c) => c.type === r.rule_type)).length} / {PRICING_CHIPS.length} مفعّلة
           </span>
         </div>
 

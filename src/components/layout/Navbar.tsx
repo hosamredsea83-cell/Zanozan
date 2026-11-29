@@ -15,11 +15,12 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import { NavigationItemKey } from './Sidebar';
-import { AppUser } from '../../types/auth';
+import { AppUser, isDriverOrEquipmentOwnerRole } from '../../types/auth';
 
 interface NavbarProps {
   currentNavKey: NavigationItemKey;
   onSelectNav?: (key: NavigationItemKey) => void;
+  onQuickAddPartnerAsset?: () => void;
   onToggleMobileSidebar: () => void;
   onNewActivity: () => void;
   onOpenSpecGuide?: () => void;
@@ -42,6 +43,7 @@ interface NavbarProps {
 export const Navbar: React.FC<NavbarProps> = ({
   currentNavKey,
   onSelectNav,
+  onQuickAddPartnerAsset,
   onToggleMobileSidebar,
   onNewActivity,
   onOpenBookingsQueue,
@@ -60,14 +62,17 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenAuthModal
 }) => {
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
+  const isDriverOrEquipmentPartner = isDriverOrEquipmentOwnerRole(currentUser);
   const getBreadcrumbs = (key: NavigationItemKey) => {
     switch (key) {
       case 'dashboard':
         return ['الرئيسية', 'لوحة التحكم العامة'];
+      case 'additions_hub':
+        return ['الرئيسية', 'الإضافات'];
       case 'customer_storefront':
         return ['الجمهور والحجز المباشر', 'بوابة العميل والمتجر'];
       case 'unified_reference':
-        return ['البيانات المرجعية', 'المرجع الموحد'];
+        return ['الإعدادات', 'المرجع الموحد'];
       case 'activity_add':
         return ['إدارة نشاط', 'إضافة نشاط'];
       case 'activity_collections':
@@ -81,9 +86,9 @@ export const Navbar: React.FC<NavbarProps> = ({
       case 'activity_discounts':
         return ['إدارة نشاط', 'التخفيضات والأسعار'];
       case 'activity_pricing_properties':
-        return ['إدارة نشاط', 'خصائص السعر'];
+        return ['الإعدادات', 'خصائص السعر'];
       case 'pricing_tool':
-        return ['الرئيسية', 'أداة التسعير'];
+        return ['الإعدادات', 'إدارة التسعير'];
       case 'activity_favorites':
         return ['الرئيسية', 'المفضلة'];
       case 'activity_equipment':
@@ -96,7 +101,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         return ['إدارة المعدات', 'تقويم الإشغال والصيانة'];
       case 'activity_equipment_partners':
       case 'person_profiles':
-        return ['الملفات الشخصية والموردين', 'إدارة الملفات والحسابات المشتركة'];
+        return ['الإعدادات', 'الملفات الشخصية والموردين'];
       case 'logistics_manage':
         return ['إدارة اللوجستيات', 'سجل وإدارة وسائل النقل'];
       case 'logistics_add':
@@ -113,6 +118,10 @@ export const Navbar: React.FC<NavbarProps> = ({
         return ['المعاملات المالية', 'التحصيل اليدوي والتسويات'];
       case 'operational_costs':
         return ['المعاملات المالية', 'التكلفة التشغيلية'];
+      case 'operational_costs_summary':
+        return ['المعاملات المالية', 'التكلفة التشغيلية', 'حساب مجمل التكاليف بعد الرحلة / النشاط'];
+      case 'trip_cost_records':
+        return ['المعاملات المالية', 'سجل الرحلات والتكاليف والأرباح'];
       case 'trip_add':
         return ['إدارة الرحلات', 'إنشاء رحلة'];
       case 'compare_activities':
@@ -125,6 +134,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         return ['إدارة الحجوزات', 'حجوزات الأنشطة'];
       case 'bookings_trips':
         return ['إدارة الحجوزات', 'حجوزات الرحلات'];
+      case 'booking_availability':
+        return ['إدارة الحجوزات', 'إضافة مواعيد الحجز'];
       case 'bookings_in_trip_requests':
         return ['إدارة الحجوزات', 'طلبات أثناء الرحلة أو النشاط'];
       case 'performance_approvals':
@@ -134,15 +145,32 @@ export const Navbar: React.FC<NavbarProps> = ({
       case 'platform_audit_logs':
         return ['الرقابة والحوكمة', 'إدارة السجلات بالمنصة'];
       case 'user_management':
-        return ['الرقابة والحوكمة', 'إدارة المستخدمين والصلاحيات'];
+        return ['إدارة المستخدمين', 'إدارة المستخدمين والصلاحيات'];
+      case 'user_add':
+        return ['إدارة المستخدمين', 'إضافة مستخدم'];
+      case 'user_permissions':
+        return ['إدارة المستخدمين', 'صلاحيات المستخدمين'];
       case 'owner_theme_studio':
         return ['تخصيص المظهر', 'القوالب والألوان والخطوط'];
+      case 'partner_portal_home':
+        return ['بوابة الشريك', 'الرئيسية'];
+      case 'partner_portal_requests':
+        return ['بوابة الشريك', 'الطلبات المتوفرة'];
+      case 'partner_portal_wallet':
+        return ['بوابة الشريك', 'المحفظة'];
+      case 'partner_portal_profile':
+        return ['الإدارة', 'الملف الشخصي'];
+      case 'partner_portal_assets':
+        return ['الإدارة', 'وسيلة التنقل (السيارة / المعدة)'];
+      case 'partner_portal_documents':
+        return ['الإدارة', 'المستندات'];
     }
   };
 
   const getParentNavKey = (key: NavigationItemKey): NavigationItemKey => {
     switch (key) {
       case 'dashboard':
+      case 'additions_hub':
       case 'activity_favorites':
       case 'pricing_tool':
         return 'dashboard';
@@ -176,6 +204,10 @@ export const Navbar: React.FC<NavbarProps> = ({
       case 'finance_cashier':
       case 'operational_costs':
         return 'finance_wallets';
+      case 'operational_costs_summary':
+        return 'operational_costs';
+      case 'trip_cost_records':
+        return 'operational_costs_summary';
       case 'trip_add':
         return 'trip_add';
       case 'compare_activities':
@@ -184,6 +216,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         return 'compare_activities';
       case 'bookings_activities':
       case 'bookings_trips':
+      case 'booking_availability':
       case 'bookings_in_trip_requests':
         return 'bookings_activities';
       case 'performance_approvals':
@@ -193,9 +226,18 @@ export const Navbar: React.FC<NavbarProps> = ({
       case 'platform_audit_logs':
         return 'platform_audit_logs';
       case 'user_management':
-        return 'user_management';
+      case 'user_add':
+      case 'user_permissions':
+        return 'user_add';
       case 'owner_theme_studio':
         return 'owner_theme_studio';
+      case 'partner_portal_home':
+      case 'partner_portal_requests':
+      case 'partner_portal_wallet':
+      case 'partner_portal_profile':
+      case 'partner_portal_assets':
+      case 'partner_portal_documents':
+        return 'partner_portal_home';
     }
   };
 
@@ -258,7 +300,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* Left side actions */}
           <div className="flex items-center gap-2 sm:gap-2.5">
-            {onSelectNav && (
+            {onSelectNav && !isDriverOrEquipmentPartner && (
               <>
                 <button
                   type="button"
@@ -293,27 +335,27 @@ export const Navbar: React.FC<NavbarProps> = ({
               <button
                 type="button"
                 onClick={onOpenAuthModal}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   isAuthenticatedSession
                     ? 'bg-emerald-950/50 border-emerald-700/50 text-emerald-300 hover:bg-emerald-900/50'
                     : !adminConfigured
                       ? 'bg-amber-950/60 border-amber-600/50 text-amber-300 hover:bg-amber-900/60'
-                      : 'bg-slate-900 border-slate-800 text-slate-300 hover:text-white'
+                      : 'bg-slate-900 border-slate-700 text-slate-200 hover:text-white hover:border-cyan-500/50'
                 }`}
-                title="الدخول الفعلي وتأمين حساب الإدارة"
+                title="صفحة تسجيل الدخول واشتراك التخصصات"
               >
                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                <span className="hidden lg:inline">
+                <span className="hidden sm:inline">
                   {isAuthenticatedSession
                     ? 'جلسة موثقة'
                     : !adminConfigured
-                      ? 'تأمين / دخول'
-                      : 'دخول'}
+                      ? 'تسجيل الدخول / تأمين'
+                      : 'تسجيل الدخول'}
                 </span>
               </button>
             )}
 
-            {onOpenBookingsQueue && (
+            {onOpenBookingsQueue && !isDriverOrEquipmentPartner && (
               <button
                 onClick={onOpenBookingsQueue}
                 className="relative flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-white border border-slate-800 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
@@ -427,13 +469,30 @@ export const Navbar: React.FC<NavbarProps> = ({
               </div>
             )}
 
-            <button
-              onClick={onNewActivity}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-cyan-600 hover:bg-cyan-500 rounded-lg shadow-sm transition-colors whitespace-nowrap"
-            >
-              <PlusCircle className="w-4 h-4" />
-              <span>+ نشاط جديد</span>
-            </button>
+            {isDriverOrEquipmentPartner ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onQuickAddPartnerAsset) {
+                    onQuickAddPartnerAsset();
+                  } else {
+                    onSelectNav?.('partner_portal_assets');
+                  }
+                }}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-cyan-600 hover:bg-cyan-500 rounded-lg shadow-sm transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <PlusCircle className="w-4 h-4" />
+                <span>+ إضافة وسيلة أخرى</span>
+              </button>
+            ) : (
+              <button
+                onClick={onNewActivity}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-cyan-600 hover:bg-cyan-500 rounded-lg shadow-sm transition-colors whitespace-nowrap"
+              >
+                <PlusCircle className="w-4 h-4" />
+                <span>+ نشاط جديد</span>
+              </button>
+            )}
           </div>
         </div>
       </div>

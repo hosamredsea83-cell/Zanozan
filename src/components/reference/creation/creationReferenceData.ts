@@ -1,5 +1,5 @@
 import type { Waypoint } from '../../../types/activity';
-import type { Asset } from '../../MediaUploadSection';
+import type { Asset } from '../../shared';
 import type { EntityTerminologyConfig } from './entityCreationTerminology';
 
 export interface RegisteredOwnerItem {

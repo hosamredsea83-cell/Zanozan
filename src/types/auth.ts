@@ -32,6 +32,7 @@ export interface AppUser {
   initials: string;
   avatarInitials: string;
   nationality?: string;
+  preferredLanguage?: 'en' | 'de' | 'ru' | string;
   customerScope?: 'platform' | 'company';
   registeredCompanyId?: string;
   registeredCompanyName?: string;
@@ -98,10 +99,17 @@ export function resolveUserRoleKey(user?: AppUser | null): UserRoleKey {
 }
 
 const DRIVER_ALLOWED_KEYS = new Set<string>([
+  'partner_portal_home',
+  'partner_portal_requests',
+  'partner_portal_wallet',
+  'partner_portal_profile',
+  'partner_portal_assets',
+  'partner_portal_documents',
   'driver_portal',
   'partner_earnings',
   'logistics_transfers',
   'logistics_manage',
+  'logistics_add',
   'bookings_in_trip_requests',
   'finance_wallets',
   'finance_cashier',
@@ -135,6 +143,7 @@ const DELEGATE_ALLOWED_KEYS = new Set<string>([
 
 const EMPLOYEE_ALLOWED_KEYS = new Set<string>([
   'dashboard',
+  'additions_hub',
   'customer_storefront',
   'activity_manage',
   'activity_marketplace',
@@ -144,13 +153,21 @@ const EMPLOYEE_ALLOWED_KEYS = new Set<string>([
   'compare_activities',
   'bookings_activities',
   'bookings_trips',
+  'booking_availability',
   'bookings_in_trip_requests',
+  'trip_cost_records',
   'partner_earnings',
   'finance_wallets',
   'finance_cashier'
 ]);
 
 const EQUIPMENT_OWNER_ALLOWED_KEYS = new Set<string>([
+  'partner_portal_home',
+  'partner_portal_requests',
+  'partner_portal_wallet',
+  'partner_portal_profile',
+  'partner_portal_assets',
+  'partner_portal_documents',
   'dashboard',
   'activity_equipment',
   'activity_equipment_add',
@@ -167,8 +184,15 @@ const SUBSCRIBER_RESTRICTED_KEYS = new Set<string>([
   'platform_audit_logs',
   'pricing_tool',
   'performance_approvals',
-  'user_management'
+  'user_management',
+  'user_add',
+  'user_permissions'
 ]);
+
+export function isDriverOrEquipmentOwnerRole(user?: AppUser | null): boolean {
+  const rk = resolveUserRoleKey(user);
+  return rk === 'driver' || rk === 'equipment_owner';
+}
 
 export function canUserAccessNavKey(
   user: AppUser | undefined,

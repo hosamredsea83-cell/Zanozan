@@ -33,7 +33,11 @@ import type {
   RegisteredSupplierRecord,
   SupplierPricingJournalEntry
 } from '../../types/supplierJournal';
-import type { ActivityCostProfile, OperationalCostLineItem } from '../../types/operationalCost';
+import type {
+  ActivityCostProfile,
+  CostEntityType,
+  OperationalCostLineItem
+} from '../../types/operationalCost';
 import type { PersonProfile } from '../../types/personProfile';
 import type { PlatformPricingSettings } from '../pricing/PricingToolManager';
 
@@ -41,6 +45,7 @@ interface TripEditorProps {
   trip: TripRecord;
   onSave: (updatedTrip: TripRecord) => void | Promise<void>;
   onCancel: () => void;
+  onCreateNew?: () => void;
   currentUser?: AppUser;
   equipments?: EquipmentItem[];
   equipmentTypes?: EquipmentTypeDefinition[];
@@ -107,6 +112,7 @@ interface TripEditorProps {
     entityName: string;
     computedItems: Array<{ item: OperationalCostLineItem; impactEGP: number }>;
   }) => Promise<number>;
+  onOpenOperationalCosts?: (entityType: CostEntityType, entityId: string) => void;
 }
 
 // Extension point for future Trip-only Editor customizations without affecting Activities
@@ -116,6 +122,7 @@ export const TripEditor: React.FC<TripEditorProps> = ({
   trip,
   onSave,
   onCancel,
+  onCreateNew,
   currentUser,
   equipments = [],
   equipmentTypes = [],
@@ -153,7 +160,8 @@ export const TripEditor: React.FC<TripEditorProps> = ({
   personProfiles = [],
   platformPricingSettings,
   onSaveCostProfile,
-  onSyncCostItemsToLedger
+  onSyncCostItemsToLedger,
+  onOpenOperationalCosts
 }) => {
   return (
     <CreationReferenceEditor
@@ -167,6 +175,7 @@ export const TripEditor: React.FC<TripEditorProps> = ({
         });
       }}
       onCancel={onCancel}
+      onCreateNew={onCreateNew}
       currentUser={currentUser}
       equipments={equipments}
       equipmentTypes={equipmentTypes}
@@ -205,6 +214,7 @@ export const TripEditor: React.FC<TripEditorProps> = ({
       platformPricingSettings={platformPricingSettings}
       onSaveCostProfile={onSaveCostProfile}
       onSyncCostItemsToLedger={onSyncCostItemsToLedger}
+      onOpenOperationalCosts={onOpenOperationalCosts}
     />
   );
 };

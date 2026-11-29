@@ -22,7 +22,6 @@ import {
   Layers,
   Search,
   X,
-  Languages,
   Clock,
   Database,
   Trash2,
@@ -30,8 +29,7 @@ import {
   BookOpen,
   UserCheck,
   Coins,
-  TrendingUp,
-  AlertTriangle
+  ExternalLink
 } from 'lucide-react';
 import {
   Activity,
@@ -77,7 +75,11 @@ import {
   StoredStatusOption
 } from './creationReferenceData';
 import { MultiLevelCategoryDropdown } from '../../activities/MultiLevelCategoryDropdown';
-import { MediaUploadSection, Asset } from '../../MediaUploadSection';
+import {
+  SharedBilingualNameDescBlock,
+  StandardMediaUploader,
+  type Asset
+} from '../../shared';
 import { ReferenceSelectWithAdd } from '../../shared/ReferenceSelectWithAdd';
 import { INITIAL_COLLECTIONS, ActivityCollection } from '../../activities/CollectionsManager';
 import { ActivityEquipmentSelector } from '../../activities/ActivityEquipmentSelector';
@@ -86,21 +88,12 @@ import { ActivityPaidAddonsEditor } from '../../activities/ActivityPaidAddonsEdi
 import { resolveCategoryCompatibility } from '../../../utils/masterReferenceResolver';
 import type { PersonProfile } from '../../../types/personProfile';
 import {
-  type CostCalculationMethod,
-  type CostCategory,
-  type CostCurrency,
-  type CostScope,
-  type EconomicsSegmentKey,
+  type ActivityCostProfile,
+  type DepositSettlementMode,
   type OperationalCostLineItem,
-  COST_METHOD_LABELS,
-  ECONOMICS_SEGMENT_LABELS,
-  computeLineItemCostEGP,
-  computeProductEconomics
+  formatCostProfileDateRange
 } from '../../../types/operationalCost';
-import {
-  DEFAULT_PLATFORM_PRICING_SETTINGS,
-  type PlatformPricingSettings
-} from '../../pricing/PricingToolManager';
+import type { PlatformPricingSettings } from '../../pricing/PricingToolManager';
 import {
   ACTIVITY_TERMINOLOGY,
   type EntityCreationOverrides,
@@ -240,8 +233,14 @@ export interface CreationReferenceTwoColumnViewProps {
   setDraftEurRate?: React.Dispatch<React.SetStateAction<number>>;
   draftExpectedPax?: number;
   setDraftExpectedPax?: React.Dispatch<React.SetStateAction<number>>;
+  draftDepositSettlementMode?: DepositSettlementMode;
+  setDraftDepositSettlementMode?: React.Dispatch<React.SetStateAction<DepositSettlementMode>>;
   personProfiles?: PersonProfile[];
   platformPricingSettings?: PlatformPricingSettings;
+  linkedCostProfile?: ActivityCostProfile | null;
+  linkedCostProfiles?: ActivityCostProfile[];
+  onOpenOperationalCosts?: () => void;
+  onDirectOpenOperationalCosts?: () => void;
 }
 
 export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumnViewProps> = ({
@@ -335,20 +334,17 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
   onCreateCountryRef,
   onCreateCityRef,
   onCreateMeetingPointRef,
-  draftCostItems,
-  setDraftCostItems,
-  draftEurRate = 52,
-  setDraftEurRate,
-  draftExpectedPax = 4,
-  setDraftExpectedPax,
   personProfiles = [],
-  platformPricingSettings = DEFAULT_PLATFORM_PRICING_SETTINGS
+  linkedCostProfile = null,
+  linkedCostProfiles,
+  onOpenOperationalCosts,
+  onDirectOpenOperationalCosts
 }) => {
   const hiddenSections = overrides?.hiddenSections || [];
-  const [econSegment, setEconSegment] = useState<EconomicsSegmentKey>('egyptianB2C');
-  const [showCostPanel, setShowCostPanel] = useState(true);
-
-  const [chargeTax, setChargeTax] = useState(!isNewActivity);
+  const resolvedCostProfiles = React.useMemo(() => {
+    if (linkedCostProfiles && linkedCostProfiles.length > 0) return linkedCostProfiles;
+    return linkedCostProfile ? [linkedCostProfile] : [];
+  }, [linkedCostProfiles, linkedCostProfile]);
   const [inventoryTracked, setInventoryTracked] = useState(!isNewActivity);
   const [skuCode, setSkuCode] = useState(
     isNewActivity ? '' : formData.id ? `${terms.skuPrefix}-${formData.id.toUpperCase().slice(0, 8)}` : ''
@@ -356,6 +352,39 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
   const [barcode, setBarcode] = useState('');
   const [sellWhenOutOfStock, setSellWhenOutOfStock] = useState(false);
   const [activityType, setActivityType] = useState(formData.tripNature || '');
+  const [newHighlightInput, setNewHighlightInput] = useState('');
+
+  const handleAddHighlightItem = (rawValue?: string) => {
+    const clean = (rawValue ?? newHighlightInput).trim();
+    if (!clean) return;
+    setFormData((prev) => {
+      const existing = prev.highlights || [];
+      if (existing.some((h) => h.trim().toLowerCase() === clean.toLowerCase())) {
+        return prev;
+      }
+      return {
+        ...prev,
+        highlights: [...existing, clean]
+      };
+    });
+    if (rawValue === undefined) {
+      setNewHighlightInput('');
+    }
+  };
+
+  const handleUpdateHighlightItem = (idx: number, val: string) => {
+    setFormData((prev) => ({
+      ...prev,
+      highlights: (prev.highlights || []).map((h, i) => (i === idx ? val : h))
+    }));
+  };
+
+  const handleRemoveHighlightItem = (idx: number) => {
+    setFormData((prev) => ({
+      ...prev,
+      highlights: (prev.highlights || []).filter((_, i) => i !== idx)
+    }));
+  };
 
   // Collections Multi-Select State — Strictly ONLY collections added by the owner
   const targetOwnerId = formData.owner?.id || currentUser?.id;
@@ -822,275 +851,121 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
     notifyDbSuccess(`✓ تم تحديد "${spec.label}" داخل مجموعة "${targetTitle}"`);
   };
 
-  const [isInstantTranslating, setIsInstantTranslating] = useState(false);
-  const [translateDirection, setTranslateDirection] = useState<'ar_to_en' | 'en_to_ar'>('ar_to_en');
-  const clientTranslationCacheRef = React.useRef<Map<string, string>>(new Map());
-
-  const showTranslateFeedback = (type: 'success' | 'error', message: string) => {
-    notifyDbSuccess(type === 'success' ? message : `⚠️ ${message}`);
-  };
-
-  const handleInstantTranslate = async () => {
-    const arName = formData.name.trim();
-    const arDesc = formData.description.trim();
-    const enName = formData.translations?.en?.name?.trim() || '';
-    const enDesc = formData.translations?.en?.description?.trim() || '';
-
-    const isArToEn = translateDirection === 'ar_to_en';
-    const sourceLang: 'ar' | 'en' = isArToEn ? 'ar' : 'en';
-    const targetLang: 'ar' | 'en' = isArToEn ? 'en' : 'ar';
-
-    const items: Array<{ key: 'name' | 'description'; text: string }> = [];
-    if (isArToEn) {
-      if (arName) items.push({ key: 'name', text: arName });
-      if (arDesc) items.push({ key: 'description', text: arDesc });
-      if (items.length === 0) {
-        showTranslateFeedback(
-          'error',
-          'يرجى كتابة الاسم أو الوصف بالعربية أولاً للترجمة إلى الإنجليزية'
-        );
-        return;
-      }
-    } else {
-      if (enName) items.push({ key: 'name', text: enName });
-      if (enDesc) items.push({ key: 'description', text: enDesc });
-      if (items.length === 0) {
-        showTranslateFeedback(
-          'error',
-          'يرجى كتابة الاسم أو الوصف بالإنجليزية أولاً للترجمة إلى العربية'
-        );
-        return;
-      }
-    }
-
-    const cache = clientTranslationCacheRef.current;
-    const resolvedMap: Record<string, string> = {};
-    const uncachedItems: Array<{ key: 'name' | 'description'; text: string }> = [];
-
-    for (const item of items) {
-      const cacheKey = `${sourceLang}:${targetLang}:${item.text}`;
-      const cached = cache.get(cacheKey);
-      if (cached) {
-        resolvedMap[item.key] = cached;
-      } else {
-        uncachedItems.push(item);
-      }
-    }
-
-    const applyTranslations = (map: Record<string, string>) => {
-      if (isArToEn) {
-        setFormData((prev) => ({
-          ...prev,
-          translations: {
-            ...prev.translations,
-            en: {
-              ...prev.translations?.en,
-              name: map.name?.trim() || prev.translations?.en?.name || '',
-              description: map.description?.trim() || prev.translations?.en?.description || ''
-            }
-          }
-        }));
-        showTranslateFeedback('success', '✓ تمت الترجمة الفورية للاسم والوصف إلى الإنجليزية بدقة');
-      } else {
-        setFormData((prev) => ({
-          ...prev,
-          name: map.name?.trim() || prev.name,
-          description: map.description?.trim() || prev.description
-        }));
-        showTranslateFeedback('success', '✓ تمت الترجمة الفورية للاسم والوصف إلى العربية بدقة');
-      }
-    };
-
-    if (uncachedItems.length === 0) {
-      applyTranslations(resolvedMap);
-      return;
-    }
-
-    setIsInstantTranslating(true);
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 9000);
-
-    try {
-      const response = await fetch('/api/translate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({ items: uncachedItems, sourceLang, targetLang })
-      });
-
-      const rawBody = await response.text();
-      let data: { translations?: Record<string, string>; error?: string } = {};
-      if (rawBody) {
-        try {
-          data = JSON.parse(rawBody) as {
-            translations?: Record<string, string>;
-            error?: string;
-          };
-        } catch {
-          throw new Error(`استجابة غير صالحة من خادم الترجمة (${response.status})`);
-        }
-      }
-
-      if (!response.ok || !data.translations) {
-        throw new Error(data.error || `تعذرت الترجمة الفورية حالياً (${response.status})`);
-      }
-
-      for (const item of uncachedItems) {
-        const translated = data.translations[item.key]?.trim();
-        if (translated) {
-          resolvedMap[item.key] = translated;
-          if (cache.size >= 400) {
-            const oldest = cache.keys().next().value;
-            if (oldest) cache.delete(oldest);
-          }
-          cache.set(`${sourceLang}:${targetLang}:${item.text}`, translated);
-        }
-      }
-
-      applyTranslations(resolvedMap);
-    } catch (error) {
-      const isTimeout = error instanceof DOMException && error.name === 'AbortError';
-      const message = isTimeout
-        ? 'انتهت مهلة الاتصال بخدمة الترجمة، يرجى المحاولة مرة أخرى'
-        : error instanceof Error && error.message
-        ? error.message
-        : 'تعذر إتمام الترجمة الفورية، يرجى المحاولة مرة أخرى';
-      showTranslateFeedback('error', message);
-    } finally {
-      window.clearTimeout(timeoutId);
-      setIsInstantTranslating(false);
-    }
-  };
-
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       {/* ========================================================
           1. MAIN COLUMN (العمود الرئيسي - 8 أعمدة)
       ======================================================== */}
       <div className="lg:col-span-8 space-y-6">
-        {/* 1. الاسم والوصف (العربية والإنجليزية + زر ترجمة فورية) */}
+        {/* 1. الاسم والوصف (مع الحفظ التلقائي للترجمة في حقل JSON) */}
+        <SharedBilingualNameDescBlock
+          title="الاسم والوصف"
+          entityNoun="البيانات"
+          nameAr={formData.name}
+          descriptionAr={formData.description}
+          nameArRequired={true}
+          descriptionArRequired={true}
+          nameArError={validationErrors.some((e) => e.includes(terms.validationNameError))}
+          descriptionArError={validationErrors.some((e) =>
+            e.includes(terms.validationDescriptionError)
+          )}
+          nameArPlaceholder={terms.nameArPlaceholder}
+          descriptionArPlaceholder={terms.descArPlaceholder}
+          descriptionRows={4}
+          onChangeNameAr={(value) => setFormData((prev) => ({ ...prev, name: value }))}
+          onChangeDescriptionAr={(value) =>
+            setFormData((prev) => ({ ...prev, description: value }))
+          }
+        />
+
+        {/* 1.5 أبرز النقاط (Highlights) */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
-            <h3 className="text-base font-bold text-white flex items-center gap-2">
-              <Globe className="w-4 h-4 text-cyan-400" />
-              <span>الاسم والوصف (بالعربية والإنجليزية)</span>
-            </h3>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white">أبرز النقاط</h3>
+                <p className="text-[11px] text-slate-400">
+                  أهم المزايا والنقاط الجاذبة التي تظهر في بطاقة العرض للعملاء ومتجر الأنشطة
+                </p>
+              </div>
+            </div>
+            <span className="text-[11px] font-mono text-amber-300">
+              {(formData.highlights || []).length} نقطة
+            </span>
+          </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={translateDirection}
-                onChange={(e) => setTranslateDirection(e.target.value as 'ar_to_en' | 'en_to_ar')}
-                disabled={isInstantTranslating}
-                aria-label="اتجاه الترجمة"
-                className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-cyan-500 cursor-pointer"
-              >
-                <option value="ar_to_en">AR-EN (عربي ← إنجليزي)</option>
-                <option value="en_to_ar">EN-AR (إنجليزي ← عربي)</option>
-              </select>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={newHighlightInput}
+              onChange={(e) => setNewHighlightInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddHighlightItem();
+                }
+              }}
+              placeholder="مثال: جولة بحرية متكاملة مع مرشد غوص معتمد..."
+              className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-500"
+            />
+            <button
+              type="button"
+              onClick={() => handleAddHighlightItem()}
+              className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold transition-colors flex items-center gap-1.5 shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>إضافة</span>
+            </button>
+          </div>
 
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="text-slate-500">اقتراحات سريعة:</span>
+            {[
+              'تذاكر الدخول والرسوم مشمولة',
+              'التوصيل من وإلى الفندق بسيارات مكيفة',
+              'مرشد سياحي محترف ومرافق سلامة',
+              'معدات حديثة ومعتمدة دولياً'
+            ].map((sample) => (
               <button
+                key={sample}
                 type="button"
-                onClick={handleInstantTranslate}
-                disabled={isInstantTranslating}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-60 text-white rounded-lg text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                onClick={() => handleAddHighlightItem(sample)}
+                className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 transition-colors"
               >
-                <Languages className={`w-3.5 h-3.5 ${isInstantTranslating ? 'animate-spin' : ''}`} />
-                <span>{isInstantTranslating ? 'جاري الترجمة...' : 'ترجمة فورية'}</span>
+                + {sample}
               </button>
-            </div>
+            ))}
           </div>
 
-          {/* الاسم بالعربي و الاسم بالإنجليزية */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-300 block">
-                الاسم بالعربي *
-              </label>
-              <input
-                type="text"
-                placeholder={terms.nameArPlaceholder}
-                value={formData.name}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  setFormData((prev) => ({ ...prev, name: value }));
-                }}
-                className={`w-full bg-slate-950 border rounded-lg px-3.5 py-2.5 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition-colors ${
-                  validationErrors.some((e) => e.includes(terms.validationNameError))
-                    ? 'border-rose-500/70'
-                    : 'border-slate-800'
-                }`}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-300 block">
-                الاسم بالإنجليزية
-              </label>
-              <input
-                type="text"
-                dir="ltr"
-                placeholder={terms.nameEnPlaceholder}
-                value={formData.translations?.en?.name || ''}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  setFormData((prev) => ({
-                    ...prev,
-                    translations: {
-                      ...prev.translations,
-                      en: { ...prev.translations?.en, name: value }
-                    }
-                  }));
-                }}
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500 font-sans transition-colors"
-              />
-            </div>
-          </div>
-
-          {/* الوصف بالعربي و الوصف بالإنجليزية */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-300 block">
-                الوصف بالعربي *
-              </label>
-              <textarea
-                rows={4}
-                placeholder={terms.descArPlaceholder}
-                value={formData.description}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  setFormData((prev) => ({ ...prev, description: value }));
-                }}
-                className={`w-full bg-slate-950 border rounded-lg p-3 text-xs md:text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 leading-relaxed ${
-                  validationErrors.some((e) => e.includes(terms.validationDescriptionError))
-                    ? 'border-rose-500/70'
-                    : 'border-slate-800'
-                }`}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-300 block">
-                الوصف بالإنجليزية
-              </label>
-              <textarea
-                rows={4}
-                dir="ltr"
-                placeholder={terms.descEnPlaceholder}
-                value={formData.translations?.en?.description || ''}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  setFormData((prev) => ({
-                    ...prev,
-                    translations: {
-                      ...prev.translations,
-                      en: { ...prev.translations?.en, description: value }
-                    }
-                  }));
-                }}
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs md:text-sm text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 font-sans leading-relaxed"
-              />
-            </div>
-          </div>
+          {(formData.highlights || []).length > 0 && (
+            <ul className="space-y-2 pt-1">
+              {(formData.highlights || []).map((hl, idx) => (
+                <li
+                  key={`hl-${idx}`}
+                  className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2"
+                >
+                  <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <input
+                    type="text"
+                    value={hl}
+                    onChange={(e) => handleUpdateHighlightItem(idx, e.target.value)}
+                    className="flex-1 bg-transparent text-xs text-white focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveHighlightItem(idx)}
+                    className="p-1 text-slate-500 hover:text-rose-400 transition-colors"
+                    title="حذف النقطة"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
 
         {/* Extension Slot: After Basic Info */}
@@ -1102,7 +977,7 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
             validationErrors.some((e) => e.includes('صورة')) ? 'ring-1 ring-rose-500/70 p-1' : ''
           }`}
         >
-          <MediaUploadSection
+          <StandardMediaUploader
             title={terms.mediaSectionTitle}
             initialFiles={currentImageAssets}
             existingLibrary={storedMediaLibrary}
@@ -1116,39 +991,12 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                 return exists ? prev : [newAsset, ...prev];
               });
             }}
+            ownerTier={formData.owner?.tier || 'افتراضي'}
+            storageDescription={terms.mediaStorageHint}
+            maxQuotaMB={2048}
+            totalStorageBytes={totalStorageBytes}
+            storagePercentage={storagePercentage}
           />
-
-          {/* Storage Quota Gauge */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                  <Image className="w-4 h-4 text-cyan-400" />
-                  <span>حدود التخزين وباقة المالك</span>
-                </h3>
-                <p className="text-xs text-slate-400">{terms.mediaStorageHint}</p>
-              </div>
-              <span className="text-xs font-mono text-cyan-400 font-semibold">
-                باقة: {formData.owner?.tier || 'افتراضي'}
-              </span>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex justify-between text-xs font-mono text-slate-400">
-                <span>
-                  المساحة المستهلكة: {(totalStorageBytes / (1024 * 1024)).toFixed(1)} ميجابايت من
-                  2048 ميجابايت
-                </span>
-                <span>{storagePercentage}%</span>
-              </div>
-              <div className="w-full bg-slate-950 rounded-full h-2 overflow-hidden border border-slate-800">
-                <div
-                  className="bg-cyan-500 h-full rounded-full transition-all duration-500"
-                  style={{ width: `${Math.max(5, storagePercentage)}%` }}
-                />
-              </div>
-            </div>
-          </div>
 
           {/* Attached YouTube Videos List */}
           {formData.media.filter((m) => m.type === 'video').length > 0 && (
@@ -1335,424 +1183,164 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
             terms={terms}
           />
 
-          {/* Tax Checkbox */}
-          <div className="flex items-center gap-2 pt-2 text-xs text-slate-300">
-            <input
-              type="checkbox"
-              id="charge-tax-checkbox"
-              checked={chargeTax}
-              onChange={(e) => setChargeTax(e.target.checked)}
-              className="w-4 h-4 rounded border-slate-700 bg-slate-950 text-cyan-600 focus:ring-cyan-500"
-            />
-            <label htmlFor="charge-tax-checkbox" className="cursor-pointer">
-              {terms.taxLabelEn} / {terms.taxLabelAr}
-            </label>
+          {/* تحديد السن للفرد والطفل والرضيع للعرض في بطاقة العميل */}
+          <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-white">
+                تحديد العمر (السن) الظاهر ببطاقة العميل (الفرد · الطفل · الرضيع)
+              </span>
+              <span className="text-[10px] text-cyan-400">يظهر تلقائياً في بطاقات العملاء والمتجر</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">سن الفرد (البالغ)</label>
+                <input
+                  type="text"
+                  value={formData.ageRanges?.adult ?? '12+ سنة'}
+                  onChange={(e) =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      ageRanges: {
+                        adult: e.target.value,
+                        child: prev.ageRanges?.child ?? '2 – 11 سنة',
+                        infant: prev.ageRanges?.infant ?? 'أقل من سنتين'
+                      }
+                    }))
+                  }
+                  placeholder="مثال: 12+ سنة"
+                  className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 text-white text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">سن الطفل</label>
+                <input
+                  type="text"
+                  value={formData.ageRanges?.child ?? '2 – 11 سنة'}
+                  onChange={(e) =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      ageRanges: {
+                        adult: prev.ageRanges?.adult ?? '12+ سنة',
+                        child: e.target.value,
+                        infant: prev.ageRanges?.infant ?? 'أقل من سنتين'
+                      }
+                    }))
+                  }
+                  placeholder="مثال: 2 – 11 سنة"
+                  className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 text-white text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1">سن الرضيع</label>
+                <input
+                  type="text"
+                  value={formData.ageRanges?.infant ?? 'أقل من سنتين'}
+                  onChange={(e) =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      ageRanges: {
+                        adult: prev.ageRanges?.adult ?? '12+ سنة',
+                        child: prev.ageRanges?.child ?? '2 – 11 سنة',
+                        infant: e.target.value
+                      }
+                    }))
+                  }
+                  placeholder="مثال: أقل من سنتين"
+                  className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 text-white text-xs"
+                />
+              </div>
+            </div>
           </div>
         </div>
 
-        {/* Inline Operational Cost, Net Profit & Partner Share Configurator */}
-        {setDraftCostItems && draftCostItems && (() => {
-          const econ = computeProductEconomics({
-            entity: formData,
-            items: draftCostItems,
-            segment: econSegment,
-            paxCount: Math.max(1, draftExpectedPax),
-            eurToEgpRate: Math.max(1, draftEurRate),
-            platformPricingSettings,
-            deductPlatformFees: true
-          });
-
-          const addPresetPartnerItem = (
-            preset: 'driver' | 'guide' | 'equipment' | 'delegate' | 'fuel'
-          ) => {
-            const presetMap: Record<
-              'driver' | 'guide' | 'equipment' | 'delegate' | 'fuel',
-              {
-                scope: CostScope;
-                category: CostCategory;
-                title: string;
-                method: CostCalculationMethod;
-                amount: number;
-                unitLabel: string;
-              }
-            > = {
-              driver: {
-                scope: 'external',
-                category: 'transport',
-                title: 'حصة السائق / نقل السياح',
-                method: 'fixed_per_run',
-                amount: 350,
-                unitLabel: 'رحلة'
-              },
-              guide: {
-                scope: 'external',
-                category: 'external_crew',
-                title: 'أتعاب المرشد السياحي',
-                method: 'fixed_per_run',
-                amount: 500,
-                unitLabel: 'تشغيلة'
-              },
-              equipment: {
-                scope: 'external',
-                category: 'external_crew',
-                title: 'حصة مالك المعدة / اليخت',
-                method: 'per_person',
-                amount: 200,
-                unitLabel: 'فرد'
-              },
-              delegate: {
-                scope: 'external',
-                category: 'reps',
-                title: 'عمولة مندوب المبيعات',
-                method: 'percent_of_price',
-                amount: 10,
-                unitLabel: '%'
-              },
-              fuel: {
-                scope: 'internal',
-                category: 'fuel',
-                title: 'تكلفة وقود وتشغيل داخلي',
-                method: 'fixed_per_run',
-                amount: 400,
-                unitLabel: 'تشغيلة'
-              }
-            };
-            const cfg = presetMap[preset];
-            const matchingProf = personProfiles.find((p) =>
-              preset === 'driver'
-                ? p.roles.includes('driver_vehicle_owner')
-                : preset === 'equipment'
-                  ? p.roles.includes('equipment_owner') || p.roles.includes('quad_owner')
-                  : preset === 'delegate'
-                    ? p.roles.includes('crew_rep')
-                    : p.roles.includes('crew_rep') || p.roles.includes('activity_owner')
-            );
-            const newItem: OperationalCostLineItem = {
-              id: `oci-${Date.now().toString().slice(-5)}-${Math.random().toString(36).slice(2, 5)}`,
-              scope: cfg.scope,
-              category: cfg.category,
-              title: cfg.title,
-              calculationMethod: cfg.method,
-              currency: 'EGP',
-              unitAmount: cfg.amount,
-              quantity: 1,
-              unitLabel: cfg.unitLabel,
-              assignedProfileId: matchingProf?.id,
-              assignedProfileName: matchingProf?.name
-            };
-            setDraftCostItems((prev) => [...prev, newItem]);
-            setShowCostPanel(true);
-          };
-
-          return (
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
-                <div>
-                  <h3 className="text-base font-bold text-white flex items-center gap-2">
-                    <Coins className="w-4 h-4 text-amber-400" />
-                    <span>التكلفة التشغيلية، حصص الشركاء، وصافي الربح المتوقع</span>
-                  </h3>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    حدّد بنود التكلفة وحصص السائق والمرشد ومالك المعدة والمندوب ليتم حساب صافي الربح ونقطة التعادل فوراً وحفظها عند الاعتماد.
-                  </p>
+        {/* 4.5 شارة ربط ملف التكلفة التشغيلية (عرض مختصر في شاشة الإنشاء) */}
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:px-5 space-y-3">
+          {resolvedCostProfiles.length === 0 ? (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Coins className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span className="text-sm font-bold text-white">التكلفة التشغيلية المرتبطة</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">
+                    غير مربوط بملف تكلفة
+                  </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setShowCostPanel((prev) => !prev)}
-                  className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-300 hover:text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  {showCostPanel ? 'طي الحاسبة' : `فتح الحاسبة (${draftCostItems.length})`}
-                </button>
+                <p className="text-xs text-slate-400">
+                  {isNewActivity
+                    ? `احفظ ${terms.definiteNoun} ثم افتح صفحة «التكلفة التشغيلية» لربط بنود التكلفة، والحساب الشامل متاح في «حساب مجمل التكاليف بعد الرحلة / النشاط».`
+                    : `لا يوجد ملف تكلفة تشغيلية مربوط بـ ${terms.definiteNoun} حالياً.`}
+                </p>
               </div>
-
-              {/* Live 4-KPI Strip */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-                  <span className="text-[10px] text-slate-400 block">إجمالي الإيراد المتوقع</span>
-                  <span className="text-sm font-bold font-mono text-white tabular-nums mt-0.5 block">
-                    {Math.round(econ.grossRevenueEGP).toLocaleString()} ج.م
-                  </span>
-                </div>
-                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-                  <span className="text-[10px] text-slate-400 block">رسوم المنصة + الضريبة</span>
-                  <span className="text-sm font-bold font-mono text-cyan-300 tabular-nums mt-0.5 block">
-                    {Math.round(econ.platformDeductionEGP).toLocaleString()} ج.م
-                  </span>
-                </div>
-                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-                  <span className="text-[10px] text-slate-400 block">التكلفة التشغيلية وحصص الشركاء</span>
-                  <span className="text-sm font-bold font-mono text-amber-300 tabular-nums mt-0.5 block">
-                    {Math.round(econ.totalCostEGP).toLocaleString()} ج.م
-                  </span>
-                </div>
-                <div
-                  className={`bg-slate-950 border rounded-xl p-3 ${
-                    econ.netProfitEGP >= 0 ? 'border-emerald-500/40' : 'border-rose-500/50'
-                  }`}
-                >
-                  <span className="text-[10px] text-slate-400 block">صافي الربح المتوقع ({econ.profitMarginPercent.toFixed(1)}%)</span>
-                  <span
-                    className={`text-sm font-bold font-mono tabular-nums mt-0.5 block ${
-                      econ.netProfitEGP >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                    }`}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {(onOpenOperationalCosts || onDirectOpenOperationalCosts) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onOpenOperationalCosts) onOpenOperationalCosts();
+                      else if (onDirectOpenOperationalCosts) onDirectOpenOperationalCosts();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold transition-colors whitespace-nowrap cursor-pointer shadow-sm"
                   >
-                    {Math.round(econ.netProfitEGP).toLocaleString()} ج.م
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>
+                      {isNewActivity ? 'حفظ وربط التكلفة التشغيلية' : 'ربط ملف بالتكلفة التشغيلية'}
+                    </span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Coins className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span className="text-sm font-bold text-white">التكلفة التشغيلية المرتبطة</span>
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-950/70 text-emerald-300 border border-emerald-500/40 inline-flex items-center gap-1">
+                    <Check className="w-3 h-3" />
+                    <span>
+                      {resolvedCostProfiles.length > 1
+                        ? `مربوط بـ ${resolvedCostProfiles.length} ملفات تشغيل`
+                        : 'مربوط بملف تكلفة'}
+                    </span>
                   </span>
                 </div>
+
+                {(onOpenOperationalCosts || onDirectOpenOperationalCosts) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onOpenOperationalCosts) onOpenOperationalCosts();
+                      else if (onDirectOpenOperationalCosts) onDirectOpenOperationalCosts();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-200 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>فتح التكلفة التشغيلية</span>
+                  </button>
+                )}
               </div>
 
-              {(econ.hasNegativeMarginPerPax || econ.netProfitEGP < 0) && (
-                <div className="bg-rose-950/40 border border-rose-500/50 rounded-xl px-3.5 py-2 text-xs text-rose-200 flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-                  <span>
-                    تنبيه تسعير: التكاليف والعمولات الحالية تتجاوز صافي الإيراد المتوقع لهذه الشريحة. راجع السعر أو التكاليف قبل الحفظ.
+              <div className="flex flex-wrap items-center gap-2">
+                {resolvedCostProfiles.map((prof) => (
+                  <span
+                    key={prof.id}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-200"
+                  >
+                    <Calendar className="w-3 h-3 text-amber-400 shrink-0" />
+                    <span className="font-mono text-amber-200 font-semibold">
+                      {formatCostProfileDateRange(prof)}
+                    </span>
+                    {prof.profileName && (
+                      <span className="text-cyan-300 font-semibold">· {prof.profileName}</span>
+                    )}
+                    <span className="text-[10px] text-slate-400">({prof.items.length} بند)</span>
                   </span>
-                </div>
-              )}
-
-              {showCostPanel && (
-                <div className="space-y-3 pt-1">
-                  {/* Simulation Controls */}
-                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs bg-slate-950 border border-slate-800 rounded-xl p-3">
-                    <div>
-                      <label className="text-[10px] text-slate-400 block mb-1">شريحة التسعير للمحاكاة</label>
-                      <select
-                        value={econSegment}
-                        onChange={(e) => setEconSegment(e.target.value as EconomicsSegmentKey)}
-                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white text-xs"
-                      >
-                        {(Object.keys(ECONOMICS_SEGMENT_LABELS) as EconomicsSegmentKey[]).map((seg) => (
-                          <option key={seg} value={seg}>
-                            {ECONOMICS_SEGMENT_LABELS[seg]}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="text-[10px] text-slate-400 block mb-1">متوسط عدد الأفراد للتشغيلة</label>
-                      <input
-                        type="number"
-                        min={1}
-                        value={draftExpectedPax}
-                        onChange={(e) =>
-                          setDraftExpectedPax?.(Math.max(1, parseInt(e.target.value, 10) || 1))
-                        }
-                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono text-center"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[10px] text-slate-400 block mb-1">سعر صرف اليورو (€ → ج.م)</label>
-                      <input
-                        type="number"
-                        min={1}
-                        value={draftEurRate}
-                        onChange={(e) =>
-                          setDraftEurRate?.(Math.max(1, Number(e.target.value) || 52))
-                        }
-                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white font-mono text-center"
-                      />
-                    </div>
-                    <div className="flex flex-col justify-center bg-slate-900/70 rounded-lg px-3 py-1.5">
-                      <span className="text-[10px] text-slate-400 flex items-center gap-1">
-                        <TrendingUp className="w-3 h-3 text-cyan-400" />
-                        <span>نقطة التعادل (Break-even)</span>
-                      </span>
-                      <span className="text-xs font-bold font-mono text-cyan-300 mt-0.5">
-                        {econ.breakEvenPax !== null
-                          ? `${econ.breakEvenPax} فرد فأكثر`
-                          : 'غير محقق بالسعر الحالي'}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Quick Partner & Cost Preset Buttons */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[11px] text-slate-400 font-semibold">إضافة سريعة:</span>
-                    <button
-                      type="button"
-                      onClick={() => addPresetPartnerItem('driver')}
-                      className="px-2.5 py-1 rounded-lg bg-slate-950 border border-cyan-500/35 text-cyan-300 hover:bg-cyan-950/40 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
-                    >
-                      + حصة السائق / النقل
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => addPresetPartnerItem('guide')}
-                      className="px-2.5 py-1 rounded-lg bg-slate-950 border border-emerald-500/35 text-emerald-300 hover:bg-emerald-950/40 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
-                    >
-                      + أتعاب المرشد السياحي
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => addPresetPartnerItem('equipment')}
-                      className="px-2.5 py-1 rounded-lg bg-slate-950 border border-amber-500/35 text-amber-300 hover:bg-amber-950/40 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
-                    >
-                      + حصة مالك المعدة
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => addPresetPartnerItem('delegate')}
-                      className="px-2.5 py-1 rounded-lg bg-slate-950 border border-indigo-500/35 text-indigo-300 hover:bg-indigo-950/40 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
-                    >
-                      + عمولة مندوب مبيعات (%)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => addPresetPartnerItem('fuel')}
-                      className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-slate-300 hover:text-white text-[11px] font-semibold cursor-pointer whitespace-nowrap"
-                    >
-                      + وقود / تشغيل داخلي
-                    </button>
-                  </div>
-
-                  {/* Cost Line Items Editor */}
-                  {draftCostItems.length === 0 ? (
-                    <div className="bg-slate-950/70 border border-dashed border-slate-800 rounded-xl p-4 text-center text-xs text-slate-400">
-                      لم تُضف بنود تكلفة أو حصص شركاء لهذا المنتج بعد. استخدم أزرار الإضافة السريعة أعلاه لاحتساب صافي الربح ومستحقات الشركاء.
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {draftCostItems.map((item) => {
-                        const impact = computeLineItemCostEGP(
-                          item,
-                          Math.max(1, draftExpectedPax),
-                          econ.grossRevenueEGP,
-                          Math.max(1, draftEurRate)
-                        );
-                        return (
-                          <div
-                            key={item.id}
-                            className="bg-slate-950 border border-slate-800 rounded-xl p-2.5 grid grid-cols-1 md:grid-cols-12 gap-2 items-center text-xs"
-                          >
-                            <div className="md:col-span-3">
-                              <input
-                                type="text"
-                                value={item.title}
-                                onChange={(e) =>
-                                  setDraftCostItems((prev) =>
-                                    prev.map((x) =>
-                                      x.id === item.id ? { ...x, title: e.target.value } : x
-                                    )
-                                  )
-                                }
-                                placeholder="وصف البند..."
-                                className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-white"
-                              />
-                            </div>
-                            <div className="md:col-span-3">
-                              <select
-                                value={item.assignedProfileId || ''}
-                                onChange={(e) => {
-                                  const prof = personProfiles.find((p) => p.id === e.target.value);
-                                  setDraftCostItems((prev) =>
-                                    prev.map((x) =>
-                                      x.id === item.id
-                                        ? {
-                                            ...x,
-                                            assignedProfileId: prof?.id || undefined,
-                                            assignedProfileName: prof?.name || undefined
-                                          }
-                                        : x
-                                    )
-                                  );
-                                }}
-                                className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-200"
-                              >
-                                <option value="">مصروف عام (بدون طرف محدد)</option>
-                                {personProfiles.map((prof) => (
-                                  <option key={prof.id} value={prof.id}>
-                                    {prof.name} · {prof.companyName}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-                            <div className="md:col-span-2">
-                              <select
-                                value={item.calculationMethod}
-                                onChange={(e) =>
-                                  setDraftCostItems((prev) =>
-                                    prev.map((x) =>
-                                      x.id === item.id
-                                        ? {
-                                            ...x,
-                                            calculationMethod: e.target.value as CostCalculationMethod
-                                          }
-                                        : x
-                                    )
-                                  )
-                                }
-                                className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-200"
-                              >
-                                {(Object.keys(COST_METHOD_LABELS) as CostCalculationMethod[]).map(
-                                  (m) => (
-                                    <option key={m} value={m}>
-                                      {COST_METHOD_LABELS[m]}
-                                    </option>
-                                  )
-                                )}
-                              </select>
-                            </div>
-                            <div className="md:col-span-2 flex items-center gap-1">
-                              <input
-                                type="number"
-                                min={0}
-                                value={item.unitAmount}
-                                onChange={(e) =>
-                                  setDraftCostItems((prev) =>
-                                    prev.map((x) =>
-                                      x.id === item.id
-                                        ? {
-                                            ...x,
-                                            unitAmount: Math.max(0, Number(e.target.value) || 0)
-                                          }
-                                        : x
-                                    )
-                                  )
-                                }
-                                className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1.5 font-mono text-white text-center"
-                              />
-                              <select
-                                value={item.currency}
-                                onChange={(e) =>
-                                  setDraftCostItems((prev) =>
-                                    prev.map((x) =>
-                                      x.id === item.id
-                                        ? { ...x, currency: e.target.value as CostCurrency }
-                                        : x
-                                    )
-                                  )
-                                }
-                                className="bg-slate-900 border border-slate-800 rounded-lg px-1.5 py-1.5 font-mono text-cyan-300"
-                              >
-                                <option value="EGP">ج.م</option>
-                                <option value="EUR">€</option>
-                              </select>
-                            </div>
-                            <div className="md:col-span-2 flex items-center justify-between gap-2">
-                              <span className="font-mono font-bold text-amber-300 tabular-nums">
-                                {Math.round(impact).toLocaleString()} ج.م
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setDraftCostItems((prev) => prev.filter((x) => x.id !== item.id))
-                                }
-                                className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-950/40 cursor-pointer"
-                                title="حذف البند"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
+                ))}
+              </div>
             </div>
-          );
-        })()}
+          )}
+        </div>
 
         {/* Extension Slot: After Pricing */}
         {overrides?.renderAfterPricing?.({ formData, setFormData })}
@@ -3471,6 +3059,7 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
               onNavigateToAddonsLibrary={onNavigateToAddonsLibrary}
               notifyDbSuccess={notifyDbSuccess}
               terms={terms}
+              personProfiles={personProfiles}
             />
           </div>
 

@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import type {
-  EquipmentItem,
-  EquipmentPropertyItem,
-  EquipmentStatus,
-  EquipmentTypeDefinition
+import {
+  EMPTY_EQUIPMENT_PRICING,
+  type EquipmentItem,
+  type EquipmentPropertyItem,
+  type EquipmentStatus,
+  type EquipmentTypeDefinition
 } from '../../types/equipment';
-import type { Activity, CategoryRecord } from '../../types/activity';
+import type { Activity, CategoryRecord, PricingPropertyItem } from '../../types/activity';
 import type { AppUser } from '../../types/auth';
 import type { PartnerRecord } from '../../types/partner';
 import type { PersonProfile } from '../../types/personProfile';
@@ -19,7 +20,7 @@ import type {
 import { equipmentBelongsToEditableUser } from '../../utils/assetCustodyHelpers';
 import { buildDynamicSpecsFromType } from './equipmentHelpers';
 import { CompanyEquipmentTable } from './CompanyEquipmentTable';
-import { EquipmentForm } from './EquipmentForm';
+import { SharedAssetForm } from '../shared';
 import { EquipmentCardsRegistry } from './EquipmentCardsRegistry';
 import { EquipmentTypesBuilder } from './EquipmentTypesBuilder';
 import { EquipmentInspectModal } from './EquipmentInspectModal';
@@ -49,6 +50,7 @@ interface EquipmentManagementProps {
   viewMode?: 'registry' | 'manage' | 'create' | 'types_builder' | 'partners';
   onReturnToManage?: () => void;
   equipmentProperties?: EquipmentPropertyItem[];
+  pricingProperties?: PricingPropertyItem[];
   specGroups?: SpecGroupRecord[];
   onNavigateToEquipmentProperties?: () => void;
   onNavigateToPartnersPage?: (draftItem: EquipmentItem, isNew: boolean) => void;
@@ -108,6 +110,7 @@ export const EquipmentManagement: React.FC<EquipmentManagementProps> = ({
   viewMode = 'registry',
   onReturnToManage,
   equipmentProperties = [],
+  pricingProperties = [],
   specGroups = [],
   onNavigateToEquipmentProperties,
   onNavigateToPartnersPage,
@@ -246,6 +249,9 @@ export const EquipmentManagement: React.FC<EquipmentManagementProps> = ({
         linkedProfile && !isSelfProfile
           ? `مشاركة تشغيل مع المورد: ${linkedProfile.name} — ${linkedProfile.companyName}`
           : `صاحب النشاط: ${currentUser.name} — ${currentUser.companyName}`,
+      pricing: { ...EMPTY_EQUIPMENT_PRICING },
+      selectedPricingProperties: [],
+      seasonalDiscounts: [],
       dynamicSpecs: [],
       extraData: [],
       showToClientDefault: true,
@@ -286,9 +292,29 @@ export const EquipmentManagement: React.FC<EquipmentManagementProps> = ({
     const existingLinkedIds = activities
       .filter((act) => (act.equipmentIds || []).includes(eq.id))
       .map((act) => act.id);
+    const hydratedPricing = eq.pricing || {
+      ...EMPTY_EQUIPMENT_PRICING,
+      egyptianB2C: {
+        ...EMPTY_EQUIPMENT_PRICING.egyptianB2C,
+        adultEGP: eq.externalFeeTier?.adultEGP ?? 0,
+        childEGP: eq.externalFeeTier?.childEGP ?? 0,
+        infantEGP: eq.externalFeeTier?.infantEGP ?? 0,
+        privateTotalEGP: eq.externalFeeTier?.privateEGP ?? 0
+      },
+      foreignerB2C: {
+        ...EMPTY_EQUIPMENT_PRICING.foreignerB2C,
+        adultEUR: eq.externalFeeTier?.adultEUR ?? 0,
+        childEUR: eq.externalFeeTier?.childEUR ?? 0,
+        infantEUR: eq.externalFeeTier?.infantEUR ?? 0,
+        privateTotalEUR: eq.externalFeeTier?.privateEUR ?? 0
+      }
+    };
     setIsNewMode(false);
     setEditingEquipment({
       ...eq,
+      pricing: hydratedPricing,
+      selectedPricingProperties: eq.selectedPricingProperties || [],
+      seasonalDiscounts: eq.seasonalDiscounts || [],
       linkedActivityIds: existingLinkedIds,
       allowGeneralActivityLinking: Boolean(eq.allowGeneralActivityLinking),
       translations: {
@@ -476,13 +502,14 @@ export const EquipmentManagement: React.FC<EquipmentManagementProps> = ({
           }}
         />
       ) : activeTab === 'registry' && editingEquipment ? (
-        <EquipmentForm
+        <SharedAssetForm
           editingEquipment={editingEquipment}
           setEditingEquipment={setEditingEquipment}
           isNewMode={isNewMode}
           activities={activities}
           equipmentTypes={equipmentTypes}
           equipmentProperties={equipmentProperties}
+          pricingProperties={pricingProperties}
           specGroups={specGroups}
           categoryRecords={categoryRecords}
           categoryValidationError={formValidationError}

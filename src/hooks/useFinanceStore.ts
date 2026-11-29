@@ -9,6 +9,7 @@ import type {
   Wallet
 } from '../types/finance';
 import type { PersonProfile } from '../types/personProfile';
+import type { TripFinancialRecord } from '../types/tripCostRecord';
 import type { LogAuditEventInput } from './useAuditLogStore';
 import { formatAuditTimestamp } from '../types/audit';
 import { fetchDomainStore, saveDomainStore } from '../services/serverStoreSync';
@@ -20,6 +21,7 @@ interface PersistedFinanceState {
   transfers: TransferTransaction[];
   settlements: FinancialSettlement[];
   allocations: BookingFinancialAllocation[];
+  transferredTripRecordIds?: string[];
 }
 
 const FINANCE_STATE_STORAGE_KEY = 'zanoza_finance_state_v1';
@@ -39,10 +41,20 @@ function readLocalFinanceState(): PersistedFinanceState {
       collections: Array.isArray(parsed.collections) ? parsed.collections : [],
       transfers: Array.isArray(parsed.transfers) ? parsed.transfers : [],
       settlements: Array.isArray(parsed.settlements) ? parsed.settlements : [],
-      allocations: Array.isArray(parsed.allocations) ? parsed.allocations : []
+      allocations: Array.isArray(parsed.allocations) ? parsed.allocations : [],
+      transferredTripRecordIds: Array.isArray(parsed.transferredTripRecordIds)
+        ? parsed.transferredTripRecordIds
+        : []
     };
   } catch {
-    return { wallets: [], collections: [], transfers: [], settlements: [], allocations: [] };
+    return {
+      wallets: [],
+      collections: [],
+      transfers: [],
+      settlements: [],
+      allocations: [],
+      transferredTripRecordIds: []
+    };
   }
 }
 
@@ -58,6 +70,9 @@ export function useFinanceStore(
   const [allocations, setAllocations] = useState<BookingFinancialAllocation[]>(
     initialLocal.allocations
   );
+  const [transferredTripRecordIds, setTransferredTripRecordIds] = useState<string[]>(
+    initialLocal.transferredTripRecordIds || []
+  );
   const hasHydratedServer = useRef(false);
 
   useEffect(() => {
@@ -71,6 +86,9 @@ export function useFinanceStore(
           if (Array.isArray(serverState.transfers)) setTransfers(serverState.transfers);
           if (Array.isArray(serverState.settlements)) setSettlements(serverState.settlements);
           if (Array.isArray(serverState.allocations)) setAllocations(serverState.allocations);
+          if (Array.isArray(serverState.transferredTripRecordIds)) {
+            setTransferredTripRecordIds(serverState.transferredTripRecordIds);
+          }
         }
         hasHydratedServer.current = true;
       })
@@ -88,7 +106,8 @@ export function useFinanceStore(
       collections,
       transfers,
       settlements,
-      allocations
+      allocations,
+      transferredTripRecordIds
     };
     try {
       window.localStorage.setItem(FINANCE_STATE_STORAGE_KEY, JSON.stringify(payload));
@@ -98,7 +117,7 @@ export function useFinanceStore(
     if (hasHydratedServer.current) {
       void saveDomainStore('finance_state', payload);
     }
-  }, [wallets, collections, transfers, settlements, allocations]);
+  }, [wallets, collections, transfers, settlements, allocations, transferredTripRecordIds]);
 
   const ensureWalletsForParties = useCallback(
     (users: AppUser[], personProfiles: PersonProfile[]) => {
@@ -509,6 +528,97 @@ export function useFinanceStore(
     }
   };
 
+  const creditWalletsFromTripCostRecord = useCallback(
+    (
+      record: TripFinancialRecord,
+      personProfiles: PersonProfile[],
+      fallbackOwnerId?: string,
+      eurToEgpRate = 52
+    ): number => {
+      if (transferredTripRecordIds.includes(record.id)) {
+        return 0;
+      }
+
+      const rate = eurToEgpRate > 0 ? eurToEgpRate : 52;
+      const usdRate = 50;
+      const creditsByWalletKey = new Map<string, { egp: number; usd: number; eur: number }>();
+
+      for (const line of record.items) {
+        const egp = Math.max(0, line.totalsByCurrency.EGP || 0);
+        const usd = Math.max(0, line.totalsByCurrency.USD || 0);
+        const eur = Math.max(0, line.totalsByCurrency.EUR || 0);
+        if (egp <= 0 && usd <= 0 && eur <= 0) continue;
+
+        let targetKey = '';
+        if (line.assignedProfileId) {
+          targetKey = `profile:${line.assignedProfileId}`;
+        } else if (line.scope === 'internal' && fallbackOwnerId) {
+          targetKey = `user:${fallbackOwnerId}`;
+        }
+        if (!targetKey) continue;
+
+        const prev = creditsByWalletKey.get(targetKey) || { egp: 0, usd: 0, eur: 0 };
+        creditsByWalletKey.set(targetKey, {
+          egp: prev.egp + egp,
+          usd: prev.usd + usd,
+          eur: prev.eur + eur
+        });
+      }
+
+      let creditedWalletsCount = 0;
+      if (creditsByWalletKey.size > 0) {
+        setWallets((prevWallets) =>
+          prevWallets.map((w) => {
+            let addEGP = 0;
+            let addUSD = 0;
+            let addEUR = 0;
+
+            for (const [key, delta] of creditsByWalletKey.entries()) {
+              if (key.startsWith('profile:')) {
+                const pid = key.slice('profile:'.length);
+                const prof = personProfiles.find((p) => p.id === pid);
+                const matchesWallet =
+                  w.partyId === pid ||
+                  (prof?.linkedUserId && w.partyId === prof.linkedUserId) ||
+                  (prof?.phone && w.phone === prof.phone) ||
+                  (prof?.name && w.partyName.trim().toLowerCase() === prof.name.trim().toLowerCase());
+                if (matchesWallet) {
+                  addEGP += delta.egp;
+                  addUSD += delta.usd;
+                  addEUR += delta.eur;
+                }
+              } else if (key.startsWith('user:')) {
+                const uid = key.slice('user:'.length);
+                if (w.partyId === uid) {
+                  addEGP += delta.egp;
+                  addUSD += delta.usd;
+                  addEUR += delta.eur;
+                }
+              }
+            }
+
+            if (addEGP <= 0 && addUSD <= 0 && addEUR <= 0) return w;
+            creditedWalletsCount += 1;
+            const eurEquivalent = addEUR + addEGP / rate + (addUSD * usdRate) / rate;
+            return {
+              ...w,
+              balanceEUR: Math.round((w.balanceEUR + eurEquivalent) * 100) / 100,
+              cashOnHandEGP: Math.round(w.cashOnHandEGP + addEGP),
+              cashOnHandEUR: Math.round((w.cashOnHandEUR + addEUR) * 100) / 100
+            };
+          })
+        );
+      }
+
+      setTransferredTripRecordIds((prev) =>
+        prev.includes(record.id) ? prev : [...prev, record.id]
+      );
+
+      return Math.max(creditedWalletsCount, creditsByWalletKey.size);
+    },
+    [transferredTripRecordIds]
+  );
+
   return {
     wallets,
     collections,
@@ -518,6 +628,7 @@ export function useFinanceStore(
     ensureWalletsForParties,
     createManualWallet,
     syncBookingFinance,
+    creditWalletsFromTripCostRecord,
     markAllocationRefundSettled,
     handleInitiateTransfer,
     handleApproveTransfer,

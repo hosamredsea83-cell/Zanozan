@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
+  Coins,
   Edit3,
   Factory,
   FolderTree,
@@ -23,6 +24,7 @@ import {
   Tag,
   Trash2,
   Truck,
+  Users,
   Wrench,
   X
 } from 'lucide-react';
@@ -43,6 +45,10 @@ import type {
 import type {
   AssetCatalogScope,
   CityRecord,
+  CostCatalogBaseCategory,
+  CostCatalogCategoryOption,
+  CostCatalogRefItem,
+  CostCatalogRefScope,
   CountryRecord,
   EquipmentUnitKindItem,
   InclusionCatalogItem,
@@ -75,6 +81,7 @@ export type UnifiedReferenceTab =
   | 'addons'
   | 'manufacturers'
   | 'locations'
+  | 'cost_catalog'
   | 'table';
 
 interface UnifiedMasterReferenceHubProps {
@@ -186,6 +193,23 @@ interface UnifiedMasterReferenceHubProps {
   }) => MeetingPointRecord;
   onUpdateMeetingPointRef?: (id: string, patch: Partial<MeetingPointRecord>) => void;
   onDeleteMeetingPointRef?: (id: string) => void;
+  costCatalogRef?: CostCatalogRefItem[];
+  costCatalogCategories?: CostCatalogCategoryOption[];
+  onCreateCostCatalogCategory?: (input: {
+    scope: CostCatalogRefScope;
+    label: string;
+    baseCategory?: CostCatalogBaseCategory;
+  }) => CostCatalogCategoryOption;
+  onCreateCostCatalogRef?: (input: {
+    scope: CostCatalogRefScope;
+    baseCategory: CostCatalogBaseCategory;
+    categoryOptionId?: string;
+    categoryLabel?: string;
+    name: string;
+    description?: string;
+  }) => CostCatalogRefItem;
+  onUpdateCostCatalogRef?: (id: string, patch: Partial<CostCatalogRefItem>) => void;
+  onDeleteCostCatalogRef?: (id: string) => void;
   onResetAllMasterReference: () => Promise<void>;
 }
 
@@ -297,6 +321,12 @@ export const UnifiedMasterReferenceHub: React.FC<UnifiedMasterReferenceHubProps>
   onCreateMeetingPointRef,
   onUpdateMeetingPointRef,
   onDeleteMeetingPointRef,
+  costCatalogRef = [],
+  costCatalogCategories = [],
+  onCreateCostCatalogCategory,
+  onCreateCostCatalogRef,
+  onUpdateCostCatalogRef,
+  onDeleteCostCatalogRef,
   onResetAllMasterReference
 }) => {
   const [activeTab, setActiveTab] = useState<UnifiedReferenceTab>(initialTab);
@@ -403,6 +433,22 @@ export const UnifiedMasterReferenceHub: React.FC<UnifiedMasterReferenceHubProps>
   const [newMeetingPointName, setNewMeetingPointName] = useState('');
   const [editingMeetingPointId, setEditingMeetingPointId] = useState<string | null>(null);
   const [editingMeetingPointName, setEditingMeetingPointName] = useState('');
+
+  // Cost Catalog Reference (Owner items & Partner types) state
+  const [newInternalCostName, setNewInternalCostName] = useState('');
+  const [newInternalCostBaseCat, setNewInternalCostBaseCat] = useState<string>('crew');
+  const [newInternalCostDesc, setNewInternalCostDesc] = useState('');
+  const [newExternalPartnerName, setNewExternalPartnerName] = useState('');
+  const [newExternalPartnerBaseCat, setNewExternalPartnerBaseCat] = useState<string>('reps');
+  const [newExternalPartnerDesc, setNewExternalPartnerDesc] = useState('');
+  const [addingCostCatScope, setAddingCostCatScope] = useState<CostCatalogRefScope | null>(null);
+  const [newCostCatLabel, setNewCostCatLabel] = useState('');
+  const [editingCostRefId, setEditingCostRefId] = useState<string | null>(null);
+  const [editingCostRefName, setEditingCostRefName] = useState('');
+  const [editingCostRefBaseCat, setEditingCostRefBaseCat] = useState<string>('crew');
+  const [editingCostRefDesc, setEditingCostRefDesc] = useState('');
+  const [isAddingEditCostCat, setIsAddingEditCostCat] = useState(false);
+  const [editCostCatLabel, setEditCostCatLabel] = useState('');
 
   const notify = (msg: string) => {
     setToastMsg(msg);
@@ -1589,6 +1635,11 @@ export const UnifiedMasterReferenceHub: React.FC<UnifiedMasterReferenceHubProps>
                 id: 'locations' as const,
                 label: 'مرجع البلاد والمدن ونقاط الالتقاء',
                 icon: Globe
+              },
+              {
+                id: 'cost_catalog' as const,
+                label: 'بنود التكاليف والشركاء',
+                icon: Coins
               },
               { id: 'table' as const, label: 'جدول المكتبة الشاملة والربط', icon: ListChecks }
             ].map((tab) => {
@@ -4608,6 +4659,504 @@ export const UnifiedMasterReferenceHub: React.FC<UnifiedMasterReferenceHubProps>
                       </>
                     )}
                   </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* ============================================================== */}
+          {/* TAB: Cost Catalog Ref (بنود صاحب النشاط وأنواع الشركاء)         */}
+          {/* ============================================================== */}
+          {activeTab === 'cost_catalog' && (() => {
+            const internalItemsRef = costCatalogRef.filter((c) => c.scope === 'internal');
+            const externalItemsRef = costCatalogRef.filter((c) => c.scope === 'external');
+
+            const BASE_CAT_LABELS: Record<CostCatalogBaseCategory, string> = {
+              crew: 'طاقم العمل الداخلي',
+              fuel: 'الوقود والمحروقات',
+              other: 'مصروفات تشغيلية / تصاريح',
+              reps: 'مندوب مبيعات / وسيط',
+              transport: 'سائق / نقل خارجي',
+              external_crew: 'صاحب معدة / طاقم متعاقد'
+            };
+
+            const ADD_COST_CAT_SENTINEL = '__ZANOZA_ADD_COST_CAT__';
+
+            const defaultInternalCats: Array<{
+              id: string;
+              label: string;
+              baseCategory: CostCatalogBaseCategory;
+            }> = [
+              { id: 'crew', label: BASE_CAT_LABELS.crew, baseCategory: 'crew' },
+              { id: 'fuel', label: BASE_CAT_LABELS.fuel, baseCategory: 'fuel' },
+              { id: 'other', label: BASE_CAT_LABELS.other, baseCategory: 'other' }
+            ];
+            const defaultExternalCats: Array<{
+              id: string;
+              label: string;
+              baseCategory: CostCatalogBaseCategory;
+            }> = [
+              { id: 'reps', label: BASE_CAT_LABELS.reps, baseCategory: 'reps' },
+              { id: 'transport', label: BASE_CAT_LABELS.transport, baseCategory: 'transport' },
+              {
+                id: 'external_crew',
+                label: BASE_CAT_LABELS.external_crew,
+                baseCategory: 'external_crew'
+              }
+            ];
+
+            const getCategoryOptionsForScope = (scope: CostCatalogRefScope) => {
+              const fromDb = costCatalogCategories.filter(
+                (opt) => opt.scope === scope && opt.isActive !== false
+              );
+              if (fromDb.length > 0) {
+                return fromDb.map((opt) => ({
+                  id: opt.id,
+                  label: opt.label,
+                  baseCategory: opt.baseCategory
+                }));
+              }
+              return scope === 'internal' ? defaultInternalCats : defaultExternalCats;
+            };
+
+            const renderCatalogColumn = (params: {
+              scope: CostCatalogRefScope;
+              title: string;
+              subtitle: string;
+              items: CostCatalogRefItem[];
+              nameInput: string;
+              setNameInput: (v: string) => void;
+              baseCatInput: string;
+              setBaseCatInput: (v: string) => void;
+              descInput: string;
+              setDescInput: (v: string) => void;
+              placeholder: string;
+            }) => {
+              const isInt = params.scope === 'internal';
+              const scopeCategoryOptions = getCategoryOptionsForScope(params.scope);
+              const selectedCategoryObj =
+                scopeCategoryOptions.find((o) => o.id === params.baseCatInput) ||
+                scopeCategoryOptions[0];
+              const isAddingHere = addingCostCatScope === params.scope;
+
+              const commitAddCategory = () => {
+                const trimmed = newCostCatLabel.trim();
+                if (!trimmed || !onCreateCostCatalogCategory) return;
+                const created = onCreateCostCatalogCategory({
+                  scope: params.scope,
+                  label: trimmed,
+                  baseCategory: isInt ? 'other' : 'external_crew'
+                });
+                params.setBaseCatInput(created.id);
+                setNewCostCatLabel('');
+                setAddingCostCatScope(null);
+                notify(`✓ تمت إضافة «${created.label}» وحفظه في قاعدة البيانات`);
+              };
+
+              return (
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                    <div>
+                      <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                        {isInt ? (
+                          <Coins className="w-4 h-4 text-cyan-400" />
+                        ) : (
+                          <Users className="w-4 h-4 text-amber-400" />
+                        )}
+                        <span>{params.title}</span>
+                      </h4>
+                      <p className="text-[11px] text-slate-400 mt-0.5">{params.subtitle}</p>
+                    </div>
+                    <span className="text-xs font-mono tabular-nums text-cyan-300">
+                      {params.items.length} بند
+                    </span>
+                  </div>
+
+                  {/* Add Form */}
+                  <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-2.5 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={params.nameInput}
+                        onChange={(e) => params.setNameInput(e.target.value)}
+                        placeholder={params.placeholder}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                      />
+                      <select
+                        value={params.baseCatInput}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === ADD_COST_CAT_SENTINEL) {
+                            setAddingCostCatScope(params.scope);
+                            setNewCostCatLabel('');
+                            return;
+                          }
+                          params.setBaseCatInput(val);
+                        }}
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-cyan-500 cursor-pointer"
+                      >
+                        {scopeCategoryOptions.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                        <option value={ADD_COST_CAT_SENTINEL}>+ إضافة عنصر جديد...</option>
+                      </select>
+                    </div>
+
+                    {isAddingHere && (
+                      <div className="flex items-center gap-1.5 bg-slate-950 border border-cyan-500/40 rounded-lg p-2">
+                        <input
+                          type="text"
+                          autoFocus
+                          value={newCostCatLabel}
+                          onChange={(e) => setNewCostCatLabel(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              commitAddCategory();
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              setAddingCostCatScope(null);
+                              setNewCostCatLabel('');
+                            }
+                          }}
+                          placeholder={
+                            isInt
+                              ? 'اكتب اسم التصنيف الجديد لبنود صاحب النشاط...'
+                              : 'اكتب اسم نوع الشريك الجديد...'
+                          }
+                          className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400"
+                        />
+                        <button
+                          type="button"
+                          disabled={!newCostCatLabel.trim()}
+                          onClick={commitAddCategory}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>حفظ في القاعدة</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddingCostCatScope(null);
+                            setNewCostCatLabel('');
+                          }}
+                          className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 shrink-0 cursor-pointer"
+                          title="إلغاء"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={params.descInput}
+                        onChange={(e) => params.setDescInput(e.target.value)}
+                        placeholder="وصف مختصر للبند (اختياري)..."
+                        className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                      />
+                      <button
+                        type="button"
+                        disabled={!params.nameInput.trim() || !onCreateCostCatalogRef}
+                        onClick={() => {
+                          if (!params.nameInput.trim() || !onCreateCostCatalogRef) return;
+                          const created = onCreateCostCatalogRef({
+                            scope: params.scope,
+                            baseCategory:
+                              selectedCategoryObj?.baseCategory ??
+                              (isInt ? 'other' : 'external_crew'),
+                            categoryOptionId: selectedCategoryObj?.id,
+                            categoryLabel: selectedCategoryObj?.label,
+                            name: params.nameInput.trim(),
+                            description: params.descInput.trim()
+                          });
+                          params.setNameInput('');
+                          params.setDescInput('');
+                          notify(`✓ تمت إضافة «${created.name}» إلى المرجع الموحد`);
+                        }}
+                        className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-white text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50 ${
+                          isInt
+                            ? 'bg-cyan-600 hover:bg-cyan-500'
+                            : 'bg-amber-600 hover:bg-amber-500'
+                        }`}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>إضافة للمرجع</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Items List */}
+                  <div className="divide-y divide-slate-800/80 border border-slate-800 rounded-xl bg-slate-900/50 max-h-96 overflow-y-auto">
+                    {params.items.length === 0 ? (
+                      <p className="text-xs text-slate-500 py-8 text-center">
+                        لا توجد بنود مسجلة في هذا التصنيف بعد.
+                      </p>
+                    ) : (
+                      params.items.map((item) => (
+                        <div key={item.id} className="p-3 text-xs space-y-2">
+                          {editingCostRefId === item.id ? (
+                            <div className="space-y-2">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <input
+                                  type="text"
+                                  value={editingCostRefName}
+                                  onChange={(e) => setEditingCostRefName(e.target.value)}
+                                  className="w-full bg-slate-950 border border-cyan-500/50 rounded-lg px-2.5 py-1.5 text-white text-xs"
+                                />
+                                <select
+                                  value={editingCostRefBaseCat}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    if (val === ADD_COST_CAT_SENTINEL) {
+                                      setIsAddingEditCostCat(true);
+                                      setEditCostCatLabel('');
+                                      return;
+                                    }
+                                    setEditingCostRefBaseCat(val);
+                                  }}
+                                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs cursor-pointer"
+                                >
+                                  {scopeCategoryOptions.map((opt) => (
+                                    <option key={opt.id} value={opt.id}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                  <option value={ADD_COST_CAT_SENTINEL}>+ إضافة عنصر جديد...</option>
+                                </select>
+                              </div>
+                              {isAddingEditCostCat && (
+                                <div className="flex items-center gap-1.5 bg-slate-950 border border-cyan-500/40 rounded-lg p-1.5">
+                                  <input
+                                    type="text"
+                                    autoFocus
+                                    value={editCostCatLabel}
+                                    onChange={(e) => setEditCostCatLabel(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        const trimmed = editCostCatLabel.trim();
+                                        if (!trimmed || !onCreateCostCatalogCategory) return;
+                                        const created = onCreateCostCatalogCategory({
+                                          scope: params.scope,
+                                          label: trimmed,
+                                          baseCategory: isInt ? 'other' : 'external_crew'
+                                        });
+                                        setEditingCostRefBaseCat(created.id);
+                                        setEditCostCatLabel('');
+                                        setIsAddingEditCostCat(false);
+                                        notify(`✓ تمت إضافة «${created.label}» وحفظه في قاعدة البيانات`);
+                                      } else if (e.key === 'Escape') {
+                                        e.preventDefault();
+                                        setIsAddingEditCostCat(false);
+                                        setEditCostCatLabel('');
+                                      }
+                                    }}
+                                    placeholder="اكتب اسم العنصر الجديد..."
+                                    className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={!editCostCatLabel.trim()}
+                                    onClick={() => {
+                                      const trimmed = editCostCatLabel.trim();
+                                      if (!trimmed || !onCreateCostCatalogCategory) return;
+                                      const created = onCreateCostCatalogCategory({
+                                        scope: params.scope,
+                                        label: trimmed,
+                                        baseCategory: isInt ? 'other' : 'external_crew'
+                                      });
+                                      setEditingCostRefBaseCat(created.id);
+                                      setEditCostCatLabel('');
+                                      setIsAddingEditCostCat(false);
+                                      notify(`✓ تمت إضافة «${created.label}» وحفظه في قاعدة البيانات`);
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-cyan-600 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                                  >
+                                    حفظ
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setIsAddingEditCostCat(false);
+                                      setEditCostCatLabel('');
+                                    }}
+                                    className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              )}
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="text"
+                                  value={editingCostRefDesc}
+                                  onChange={(e) => setEditingCostRefDesc(e.target.value)}
+                                  placeholder="الوصف..."
+                                  className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!editingCostRefName.trim()) return;
+                                    const matchedOpt =
+                                      scopeCategoryOptions.find(
+                                        (o) => o.id === editingCostRefBaseCat
+                                      ) || scopeCategoryOptions[0];
+                                    onUpdateCostCatalogRef?.(item.id, {
+                                      name: editingCostRefName.trim(),
+                                      baseCategory:
+                                        matchedOpt?.baseCategory ??
+                                        (isInt ? 'other' : 'external_crew'),
+                                      categoryOptionId: matchedOpt?.id,
+                                      categoryLabel: matchedOpt?.label,
+                                      description: editingCostRefDesc.trim()
+                                    });
+                                    setEditingCostRefId(null);
+                                    setIsAddingEditCostCat(false);
+                                    notify(`✓ تم تحديث البند «${editingCostRefName.trim()}»`);
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg bg-cyan-600 text-white font-bold text-[11px] cursor-pointer"
+                                >
+                                  حفظ
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingCostRefId(null);
+                                    setIsAddingEditCostCat(false);
+                                  }}
+                                  className="p-1 text-slate-400 hover:text-white cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className={`font-bold ${
+                                      item.isActive ? 'text-white' : 'text-slate-500 line-through'
+                                    }`}
+                                  >
+                                    {item.name}
+                                  </span>
+                                  <span className="text-[10px] text-slate-400">
+                                    (
+                                    {item.categoryLabel ||
+                                      scopeCategoryOptions.find(
+                                        (o) => o.id === (item.categoryOptionId || item.baseCategory)
+                                      )?.label ||
+                                      BASE_CAT_LABELS[item.baseCategory]}
+                                    )
+                                  </span>
+                                </div>
+                                {item.description && (
+                                  <p className="text-[11px] text-slate-400 mt-0.5">
+                                    {item.description}
+                                  </p>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onUpdateCostCatalogRef?.(item.id, {
+                                      isActive: !item.isActive
+                                    });
+                                  }}
+                                  className={`px-2 py-1 rounded text-[10px] font-semibold cursor-pointer ${
+                                    item.isActive
+                                      ? 'bg-emerald-950/60 text-emerald-300 border border-emerald-700/40'
+                                      : 'bg-slate-800 text-slate-400'
+                                  }`}
+                                >
+                                  {item.isActive ? 'مفعّل' : 'معطّل'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingCostRefId(item.id);
+                                    setEditingCostRefName(item.name);
+                                    setEditingCostRefBaseCat(
+                                      item.categoryOptionId || item.baseCategory
+                                    );
+                                    setEditingCostRefDesc(item.description || '');
+                                    setIsAddingEditCostCat(false);
+                                  }}
+                                  className="p-1 text-slate-400 hover:text-cyan-300 cursor-pointer"
+                                  title="تعديل"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onDeleteCostCatalogRef?.(item.id);
+                                    notify(`تم حذف البند «${item.name}»`);
+                                  }}
+                                  className="p-1 text-slate-400 hover:text-rose-400 cursor-pointer"
+                                  title="حذف"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              );
+            };
+
+            return (
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+                <div className="border-b border-slate-800 pb-3">
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                    <Coins className="w-4 h-4 text-amber-400" />
+                    <span>مرجع بنود التكلفة التشغيلية وأنواع الشركاء</span>
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    يتم استدعاء هذه البنود مباشرة داخل صفحة التكلفة التشغيلية وصفحة الإضافات لبناء بنود صاحب النشاط (الداخلية) وأنواع الشركاء (الخارجية).
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {renderCatalogColumn({
+                    scope: 'internal',
+                    title: '1. بنود صاحب النشاط (التكلفة الداخلية)',
+                    subtitle: 'تظهر في بلوك التكلفة الداخلية لتصنيف مصاريف صاحب النشاط',
+                    items: internalItemsRef,
+                    nameInput: newInternalCostName,
+                    setNameInput: setNewInternalCostName,
+                    baseCatInput: newInternalCostBaseCat,
+                    setBaseCatInput: setNewInternalCostBaseCat,
+                    descInput: newInternalCostDesc,
+                    setDescInput: setNewInternalCostDesc,
+                    placeholder: 'مثال: ربان يخت، رسوم مارينا، وقود...'
+                  })}
+
+                  {renderCatalogColumn({
+                    scope: 'external',
+                    title: '2. أنواع الشركاء (التكلفة الخارجية)',
+                    subtitle: 'تظهر في بلوك التكلفة الخارجية لاختيار نوع الشريك أو المتعاقد',
+                    items: externalItemsRef,
+                    nameInput: newExternalPartnerName,
+                    setNameInput: setNewExternalPartnerName,
+                    baseCatInput: newExternalPartnerBaseCat,
+                    setBaseCatInput: setNewExternalPartnerBaseCat,
+                    descInput: newExternalPartnerDesc,
+                    setDescInput: setNewExternalPartnerDesc,
+                    placeholder: 'مثال: مندوب، سائق، صاحب معدة، مصور...'
+                  })}
                 </div>
               </div>
             );

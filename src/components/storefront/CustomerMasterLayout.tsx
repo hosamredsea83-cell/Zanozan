@@ -20,6 +20,7 @@ import {
   getNationalityDisplayLabel,
   isEgyptianNationality
 } from '../../utils/customerEligibility';
+import { STOREFRONT_LANGUAGES } from '../../utils/i18nJson';
 
 export type CustomerPortalSection =
   | 'catalog'
@@ -35,8 +36,8 @@ interface CustomerMasterLayoutProps {
   onSelectSection: (section: CustomerPortalSection) => void;
   currency?: 'EGP' | 'EUR';
   onChangeCurrency?: (currency: 'EGP' | 'EUR') => void;
-  lang: 'ar' | 'en';
-  onChangeLang: (lang: 'ar' | 'en') => void;
+  lang: string;
+  onChangeLang: (lang: string) => void;
   catalogCount: number;
   collectionsCount: number;
   offersCount: number;
@@ -73,7 +74,7 @@ export const CustomerMasterLayout: React.FC<CustomerMasterLayoutProps> = ({
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
 
-  const isEn = lang === 'en';
+  const isEn = lang !== 'ar';
 
   const navItems: {
     id: CustomerPortalSection;
@@ -284,32 +285,19 @@ export const CustomerMasterLayout: React.FC<CustomerMasterLayoutProps> = ({
 
               <div>
                 <div className="text-[11px] text-slate-400 mb-1.5">
-                  {isEn ? 'Language' : 'اللغة'}
+                  {isEn ? 'Language' : 'لغة العرض (ترجمة تلقائية)'}
                 </div>
-                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-900 border border-slate-800 rounded-lg">
-                  <button
-                    type="button"
-                    onClick={() => onChangeLang('ar')}
-                    className={`py-1.5 rounded-md font-semibold transition-colors ${
-                      lang === 'ar'
-                        ? 'bg-slate-800 text-white'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    العربية
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onChangeLang('en')}
-                    className={`py-1.5 rounded-md font-semibold transition-colors ${
-                      lang === 'en'
-                        ? 'bg-slate-800 text-white'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    English
-                  </button>
-                </div>
+                <select
+                  value={lang}
+                  onChange={(e) => onChangeLang(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white font-semibold focus:outline-none focus:border-cyan-500"
+                >
+                  {STOREFRONT_LANGUAGES.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.nativeLabel} ({opt.label})
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
           )}

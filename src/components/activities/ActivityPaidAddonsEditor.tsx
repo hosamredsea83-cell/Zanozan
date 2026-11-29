@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState, useEffect } from 'react';
 import { Plus, Search, Trash2, Sparkles, Check, ExternalLink, X } from 'lucide-react';
 import type { Activity } from '../../types/activity';
 import type { MasterAddonItem } from '../../types/addon';
+import type { PersonProfile } from '../../types/personProfile';
 import {
   ACTIVITY_TERMINOLOGY,
   type EntityTerminologyConfig
@@ -16,6 +17,7 @@ interface ActivityPaidAddonsEditorProps {
   hasCategorySelected?: boolean;
   selectedCategoryName?: string;
   terms?: EntityTerminologyConfig;
+  personProfiles?: PersonProfile[];
 }
 
 export const ActivityPaidAddonsEditor: React.FC<ActivityPaidAddonsEditorProps> = ({
@@ -26,7 +28,8 @@ export const ActivityPaidAddonsEditor: React.FC<ActivityPaidAddonsEditorProps> =
   notifyDbSuccess,
   hasCategorySelected = true,
   selectedCategoryName,
-  terms = ACTIVITY_TERMINOLOGY
+  terms = ACTIVITY_TERMINOLOGY,
+  personProfiles = []
 }) => {
   const [isPickerOpen, setIsPickerOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -134,14 +137,11 @@ export const ActivityPaidAddonsEditor: React.FC<ActivityPaidAddonsEditorProps> =
     setIsPickerOpen(false);
   };
 
-  const handleUpdateItemPrice = (
+  const handleUpdateItemField = (
     id: string,
-    field: 'priceEGP' | 'priceEUR',
-    value: number
+    patch: Partial<Activity['inclusions']['paidAddons'][number]>
   ) => {
-    onChangePaidAddons(
-      paidAddons.map((p) => (p.id === id ? { ...p, [field]: Math.max(0, value || 0) } : p))
-    );
+    onChangePaidAddons(paidAddons.map((p) => (p.id === id ? { ...p, ...patch } : p)));
   };
 
   const handleRemoveItem = (id: string) => {
@@ -364,50 +364,109 @@ export const ActivityPaidAddonsEditor: React.FC<ActivityPaidAddonsEditorProps> =
           {paidAddons.map((addon) => (
             <div
               key={addon.id}
-              className="bg-slate-950 border border-slate-800 rounded-xl p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
+              className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2 text-xs"
             >
-              <div className="min-w-0">
-                <div className="font-bold text-white truncate">{addon.title}</div>
-                <div className="text-[10px] text-slate-400">
-                  {addon.unitLabel || 'خيار إضافي مدفوع عند الدفع'}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="min-w-0">
+                  <div className="font-bold text-white truncate">{addon.title}</div>
+                  <div className="text-[10px] text-slate-400">
+                    {addon.unitLabel || 'خيار إضافي مدفوع عند الدفع'}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-lg px-2 py-1">
+                    <span className="text-[10px] text-slate-400">بيع ج.م</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={addon.priceEGP}
+                      onChange={(e) =>
+                        handleUpdateItemField(addon.id, {
+                          priceEGP: Math.max(0, parseFloat(e.target.value) || 0)
+                        })
+                      }
+                      className="w-20 bg-transparent text-emerald-300 font-mono font-bold text-xs focus:outline-none text-center"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-lg px-2 py-1">
+                    <span className="text-[10px] text-slate-400">بيع €</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={addon.priceEUR}
+                      onChange={(e) =>
+                        handleUpdateItemField(addon.id, {
+                          priceEUR: Math.max(0, parseFloat(e.target.value) || 0)
+                        })
+                      }
+                      className="w-16 bg-transparent text-amber-300 font-mono font-bold text-xs focus:outline-none text-center"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveItem(addon.id)}
+                    className="p-1.5 rounded-lg bg-slate-900 hover:bg-rose-950/60 border border-slate-800 hover:border-rose-700/50 text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
+                    title="حذف الخيار الإضافي"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-lg px-2 py-1">
-                  <span className="text-[10px] text-slate-400">ج.م</span>
+              {/* Optional Add-on Cost / Supplier Share Row */}
+              <div className="pt-2 border-t border-slate-800/70 grid grid-cols-1 sm:grid-cols-3 gap-2 items-center text-[11px]">
+                <div className="flex items-center gap-1.5 bg-slate-900/70 border border-slate-800 rounded-lg px-2 py-1">
+                  <span className="text-[10px] text-slate-400 whitespace-nowrap">تكلفة المورد ج.م:</span>
                   <input
                     type="number"
                     min={0}
-                    value={addon.priceEGP}
+                    value={addon.costEGP || ''}
+                    placeholder="0"
                     onChange={(e) =>
-                      handleUpdateItemPrice(addon.id, 'priceEGP', parseFloat(e.target.value) || 0)
+                      handleUpdateItemField(addon.id, {
+                        costEGP: Math.max(0, parseFloat(e.target.value) || 0)
+                      })
                     }
-                    className="w-20 bg-transparent text-emerald-300 font-mono font-bold text-xs focus:outline-none text-center"
+                    className="w-full bg-transparent text-rose-300 font-mono font-semibold focus:outline-none text-center"
                   />
                 </div>
-
-                <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-lg px-2 py-1">
-                  <span className="text-[10px] text-slate-400">€</span>
+                <div className="flex items-center gap-1.5 bg-slate-900/70 border border-slate-800 rounded-lg px-2 py-1">
+                  <span className="text-[10px] text-slate-400 whitespace-nowrap">تكلفة المورد €:</span>
                   <input
                     type="number"
                     min={0}
-                    value={addon.priceEUR}
+                    step="0.5"
+                    value={addon.costEUR || ''}
+                    placeholder="0"
                     onChange={(e) =>
-                      handleUpdateItemPrice(addon.id, 'priceEUR', parseFloat(e.target.value) || 0)
+                      handleUpdateItemField(addon.id, {
+                        costEUR: Math.max(0, parseFloat(e.target.value) || 0)
+                      })
                     }
-                    className="w-16 bg-transparent text-amber-300 font-mono font-bold text-xs focus:outline-none text-center"
+                    className="w-full bg-transparent text-amber-200 font-mono font-semibold focus:outline-none text-center"
                   />
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => handleRemoveItem(addon.id)}
-                  className="p-1.5 rounded-lg bg-slate-900 hover:bg-rose-950/60 border border-slate-800 hover:border-rose-700/50 text-slate-400 hover:text-rose-400 transition-colors cursor-pointer"
-                  title="حذف الخيار الإضافي"
+                <select
+                  value={addon.supplierProfileId || ''}
+                  onChange={(e) => {
+                    const prof = personProfiles.find((p) => p.id === e.target.value);
+                    handleUpdateItemField(addon.id, {
+                      supplierProfileId: prof?.id || undefined,
+                      supplierName: prof?.name || undefined
+                    });
+                  }}
+                  className="w-full bg-slate-900/70 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-cyan-500"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                  <option value="">مصروف ذاتي (بدون مورد خارجي)</option>
+                  {personProfiles.map((prof) => (
+                    <option key={prof.id} value={prof.id}>
+                      مورد: {prof.name}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
           ))}

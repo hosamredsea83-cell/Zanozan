@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { Activity, CategoryRecord } from '../../types/activity';
+import type { Activity, CategoryRecord, PricingPropertyItem } from '../../types/activity';
 import type { AppUser } from '../../types/auth';
 import type {
   EquipmentItem,
@@ -25,6 +25,7 @@ interface EquipmentSectionProps {
   equipments: EquipmentItem[];
   equipmentTypes: EquipmentTypeDefinition[];
   equipmentProperties: EquipmentPropertyItem[];
+  pricingProperties?: PricingPropertyItem[];
   specGroups?: SpecGroupRecord[];
   activities: Activity[];
   categoryRecords: CategoryRecord[];
@@ -88,6 +89,7 @@ export const EquipmentSection: React.FC<EquipmentSectionProps> = ({
   equipments,
   equipmentTypes,
   equipmentProperties,
+  pricingProperties = [],
   specGroups = [],
   activities,
   categoryRecords,
@@ -236,6 +238,7 @@ export const EquipmentSection: React.FC<EquipmentSectionProps> = ({
           equipments={equipments}
           equipmentTypes={equipmentTypes}
           equipmentProperties={equipmentProperties}
+          pricingProperties={pricingProperties}
           specGroups={specGroups}
           categoryRecords={categoryRecords}
           activities={activities}

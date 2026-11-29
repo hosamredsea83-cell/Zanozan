@@ -4,6 +4,7 @@ export type FixedRoleGroupId =
   | 'subscriber'
   | 'employee'
   | 'driver'
+  | 'equipment_owner'
   | 'tour_guide'
   | 'delegate'
   | 'customer';
@@ -14,6 +15,7 @@ export type SubscriptionTypeId =
   | 'enterprise_fleet'
   | 'basic_partner'
   | 'driver_field'
+  | 'equipment_owner_fleet'
   | 'guide_field'
   | 'delegate_sales'
   | 'employee_seat'
@@ -25,6 +27,7 @@ export const SUBSCRIPTION_TYPE_LABELS: Record<SubscriptionTypeId, string> = {
   enterprise_fleet: 'باقة الشركات والأساطيل',
   basic_partner: 'الباقة الأساسية للشركاء',
   driver_field: 'اشتراك سائق نقل سياحي',
+  equipment_owner_fleet: 'اشتراك صاحب معدة وتشغيل',
   guide_field: 'اشتراك مرشد / مرافق سياحي',
   delegate_sales: 'اشتراك مندوب مبيعات وعمولات',
   employee_seat: 'اشتراك موظف تشغيل',
@@ -154,10 +157,18 @@ export const DEFAULT_FIXED_ROLE_TEMPLATES: Record<FixedRoleGroupId, FixedRoleTem
   driver: {
     id: 'driver',
     label: 'سائق',
-    summary: 'سائق نقل سياحي يرى مهام التوصيل، مستحقاته المالية، والتحصيل الميداني.',
+    summary: 'بوابة السائق: الرئيسية، الطلبات المتوفرة، المحفظة، الملف الشخصي، وسيلة التنقل، والمستندات.',
     defaultSubscription: 'driver_field',
-    viewPermissions: ['view_logistics', 'view_bookings', 'view_finance', 'view_profiles', 'view_customer_store'],
-    actionPermissions: ['act_edit', 'act_finance_collect']
+    viewPermissions: ['view_logistics', 'view_bookings', 'view_finance', 'view_profiles'],
+    actionPermissions: ['act_create', 'act_edit', 'act_finance_collect']
+  },
+  equipment_owner: {
+    id: 'equipment_owner',
+    label: 'صاحب معدة',
+    summary: 'بوابة صاحب المعدة: الرئيسية، الطلبات المتوفرة، المحفظة، الملف الشخصي، المعدات والوسائل، والمستندات.',
+    defaultSubscription: 'equipment_owner_fleet',
+    viewPermissions: ['view_equipments', 'view_bookings', 'view_finance', 'view_profiles'],
+    actionPermissions: ['act_create', 'act_edit', 'act_finance_collect']
   },
   tour_guide: {
     id: 'tour_guide',
@@ -206,6 +217,7 @@ export const DYNAMIC_DEPARTMENTS: DynamicDepartmentGroup[] = [
     viewGroupId: 'view_dashboard',
     items: [
       { id: 'dyn_dashboard_view', label: 'عرض لوحة التحكم العامة', navKey: 'dashboard', actionKind: 'view' },
+      { id: 'dyn_additions_hub', label: 'مركز الإضافات السريعة', navKey: 'additions_hub', actionKind: 'create' },
       { id: 'dyn_favorites_manage', label: 'المفضلة وقوائم الاختيار', navKey: 'activity_favorites', actionKind: 'operate' },
       { id: 'dyn_storefront_view', label: 'بوابة العميل والمتجر', navKey: 'customer_storefront', actionKind: 'view' },
       { id: 'dyn_pricing_tool', label: 'أداة التسعير والضرائب', navKey: 'pricing_tool', actionKind: 'edit' },
@@ -265,7 +277,9 @@ export const DYNAMIC_DEPARTMENTS: DynamicDepartmentGroup[] = [
       { id: 'dyn_fin_wallets', label: 'المحفظة والتوريد QR', navKey: 'finance_wallets', actionKind: 'view' },
       { id: 'dyn_fin_cashier', label: 'التحصيل اليدوي والتسويات', navKey: 'finance_cashier', actionKind: 'operate' },
       { id: 'dyn_fin_approve', label: 'اعتماد التحويلات والتسويات', navKey: 'finance_cashier', actionKind: 'approve' },
-      { id: 'dyn_fin_op_costs', label: 'التكلفة التشغيلية', navKey: 'operational_costs', actionKind: 'edit' }
+      { id: 'dyn_fin_op_costs', label: 'التكلفة التشغيلية', navKey: 'operational_costs', actionKind: 'edit' },
+      { id: 'dyn_fin_op_costs_summary', label: 'حساب مجمل التكاليف بعد الرحلة / النشاط', navKey: 'operational_costs_summary', actionKind: 'view' },
+      { id: 'dyn_fin_trip_cost_records', label: 'سجل الرحلات والتكاليف والأرباح', navKey: 'trip_cost_records', actionKind: 'operate' }
     ]
   },
   {
@@ -288,6 +302,7 @@ export const DYNAMIC_DEPARTMENTS: DynamicDepartmentGroup[] = [
       { id: 'dyn_bk_act_view', label: 'عرض حجوزات الأنشطة', navKey: 'bookings_activities', actionKind: 'view' },
       { id: 'dyn_bk_act_approve', label: 'اعتماد ورفض الحجوزات', navKey: 'bookings_activities', actionKind: 'approve' },
       { id: 'dyn_bk_trip_view', label: 'عرض وإدارة حجوزات الرحلات', navKey: 'bookings_trips', actionKind: 'operate' },
+      { id: 'dyn_bk_availability', label: 'إضافة مواعيد الحجز', navKey: 'booking_availability', actionKind: 'edit' },
       { id: 'dyn_bk_create', label: 'تسجيل حجز جديد', navKey: 'bookings_activities', actionKind: 'create' },
       { id: 'dyn_bk_in_trip', label: 'طلبات أثناء الرحلة / النشاط', navKey: 'bookings_in_trip_requests', actionKind: 'operate' },
       { id: 'dyn_bk_print', label: 'طباعة تذاكر وفواتير نهاية اليوم', navKey: 'bookings_in_trip_requests', actionKind: 'operate' }
@@ -301,8 +316,9 @@ export const DYNAMIC_DEPARTMENTS: DynamicDepartmentGroup[] = [
       { id: 'dyn_gov_approvals', label: 'الأداء واعتماد النشر', navKey: 'performance_approvals', actionKind: 'approve' },
       { id: 'dyn_gov_reports', label: 'التقارير المالية والتشغيلية', navKey: 'reports', actionKind: 'view' },
       { id: 'dyn_gov_audit', label: 'إدارة السجلات بالمنصة', navKey: 'platform_audit_logs', actionKind: 'view' },
-      { id: 'dyn_gov_users_view', label: 'عرض إدارة المستخدمين', navKey: 'user_management', actionKind: 'view' },
-      { id: 'dyn_gov_users_edit', label: 'تعديل المستخدمين والصلاحيات', navKey: 'user_management', actionKind: 'edit' },
+      { id: 'dyn_gov_users_view', label: 'عرض وإضافة المستخدمين', navKey: 'user_add', actionKind: 'view' },
+      { id: 'dyn_gov_users_create', label: 'إضافة وتعديل بيانات المستخدمين', navKey: 'user_add', actionKind: 'create' },
+      { id: 'dyn_gov_users_edit', label: 'صلاحيات المستخدمين', navKey: 'user_permissions', actionKind: 'edit' },
       { id: 'dyn_gov_themes', label: 'القوالب والألوان والخطوط', navKey: 'owner_theme_studio', actionKind: 'edit' }
     ]
   }
@@ -334,7 +350,12 @@ export function deriveDynamicIdsFromFixedTemplate(tpl: FixedRoleTemplate): strin
       if (item.navKey === 'customer_storefront' && !views.has('view_customer_store')) continue;
       if (item.navKey === 'unified_reference' && !views.has('view_unified_ref')) continue;
       if (item.navKey === 'person_profiles' && !views.has('view_profiles')) continue;
-      if (item.navKey === 'user_management' && !views.has('view_user_management')) continue;
+      if (
+        (item.navKey === 'user_management' || item.navKey === 'user_add' || item.navKey === 'user_permissions') &&
+        !views.has('view_user_management')
+      ) {
+        continue;
+      }
       if (item.navKey === 'pricing_tool' && !actions.has('act_pricing_edit') && tpl.id !== 'super_admin') continue;
 
       if (item.actionKind === 'view') {
@@ -366,9 +387,11 @@ export interface ManagedUserPermissionRecord {
   email?: string;
   companyName: string;
   nationality?: string;
+  preferredLanguage?: string;
   customerScope?: 'platform' | 'company';
   registeredCompanyId?: string;
   registeredCompanyName?: string;
+  addedByUserId?: string;
   registrationSource?: 'platform_signup' | 'company_page' | 'booking_clerk';
   fixedRole: FixedRoleGroupId;
   subscriptionType: SubscriptionTypeId;
@@ -404,10 +427,12 @@ export function computeEffectiveNavKeysForRecord(
   if (record.permissionMode === 'fixed_group') {
     deriveDynamicIdsFromFixedTemplate({
       ...tpl,
-      viewPermissions:
-        record.customViewPermissions.length > 0 ? record.customViewPermissions : tpl.viewPermissions,
-      actionPermissions:
-        record.customActionPermissions.length > 0 ? record.customActionPermissions : tpl.actionPermissions
+      viewPermissions: Array.isArray(record.customViewPermissions)
+        ? record.customViewPermissions
+        : tpl.viewPermissions,
+      actionPermissions: Array.isArray(record.customActionPermissions)
+        ? record.customActionPermissions
+        : tpl.actionPermissions
     }).forEach((id) => allowedDynamicIds.add(id));
   } else if (record.permissionMode === 'dynamic_custom') {
     record.dynamicPermissions.forEach((id) => allowedDynamicIds.add(id));
@@ -424,5 +449,39 @@ export function computeEffectiveNavKeysForRecord(
       }
     }
   }
+  if (navSet.has('user_add') || navSet.has('user_permissions')) {
+    navSet.add('user_management');
+  }
+  if (navSet.has('user_management')) {
+    navSet.add('user_add');
+    if (allowedDynamicIds.has('dyn_gov_users_edit')) {
+      navSet.add('user_permissions');
+    }
+  }
+
+  if (
+    record.fixedRole === 'admin' ||
+    record.fixedRole === 'subscriber' ||
+    record.fixedRole === 'employee'
+  ) {
+    if (
+      allowedDynamicIds.has('dyn_dashboard_view') ||
+      allowedDynamicIds.has('dyn_act_create') ||
+      allowedDynamicIds.has('dyn_eq_create') ||
+      allowedDynamicIds.has('dyn_log_create')
+    ) {
+      navSet.add('additions_hub');
+    }
+  }
+
+  if (record.fixedRole === 'driver' || record.fixedRole === 'equipment_owner') {
+    navSet.add('partner_portal_home');
+    navSet.add('partner_portal_requests');
+    navSet.add('partner_portal_wallet');
+    navSet.add('partner_portal_profile');
+    navSet.add('partner_portal_assets');
+    navSet.add('partner_portal_documents');
+  }
+
   return navSet;
 }

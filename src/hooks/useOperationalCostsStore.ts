@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { AppUser } from '../types/auth';
-import type { ActivityCostProfile } from '../types/operationalCost';
+import {
+  getCostProfileLinkedEntities,
+  type ActivityCostProfile
+} from '../types/operationalCost';
 import {
   loadOperationalCostProfilesFromDb,
   saveOperationalCostProfilesToDb
@@ -49,14 +52,34 @@ export function useOperationalCostsStore(
     }
   ): ActivityCostProfile => {
     const nowIso = new Date().toISOString();
-    const existing =
-      (draft.id ? allCostProfiles.find((p) => p.id === draft.id) : undefined) ||
-      allCostProfiles.find(
-        (p) =>
-          p.ownerId === currentUser.id &&
-          p.entityId === draft.entityId &&
-          p.entityType === draft.entityType
-      );
+    const todayDate = nowIso.slice(0, 10);
+    const normalizedLinked = getCostProfileLinkedEntities({
+      linkedEntities: draft.linkedEntities,
+      entityId: draft.entityId,
+      entityType: draft.entityType,
+      entityName: draft.entityName
+    });
+    const primaryEntity = normalizedLinked[0] || {
+      entityId: draft.entityId,
+      entityType: draft.entityType,
+      entityName: draft.entityName
+    };
+    const effectiveDate =
+      draft.effectiveDate && draft.effectiveDate.trim()
+        ? draft.effectiveDate.trim().slice(0, 10)
+        : todayDate;
+    const effectiveEndDate =
+      draft.effectiveEndDate && draft.effectiveEndDate.trim()
+        ? draft.effectiveEndDate.trim().slice(0, 10)
+        : undefined;
+    const profileName = draft.profileName?.trim() || undefined;
+
+    const existing = draft.id ? allCostProfiles.find((p) => p.id === draft.id) : undefined;
+    const displayLabel =
+      profileName ||
+      (normalizedLinked.length > 1
+        ? `${primaryEntity.entityName} (+${normalizedLinked.length - 1})`
+        : primaryEntity.entityName);
 
     if (existing) {
       const updated: ActivityCostProfile = {
@@ -64,6 +87,13 @@ export function useOperationalCostsStore(
         ...draft,
         id: existing.id,
         ownerId: currentUser.id,
+        profileName,
+        effectiveDate,
+        effectiveEndDate,
+        linkedEntities: normalizedLinked,
+        entityId: primaryEntity.entityId,
+        entityType: primaryEntity.entityType,
+        entityName: primaryEntity.entityName,
         createdAt: existing.createdAt || nowIso,
         updatedAt: nowIso,
         auditTrail: buildUpdateAuditTrail(currentUser, existing.auditTrail)
@@ -75,8 +105,8 @@ export function useOperationalCostsStore(
         action: 'update',
         domain: 'operational_cost',
         entityId: updated.id,
-        entityName: updated.entityName,
-        summary: `حدّث ${currentUser.name} ملف التكلفة التشغيلية لـ «${updated.entityName}» (${updated.items.length} بنود)`
+        entityName: displayLabel,
+        summary: `حدّث ${currentUser.name} ملف التكلفة التشغيلية «${displayLabel}» (${effectiveDate} · ${normalizedLinked.length} نشاط/رحلة · ${updated.items.length} بنود)`
       });
       return updated;
     }
@@ -85,6 +115,13 @@ export function useOperationalCostsStore(
       ...draft,
       id: `opc-${Date.now().toString().slice(-6)}-${Math.random().toString(36).slice(2, 5)}`,
       ownerId: currentUser.id,
+      profileName,
+      effectiveDate,
+      effectiveEndDate,
+      linkedEntities: normalizedLinked,
+      entityId: primaryEntity.entityId,
+      entityType: primaryEntity.entityType,
+      entityName: primaryEntity.entityName,
       createdAt: nowIso,
       updatedAt: nowIso,
       auditTrail: buildCreateAuditTrail(currentUser)
@@ -95,8 +132,8 @@ export function useOperationalCostsStore(
       action: 'create',
       domain: 'operational_cost',
       entityId: created.id,
-      entityName: created.entityName,
-      summary: `أنشأ ${currentUser.name} ملف التكلفة التشغيلية لـ «${created.entityName}» (${created.items.length} بنود)`
+      entityName: displayLabel,
+      summary: `أنشأ ${currentUser.name} ملف التكلفة التشغيلية «${displayLabel}» (${effectiveDate} · ${normalizedLinked.length} نشاط/رحلة · ${created.items.length} بنود)`
     });
     return created;
   };

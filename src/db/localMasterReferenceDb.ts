@@ -1,5 +1,7 @@
 import type {
   CityRecord,
+  CostCatalogCategoryOption,
+  CostCatalogRefItem,
   CountryRecord,
   EquipmentUnitKindItem,
   InclusionCatalogItem,
@@ -10,6 +12,8 @@ import type {
 } from '../types/masterReference';
 import {
   CITIES_REF_STORE_NAME,
+  COST_CATALOG_CATEGORIES_STORE_NAME,
+  COST_CATALOG_REF_STORE_NAME,
   COUNTRIES_REF_STORE_NAME,
   EQUIPMENT_UNIT_KINDS_STORE_NAME,
   INCLUSIONS_CATALOG_STORE_NAME,
@@ -29,6 +33,8 @@ const LS_MFG_MODELS_FALLBACK = 'zanoza_db_ref_mfg_models_v11';
 const LS_COUNTRIES_FALLBACK = 'zanoza_db_ref_countries_v11';
 const LS_CITIES_FALLBACK = 'zanoza_db_ref_cities_v11';
 const LS_MEETING_POINTS_FALLBACK = 'zanoza_db_ref_meeting_points_v11';
+const LS_COST_CATALOG_FALLBACK = 'zanoza_db_ref_cost_catalog_v12';
+const LS_COST_CATEGORIES_FALLBACK = 'zanoza_db_ref_cost_categories_v13';
 
 const SEED_TS = '2026-11-01T08:00:00.000Z';
 
@@ -1185,6 +1191,232 @@ export const saveMeetingPointsRefToDb = (items: MeetingPointRecord[]) =>
 export const resetMeetingPointsRefDb = async () => {
   const seeded = buildInitialMeetingPointsRef();
   await saveMeetingPointsRefToDb(seeded);
+  return seeded;
+};
+
+export function buildInitialCostCatalogRef(): CostCatalogRefItem[] {
+  return [
+    // بنود صاحب النشاط (التكلفة الداخلية)
+    {
+      id: 'cc-int-captain',
+      scope: 'internal',
+      baseCategory: 'crew',
+      name: 'ربان / قائد المركب أو الرحلة',
+      description: 'أجر القبطان أو القائد الأساسي للتشغيلة',
+      isActive: true,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'cc-int-crew',
+      scope: 'internal',
+      baseCategory: 'crew',
+      name: 'طاقم بحارة ومضيفين داخلي',
+      description: 'أجور البحارة أو فريق الاستقبال والخدمة الداخلي',
+      isActive: true,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'cc-int-guide',
+      scope: 'internal',
+      baseCategory: 'crew',
+      name: 'مرشد / مدرب غوص داخلي',
+      description: 'مدرب أو مرشد تابع لصاحب النشاط',
+      isActive: true,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'cc-int-fuel',
+      scope: 'internal',
+      baseCategory: 'fuel',
+      name: 'وقود وسولار وبنزين وزيوت',
+      description: 'تكلفة المحروقات للمراكب أو الدراجات الصحراوية',
+      isActive: true,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'cc-int-marina',
+      scope: 'internal',
+      baseCategory: 'other',
+      name: 'رسوم مارينا ومحمية وتصاريح',
+      description: 'تذاكر المحميات البحرية، تراخيص السير، ورسوم الرسو',
+      isActive: true,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'cc-int-catering',
+      scope: 'internal',
+      baseCategory: 'other',
+      name: 'وجبات غداء ومشروبات وضيافة',
+      description: 'تكلفة الإعاشة والمياه والثلج للفرد أو للرحلة',
+      isActive: true,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'cc-int-supplies',
+      scope: 'internal',
+      baseCategory: 'other',
+      name: 'تجهيزات وصيانة تشغيلية',
+      description: 'مستهلكات الرحلة وصيانة دورية خاصة بالتشغيل',
+      isActive: true,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    // أنواع الشركاء (التكلفة الخارجية)
+    {
+      id: 'cc-ext-rep',
+      scope: 'external',
+      baseCategory: 'reps',
+      name: 'مندوب مبيعات / وسيط حجز',
+      description: 'مندوب الفندق أو السمسار الوسيط للحجوزات',
+      isActive: true,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'cc-ext-driver',
+      scope: 'external',
+      baseCategory: 'transport',
+      name: 'سائق / وسيلة نقل خارجية',
+      description: 'سائق سيارة أو ميكروباص أو أتوبيس نقل من وإلى الفندق',
+      isActive: true,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'cc-ext-equip-owner',
+      scope: 'external',
+      baseCategory: 'external_crew',
+      name: 'صاحب معدة / باجي / يخت',
+      description: 'مالك معدة مؤجرة أو باجي أو مركب مشارك بالتنفيذ',
+      isActive: true,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'cc-ext-guide',
+      scope: 'external',
+      baseCategory: 'external_crew',
+      name: 'مرشد سياحي / مدرب متعاقد (فري لانس)',
+      description: 'مرشد أو مدرب خارجي متعاقد بالرحلة أو بالفرد',
+      isActive: true,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'cc-ext-photographer',
+      scope: 'external',
+      baseCategory: 'external_crew',
+      name: 'مصور فوتوغرافي / فيديو خارجي',
+      description: 'مصور مرافق للرحلة بنظام التشغيلة أو لكل عميل',
+      isActive: true,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'cc-ext-operator',
+      scope: 'external',
+      baseCategory: 'external_crew',
+      name: 'مشغل / منفذ شريك للنشاط',
+      description: 'شركة أو منفذ خارجي يتولى تشغيل جزء من الرحلة',
+      isActive: true,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    }
+  ];
+}
+
+export const loadCostCatalogRefFromDb = () =>
+  loadOrSeedCatalog(COST_CATALOG_REF_STORE_NAME, LS_COST_CATALOG_FALLBACK, buildInitialCostCatalogRef);
+export const saveCostCatalogRefToDb = (items: CostCatalogRefItem[]) =>
+  replaceStoreAll(COST_CATALOG_REF_STORE_NAME, items, LS_COST_CATALOG_FALLBACK);
+export const resetCostCatalogRefDb = async () => {
+  const seeded = buildInitialCostCatalogRef();
+  await saveCostCatalogRefToDb(seeded);
+  return seeded;
+};
+
+export function buildInitialCostCatalogCategories(): CostCatalogCategoryOption[] {
+  return [
+    {
+      id: 'crew',
+      scope: 'internal',
+      baseCategory: 'crew',
+      label: 'طاقم العمل الداخلي',
+      isBuiltIn: true,
+      isActive: true,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'fuel',
+      scope: 'internal',
+      baseCategory: 'fuel',
+      label: 'الوقود والمحروقات',
+      isBuiltIn: true,
+      isActive: true,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'other',
+      scope: 'internal',
+      baseCategory: 'other',
+      label: 'مصروفات تشغيلية / تصاريح',
+      isBuiltIn: true,
+      isActive: true,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'reps',
+      scope: 'external',
+      baseCategory: 'reps',
+      label: 'مندوب مبيعات / وسيط',
+      isBuiltIn: true,
+      isActive: true,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'transport',
+      scope: 'external',
+      baseCategory: 'transport',
+      label: 'سائق / نقل خارجي',
+      isBuiltIn: true,
+      isActive: true,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'external_crew',
+      scope: 'external',
+      baseCategory: 'external_crew',
+      label: 'صاحب معدة / طاقم متعاقد',
+      isBuiltIn: true,
+      isActive: true,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    }
+  ];
+}
+
+export const loadCostCatalogCategoriesFromDb = () =>
+  loadOrSeedCatalog(
+    COST_CATALOG_CATEGORIES_STORE_NAME,
+    LS_COST_CATEGORIES_FALLBACK,
+    buildInitialCostCatalogCategories
+  );
+export const saveCostCatalogCategoriesToDb = (items: CostCatalogCategoryOption[]) =>
+  replaceStoreAll(COST_CATALOG_CATEGORIES_STORE_NAME, items, LS_COST_CATEGORIES_FALLBACK);
+export const resetCostCatalogCategoriesDb = async () => {
+  const seeded = buildInitialCostCatalogCategories();
+  await saveCostCatalogCategoriesToDb(seeded);
   return seeded;
 };
 

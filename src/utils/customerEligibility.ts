@@ -1,6 +1,7 @@
 import type { Activity } from '../types/activity';
 import type { AppUser } from '../types/auth';
 import type { TripRecord } from '../types/trip';
+import { getCustomerNationalityOptionLabel } from './customerUiI18n';
 
 export type CustomerScopeType = 'platform' | 'company';
 export type CustomerRegistrationSource =
@@ -62,15 +63,9 @@ export function resolveAutoCurrencyByNationality(
 
 export function getNationalityDisplayLabel(
   nationality?: string | null,
-  lang: 'ar' | 'en' = 'ar'
+  lang: string = 'en'
 ): string {
-  const val = (nationality || '').trim();
-  if (!val) return lang === 'en' ? 'Not specified' : 'غير محددة';
-  const found = CUSTOMER_NATIONALITY_OPTIONS.find(
-    (o) => o.value.toLowerCase() === val.toLowerCase()
-  );
-  if (found) return lang === 'en' ? found.labelEn : found.labelAr;
-  return val;
+  return getCustomerNationalityOptionLabel(nationality, lang);
 }
 
 export interface CustomerVisibilityContext {

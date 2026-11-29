@@ -6,8 +6,7 @@ import {
 } from 'lucide-react';
 import { Activity } from '../../types/activity';
 import { AppUser } from '../../types/auth';
-import { Asset } from '../MediaUploadSection';
-import { StandardMediaUploader } from '../shared/StandardMediaUploader';
+import { StandardMediaUploader, type Asset } from '../shared';
 
 export interface ActivityCollection {
   id: string;

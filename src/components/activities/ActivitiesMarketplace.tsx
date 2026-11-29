@@ -2,10 +2,11 @@ import React, { useState, useMemo } from 'react';
 import { Activity, CentralCategoryType } from '../../types/activity';
 import { 
   Store, Heart, GitCompare, Search, Filter, MapPin, Clock, Users, 
-  DollarSign, Shield, Building2, User, Check, X, ArrowUpDown, 
+  DollarSign, Shield, Building2, User, Check, ArrowUpDown, 
   Sparkles, ExternalLink, SlidersHorizontal, CheckCircle2, ChevronDown
 } from 'lucide-react';
 
+import { NavigationItemKey } from '../layout/Sidebar';
 import { AppUser } from '../../types/auth';
 import { EquipmentItem, EquipmentTypeDefinition } from '../../types/equipment';
 import { ActivityCardMediaGallery, ActivityCardAllProperties } from './ActivityCardSections';
@@ -22,6 +23,7 @@ interface ActivitiesMarketplaceProps {
   onClearCompare: () => void;
   onSelectActivity: (activity: Activity) => void;
   onEditActivity?: (activity: Activity) => void;
+  onNavigate?: (key: NavigationItemKey) => void;
   equipments?: EquipmentItem[];
   equipmentTypes?: EquipmentTypeDefinition[];
   platformPricingSettings?: PlatformPricingSettings;
@@ -37,6 +39,7 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
   onClearCompare,
   onSelectActivity,
   onEditActivity,
+  onNavigate,
   equipments = [],
   equipmentTypes = [],
   platformPricingSettings
@@ -47,7 +50,11 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
   const [selectedCity, setSelectedCity] = useState<string>('all');
   const [showFavoritesOnly, setShowFavoritesOnly] = useState<boolean>(false);
   const [sortBy, setSortBy] = useState<'recommended' | 'price_asc' | 'price_desc' | 'duration'>('recommended');
-  const [showComparisonModal, setShowComparisonModal] = useState<boolean>(false);
+  const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
+
+  const toggleExpandCard = (id: string) => {
+    setExpandedCardIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
 
   // Extract unique owners from all activities
   const uniqueOwners = useMemo(() => {
@@ -127,11 +134,6 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
     });
   }, [activities, searchQuery, selectedOwner, selectedCategory, selectedCity, showFavoritesOnly, favoriteIds, sortBy]);
 
-  // Compared activities list
-  const comparedActivities = useMemo(() => {
-    return activities.filter((a) => compareIds.includes(a.id));
-  }, [activities, compareIds]);
-
   const getCategoryLabel = (cat: CentralCategoryType) => {
     switch (cat) {
       case 'yacht':
@@ -189,7 +191,7 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
 
             {/* Comparison Quick Button */}
             <button
-              onClick={() => setShowComparisonModal(true)}
+              onClick={() => onNavigate?.('compare_activities')}
               disabled={compareIds.length === 0}
               className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
                 compareIds.length > 0
@@ -329,9 +331,24 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
           {filteredActivities.map((act) => {
             const isFav = favoriteIds.includes(act.id);
             const isCompared = compareIds.includes(act.id);
+            const isExpanded = !!expandedCardIds[act.id];
             const isOwnActivity = currentUser
               ? activityBelongsToOwner(act, currentUser)
               : false;
+
+            const finalEgp =
+              act.pricing.egyptianB2C.adultEGP > 0
+                ? computeCustomerFinalPrice(act.pricing.egyptianB2C.adultEGP, platformPricingSettings, 'EGP').total
+                : 0;
+            const finalEur =
+              act.pricing.foreignerB2C.adultEUR > 0
+                ? computeCustomerFinalPrice(act.pricing.foreignerB2C.adultEUR, platformPricingSettings, 'EUR').total
+                : 0;
+            const rawUsd = act.pricing.foreignerB2C.adultUSD || 0;
+            const finalUsd =
+              rawUsd > 0
+                ? computeCustomerFinalPrice(rawUsd, platformPricingSettings, 'USD').total
+                : 0;
 
             return (
               <div
@@ -340,115 +357,196 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
                   isCompared ? 'border-cyan-500 ring-1 ring-cyan-500/50' : 'border-slate-800'
                 }`}
               >
-                {/* Interactive Image Cover + ALL Sub-Images Strip */}
-                <ActivityCardMediaGallery
-                  activity={act}
-                  aspectClass="aspect-[16/9]"
-                  topLeftOverlay={
-                    <>
-                      <span className="px-2.5 py-1 rounded-lg bg-slate-950/80 backdrop-blur-md text-[11px] font-bold text-cyan-300 border border-slate-800/80 shadow-md">
-                        {getCategoryLabel(act.primaryCategory)}
-                      </span>
-                      {isOwnActivity ? (
-                        <span className="px-2 py-0.5 rounded-md bg-emerald-950/90 text-emerald-300 border border-emerald-700/50 text-[10px] font-bold shadow-md">
-                          نشاطك المباشر
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-md bg-slate-950/80 text-slate-300 border border-slate-800 text-[10px] font-medium shadow-md">
-                          {act.owner.companyName}
-                        </span>
-                      )}
-                    </>
-                  }
-                  topRightOverlay={
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleFavorite(act.id);
-                      }}
-                      className={`p-2 rounded-xl backdrop-blur-md border transition-all ${
-                        isFav
-                          ? 'bg-rose-500/90 text-white border-rose-400 shadow-lg shadow-rose-950/50 scale-105'
-                          : 'bg-slate-950/70 text-slate-300 hover:text-white border-slate-800/80 hover:bg-slate-950'
-                      }`}
-                      title={isFav ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}
-                    >
-                      <Heart className={`w-4 h-4 ${isFav ? 'fill-current text-white' : ''}`} />
-                    </button>
-                  }
-                  bottomOverlay={
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
-                        <span className="flex items-center gap-1 bg-slate-950/75 backdrop-blur-sm px-2 py-0.5 rounded border border-slate-800/60">
-                          <MapPin className="w-3 h-3 text-cyan-400" />
-                          <span>{act.location.city} · {act.location.primarySite}</span>
-                        </span>
-                        <span className="flex items-center gap-1 bg-slate-950/75 backdrop-blur-sm px-2 py-0.5 rounded border border-slate-800/60 font-mono">
-                          <Clock className="w-3 h-3 text-amber-400" />
-                          <span>{act.duration.hours} س {act.duration.minutes > 0 ? `${act.duration.minutes} د` : ''}</span>
-                        </span>
+                {!isExpanded ? (
+                  /* بطاقة العرض المختصرة: الصورة الرئيسية + الاسم + الوصف المختصر + سعر الفرد (الأساسي) + المزيد */
+                  <div className="flex-1 flex flex-col justify-between">
+                    <div>
+                      <div className="aspect-[16/9] bg-slate-950 relative overflow-hidden">
+                        {(() => {
+                          const coverImg =
+                            act.media?.find((m) => m.isCover && m.type === 'image') ||
+                            act.media?.find((m) => m.type === 'image');
+                          return coverImg?.url ? (
+                            <img
+                              src={coverImg.url}
+                              alt={act.name}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full bg-gradient-to-br from-slate-900 via-slate-800 to-cyan-950/50 flex flex-col items-center justify-center gap-1.5 text-slate-500">
+                              <Store className="w-8 h-8 text-cyan-500/50" />
+                              <span className="text-[11px]">{getCategoryLabel(act.primaryCategory)}</span>
+                            </div>
+                          );
+                        })()}
                       </div>
-                      <h3 className="font-bold text-base text-white group-hover:text-cyan-300 transition-colors">
-                        {act.name}
-                      </h3>
+
+                      <div className="p-5 space-y-2.5">
+                        <h3 className="font-bold text-base text-white group-hover:text-cyan-300 transition-colors line-clamp-2">
+                          {act.name}
+                        </h3>
+
+                        <p className="text-xs text-slate-300 leading-relaxed line-clamp-2">
+                          {act.summary || act.description || 'لا يوجد وصف مسجل لهذا النشاط.'}
+                        </p>
+                      </div>
                     </div>
-                  }
-                />
 
-                {/* Card Body: Complete Properties & Actions */}
-                <div className="p-4 space-y-4 flex-1 flex flex-col justify-between">
-                  <ActivityCardAllProperties
-                    activity={act}
-                    showStatsAndChannels={isOwnActivity}
-                    equipments={equipments}
-                    equipmentTypes={equipmentTypes}
-                    clientViewOnly={!isOwnActivity}
-                    platformPricingSettings={platformPricingSettings}
-                  />
-
-                  {/* Bottom Action Controls */}
-                  <div className="pt-3 border-t border-slate-800/80 flex items-center gap-2">
-                    {/* Compare Checkbox Button */}
-                    <button
-                      onClick={() => onToggleCompare(act)}
-                      className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl text-xs font-bold border transition-colors ${
-                        isCompared
-                          ? 'bg-cyan-600/20 text-cyan-300 border-cyan-500/40 shadow-sm'
-                          : 'bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800'
-                      }`}
-                    >
-                      <GitCompare className="w-3.5 h-3.5" />
-                      <span>{isCompared ? '✓ بالمقارنة' : '+ مقارنة'}</span>
-                    </button>
-
-                    {/* View Details / Edit Button */}
-                    {isOwnActivity && onEditActivity ? (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          onClick={() => onEditActivity(act)}
-                          className="py-2 px-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-colors whitespace-nowrap shadow-sm"
-                          title="تعديل هذا النشاط في لوحتك"
-                        >
-                          تعديل نشاطي
-                        </button>
-                        <button
-                          onClick={() => onSelectActivity(act)}
-                          className="py-2 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition-colors whitespace-nowrap"
-                          title="معاينة التفاصيل"
-                        >
-                          معاينة
-                        </button>
+                    <div className="px-5 pb-5 pt-3 border-t border-slate-800/80 flex items-center justify-between gap-3">
+                      <div>
+                        <span className="block text-[11px] font-semibold text-slate-400">
+                          سعر الفرد · الأساسي
+                        </span>
+                        <div className="flex flex-wrap items-baseline gap-2.5 font-mono text-sm font-bold tabular-nums mt-0.5">
+                          {finalEgp > 0 && (
+                            <span className="text-emerald-300">
+                              {finalEgp.toLocaleString()} ج.م
+                            </span>
+                          )}
+                          {finalUsd > 0 && (
+                            <span className="text-amber-300">
+                              ${finalUsd.toLocaleString()}
+                            </span>
+                          )}
+                          {finalEur > 0 && (
+                            <span className="text-cyan-300">
+                              €{finalEur.toLocaleString()}
+                            </span>
+                          )}
+                          {finalEgp === 0 && finalUsd === 0 && finalEur === 0 && (
+                            <span className="text-slate-400 text-xs font-sans">حسب الباقة</span>
+                          )}
+                        </div>
                       </div>
-                    ) : (
+
                       <button
-                        onClick={() => onSelectActivity(act)}
-                        className="py-2 px-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-colors whitespace-nowrap shadow-sm"
+                        type="button"
+                        onClick={() => toggleExpandCard(act.id)}
+                        className="py-2 px-4 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-colors flex items-center gap-1.5 shrink-0 shadow-sm"
                       >
-                        معاينة التفاصيل
+                        <ChevronDown className="w-4 h-4" />
+                        <span>المزيد</span>
                       </button>
-                    )}
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  /* البطاقة الكاملة عند الضغط على المزيد */
+                  <>
+                    <ActivityCardMediaGallery
+                      activity={act}
+                      aspectClass="aspect-[16/9]"
+                      topLeftOverlay={
+                        <>
+                          <span className="px-2.5 py-1 rounded-lg bg-slate-950/80 backdrop-blur-md text-[11px] font-bold text-cyan-300 border border-slate-800/80 shadow-md">
+                            {getCategoryLabel(act.primaryCategory)}
+                          </span>
+                          {isOwnActivity ? (
+                            <span className="px-2 py-0.5 rounded-md bg-emerald-950/90 text-emerald-300 border border-emerald-700/50 text-[10px] font-bold shadow-md">
+                              نشاطك المباشر
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-md bg-slate-950/80 text-slate-300 border border-slate-800 text-[10px] font-medium shadow-md">
+                              {act.owner.companyName}
+                            </span>
+                          )}
+                        </>
+                      }
+                      topRightOverlay={
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleFavorite(act.id);
+                          }}
+                          className={`p-2 rounded-xl backdrop-blur-md border transition-all ${
+                            isFav
+                              ? 'bg-rose-500/90 text-white border-rose-400 shadow-lg shadow-rose-950/50 scale-105'
+                              : 'bg-slate-950/70 text-slate-300 hover:text-white border-slate-800/80 hover:bg-slate-950'
+                          }`}
+                          title={isFav ? 'إزالة من المفضلة' : 'إضافة للمفضلة'}
+                        >
+                          <Heart className={`w-4 h-4 ${isFav ? 'fill-current text-white' : ''}`} />
+                        </button>
+                      }
+                      bottomOverlay={
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
+                            <span className="flex items-center gap-1 bg-slate-950/75 backdrop-blur-sm px-2 py-0.5 rounded border border-slate-800/60">
+                              <MapPin className="w-3 h-3 text-cyan-400" />
+                              <span>{act.location.city} · {act.location.primarySite}</span>
+                            </span>
+                            <span className="flex items-center gap-1 bg-slate-950/75 backdrop-blur-sm px-2 py-0.5 rounded border border-slate-800/60 font-mono">
+                              <Clock className="w-3 h-3 text-amber-400" />
+                              <span>{act.duration.hours} س {act.duration.minutes > 0 ? `${act.duration.minutes} د` : ''}</span>
+                            </span>
+                          </div>
+                          <h3 className="font-bold text-base text-white group-hover:text-cyan-300 transition-colors">
+                            {act.name}
+                          </h3>
+                        </div>
+                      }
+                    />
+
+                    <div className="p-4 space-y-4 flex-1 flex flex-col justify-between">
+                      <ActivityCardAllProperties
+                        activity={act}
+                        showStatsAndChannels={isOwnActivity}
+                        equipments={equipments}
+                        equipmentTypes={equipmentTypes}
+                        clientViewOnly={!isOwnActivity}
+                        platformPricingSettings={platformPricingSettings}
+                      />
+
+                      <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => toggleExpandCard(act.id)}
+                          className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition-colors flex items-center gap-1"
+                        >
+                          <span>عرض مختصر</span>
+                        </button>
+
+                        <button
+                          onClick={() => onToggleCompare(act)}
+                          className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl text-xs font-bold border transition-colors ${
+                            isCompared
+                              ? 'bg-cyan-600/20 text-cyan-300 border-cyan-500/40 shadow-sm'
+                              : 'bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800'
+                          }`}
+                        >
+                          <GitCompare className="w-3.5 h-3.5" />
+                          <span>{isCompared ? '✓ بالمقارنة' : '+ مقارنة'}</span>
+                        </button>
+
+                        {isOwnActivity && onEditActivity ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              onClick={() => onEditActivity(act)}
+                              className="py-2 px-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-colors whitespace-nowrap shadow-sm"
+                              title="تعديل هذا النشاط في لوحتك"
+                            >
+                              تعديل نشاطي
+                            </button>
+                            <button
+                              onClick={() => onSelectActivity(act)}
+                              className="py-2 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition-colors whitespace-nowrap"
+                              title="معاينة التفاصيل"
+                            >
+                              معاينة
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => onSelectActivity(act)}
+                            className="py-2 px-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-colors whitespace-nowrap shadow-sm"
+                          >
+                            معاينة التفاصيل
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
             );
           })}
@@ -483,212 +581,12 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
               مسح التحديد
             </button>
             <button
-              onClick={() => setShowComparisonModal(true)}
+              onClick={() => onNavigate?.('compare_activities')}
               className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold rounded-xl shadow-lg transition-colors flex items-center gap-1.5"
             >
               <GitCompare className="w-4 h-4" />
               <span>عرض جدول المقارنة التفصيلي</span>
             </button>
-          </div>
-        </div>
-      )}
-
-      {/* 5. Comprehensive Comparison Modal */}
-      {showComparisonModal && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-5xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
-            {/* Modal Header */}
-            <div className="p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-cyan-600/20 text-cyan-400 flex items-center justify-center">
-                  <GitCompare className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-white text-sm">
-                    جدول مقارنة الأنشطة السياحية المحددة ({comparedActivities.length})
-                  </h3>
-                  <span className="text-[11px] text-slate-400">
-                    مقارنة المواصفات والأسعار ومسؤولية كل صاحب نشاط
-                  </span>
-                </div>
-              </div>
-
-              <button
-                onClick={() => setShowComparisonModal(false)}
-                className="p-1 rounded-lg bg-slate-800 text-slate-300 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Modal Content: Comparison Grid Table */}
-            <div className="p-4 overflow-x-auto flex-1">
-              {comparedActivities.length === 0 ? (
-                <div className="text-center py-12 text-slate-500">
-                  <p>لم يتم اختيار أي أنشطة للمقارنة بعد. اختر نشاطين على الأقل من المتجر.</p>
-                </div>
-              ) : (
-                <table className="w-full border-collapse text-xs text-right min-w-[600px]">
-                  <thead>
-                    <tr className="border-b border-slate-800">
-                      <th className="p-3 text-slate-400 w-36 font-semibold bg-slate-950/50">المعيار / النشاط</th>
-                      {comparedActivities.map((act) => (
-                        <th key={act.id} className="p-3 text-white font-bold bg-slate-950/30">
-                          <div className="space-y-1">
-                            <span className="block text-cyan-400 text-sm">{act.name}</span>
-                            <span className="block text-[10px] text-slate-400 font-normal">
-                              {act.owner.companyName}
-                            </span>
-                          </div>
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/80">
-                    {/* Owner & Company */}
-                    <tr>
-                      <td className="p-3 text-slate-400 font-medium bg-slate-950/40">صاحب النشاط والجهة</td>
-                      {comparedActivities.map((act) => (
-                        <td key={act.id} className="p-3">
-                          <span className="font-bold text-white block">{act.owner.name}</span>
-                          <span className="text-slate-400 text-[11px] block">{act.owner.companyName}</span>
-                          <span className="text-[10px] text-cyan-400 font-mono">{act.owner.tier}</span>
-                        </td>
-                      ))}
-                    </tr>
-
-                    {/* Category */}
-                    <tr>
-                      <td className="p-3 text-slate-400 font-medium bg-slate-950/40">تصنيف النشاط</td>
-                      {comparedActivities.map((act) => (
-                        <td key={act.id} className="p-3">
-                          <span className="px-2 py-0.5 rounded bg-slate-950 text-cyan-300 border border-slate-800 font-medium">
-                            {getCategoryLabel(act.primaryCategory)}
-                          </span>
-                        </td>
-                      ))}
-                    </tr>
-
-                    {/* Egyptian Pricing */}
-                    <tr>
-                      <td className="p-3 text-slate-400 font-medium bg-slate-950/40">سعر الفرد (مصريين)</td>
-                      {comparedActivities.map((act) => {
-                        const finalEgp =
-                          act.pricing.egyptianB2C.adultEGP > 0
-                            ? computeCustomerFinalPrice(act.pricing.egyptianB2C.adultEGP, platformPricingSettings, 'EGP').total
-                            : 0;
-                        return (
-                          <td key={act.id} className="p-3 font-mono font-bold text-emerald-400">
-                            {finalEgp.toLocaleString()} ج.م / بالغ
-                          </td>
-                        );
-                      })}
-                    </tr>
-
-                    {/* Foreigner Pricing */}
-                    <tr>
-                      <td className="p-3 text-slate-400 font-medium bg-slate-950/40">سعر الفرد (أجانب)</td>
-                      {comparedActivities.map((act) => {
-                        const finalEur =
-                          act.pricing.foreignerB2C.adultEUR > 0
-                            ? computeCustomerFinalPrice(act.pricing.foreignerB2C.adultEUR, platformPricingSettings, 'EUR').total
-                            : 0;
-                        return (
-                          <td key={act.id} className="p-3 font-mono font-bold text-cyan-300">
-                            €{finalEur} / فرد
-                          </td>
-                        );
-                      })}
-                    </tr>
-
-                    {/* Duration */}
-                    <tr>
-                      <td className="p-3 text-slate-400 font-medium bg-slate-950/40">مدة النشاط</td>
-                      {comparedActivities.map((act) => (
-                        <td key={act.id} className="p-3 text-slate-200 font-mono">
-                          {act.duration.hours} ساعة {act.duration.minutes > 0 ? `و ${act.duration.minutes} دقيقة` : ''}
-                        </td>
-                      ))}
-                    </tr>
-
-                    {/* Capacity */}
-                    <tr>
-                      <td className="p-3 text-slate-400 font-medium bg-slate-950/40">السعة (Pax)</td>
-                      {comparedActivities.map((act) => (
-                        <td key={act.id} className="p-3 font-mono text-slate-300">
-                          الحد الأدنى: {act.minPax} · الأقصى: {act.maxPax} فرد
-                        </td>
-                      ))}
-                    </tr>
-
-                    {/* Location & Departure */}
-                    <tr>
-                      <td className="p-3 text-slate-400 font-medium bg-slate-950/40">موقع الانطلاق</td>
-                      {comparedActivities.map((act) => (
-                        <td key={act.id} className="p-3 text-slate-300">
-                          {act.location.city} — {act.location.primarySite}
-                        </td>
-                      ))}
-                    </tr>
-
-                    {/* Transport & Logistics */}
-                    <tr>
-                      <td className="p-3 text-slate-400 font-medium bg-slate-950/40">خدمات النقل</td>
-                      {comparedActivities.map((act) => (
-                        <td key={act.id} className="p-3">
-                          {act.logistics.requiresTransfer ? (
-                            <span className="text-emerald-400 font-medium">✓ متوفر من صاحب النشاط</span>
-                          ) : (
-                            <span className="text-slate-400">الوصول المباشر لنقطة البداية</span>
-                          )}
-                        </td>
-                      ))}
-                    </tr>
-
-                    {/* Included Inclusions */}
-                    <tr>
-                      <td className="p-3 text-slate-400 font-medium bg-slate-950/40">ما يشمله النشاط</td>
-                      {comparedActivities.map((act) => (
-                        <td key={act.id} className="p-3 text-slate-300 space-y-1">
-                          {act.inclusions.meals.concat(act.inclusions.equipmentProvided).slice(0, 3).map((item, idx) => (
-                            <div key={idx} className="flex items-center gap-1 text-[11px]">
-                              <Check className="w-3 h-3 text-emerald-400" />
-                              <span>{item}</span>
-                            </div>
-                          ))}
-                        </td>
-                      ))}
-                    </tr>
-
-                    {/* Cancellation Policy */}
-                    <tr>
-                      <td className="p-3 text-slate-400 font-medium bg-slate-950/40">سياسة الإلغاء</td>
-                      {comparedActivities.map((act) => (
-                        <td key={act.id} className="p-3 text-slate-400 text-[11px]">
-                          {act.cancellationPolicy.name}
-                        </td>
-                      ))}
-                    </tr>
-                  </tbody>
-                </table>
-              )}
-            </div>
-
-            {/* Modal Footer */}
-            <div className="p-4 border-t border-slate-800 bg-slate-950 flex items-center justify-between">
-              <button
-                onClick={onClearCompare}
-                className="text-xs text-rose-400 hover:text-rose-300"
-              >
-                مسح جميع الأنشطة من المقارنة
-              </button>
-              <button
-                onClick={() => setShowComparisonModal(false)}
-                className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-semibold"
-              >
-                إغلاق الجدول
-              </button>
-            </div>
           </div>
         </div>
       )}

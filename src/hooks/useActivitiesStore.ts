@@ -5,11 +5,13 @@ import {
   deleteActivityFromDb,
   loadAllActivitiesFromDb,
   loadCompanyActivitiesFromDb,
+  patchActivityTranslationsInDb,
   saveActivityToDb
 } from '../db/localActivitiesDb';
 import { saveWaypointsToBankDb } from '../db/localWaypointsDb';
 import type { LogAuditEventInput } from './useAuditLogStore';
 import { buildCreateAuditTrail, buildUpdateAuditTrail } from './useAuditLogStore';
+import { buildMergedJsonTranslationsOnSave } from '../utils/i18nJson';
 
 export function buildBlankActivityForUser(currentUser: AppUser): Activity {
   const todayIso = new Date().toISOString().split('T')[0];
@@ -17,6 +19,7 @@ export function buildBlankActivityForUser(currentUser: AppUser): Activity {
   return {
     id: `act-${Date.now()}`,
     name: '',
+    highlights: [],
     translations: {
       en: {
         name: '',
@@ -181,8 +184,13 @@ export function useActivitiesStore(
       tier: updatedActivity.owner?.tier || currentUser.tier
     };
 
+    const mergedTranslations = await buildMergedJsonTranslationsOnSave(updatedActivity, {
+      previousEntity: existing
+    });
+
     const persisted = await saveActivityToDb({
       ...updatedActivity,
+      translations: mergedTranslations as Activity['translations'],
       owner: normalizedOwner,
       ...audit
     });
@@ -403,11 +411,22 @@ export function useActivitiesStore(
     );
   };
 
+  const persistActivityTranslations = async (
+    activityId: string,
+    translations: Activity['translations']
+  ) => {
+    setActivities((prev) =>
+      prev.map((a) => (a.id === activityId ? { ...a, translations } : a))
+    );
+    await patchActivityTranslationsInDb(activityId, translations);
+  };
+
   return {
     activities,
     setActivities,
     hasLoadedActivitiesFromDb,
     saveActivity,
+    persistActivityTranslations,
     deleteActivity,
     toggleActivityStatus,
     applyOfferToActivity,

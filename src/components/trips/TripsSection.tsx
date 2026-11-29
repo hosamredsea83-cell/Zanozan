@@ -36,7 +36,11 @@ import type {
   RegisteredSupplierRecord,
   SupplierPricingJournalEntry
 } from '../../types/supplierJournal';
-import type { ActivityCostProfile, OperationalCostLineItem } from '../../types/operationalCost';
+import type {
+  ActivityCostProfile,
+  CostEntityType,
+  OperationalCostLineItem
+} from '../../types/operationalCost';
 import type { PersonProfile } from '../../types/personProfile';
 import type { PlatformPricingSettings } from '../pricing/PricingToolManager';
 
@@ -119,6 +123,7 @@ interface TripsSectionProps {
     entityName: string;
     computedItems: Array<{ item: OperationalCostLineItem; impactEGP: number }>;
   }) => Promise<number>;
+  onOpenOperationalCosts?: (entityType: CostEntityType, entityId: string) => void;
 }
 
 export const TripsSection: React.FC<TripsSectionProps> = ({
@@ -171,7 +176,8 @@ export const TripsSection: React.FC<TripsSectionProps> = ({
   personProfiles = [],
   platformPricingSettings,
   onSaveCostProfile,
-  onSyncCostItemsToLedger
+  onSyncCostItemsToLedger,
+  onOpenOperationalCosts
 }) => {
   return (
     <>
@@ -187,6 +193,7 @@ export const TripsSection: React.FC<TripsSectionProps> = ({
               setIsEditingTrip(false);
             }}
             onCancel={() => setIsEditingTrip(false)}
+            onCreateNew={() => onNewTrip()}
             currentUser={currentUser}
             equipments={equipments}
             equipmentTypes={equipmentTypes}
@@ -226,6 +233,7 @@ export const TripsSection: React.FC<TripsSectionProps> = ({
             platformPricingSettings={platformPricingSettings}
             onSaveCostProfile={onSaveCostProfile}
             onSyncCostItemsToLedger={onSyncCostItemsToLedger}
+            onOpenOperationalCosts={onOpenOperationalCosts}
           />
         ) : (
           <TripCreationHub

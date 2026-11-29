@@ -11,6 +11,7 @@ import type { PartnerRecord } from '../types/partner';
 import type { LogAuditEventInput } from './useAuditLogStore';
 import { buildCreateAuditTrail, buildUpdateAuditTrail } from './useAuditLogStore';
 import { fetchDomainStore, saveDomainStore } from '../services/serverStoreSync';
+import { buildMergedJsonTranslationsOnSave } from '../utils/i18nJson';
 import {
   loadCustomTechnicalSpecsFromDb,
   loadEquipmentPropertiesFromDb,
@@ -125,6 +126,13 @@ export function useEquipmentsStore(
       ...audit
     };
     setEquipments((prev) => [stamped, ...prev]);
+    void buildMergedJsonTranslationsOnSave(stamped).then((merged) => {
+      setEquipments((prev) =>
+        prev.map((eq) =>
+          eq.id === stamped.id ? { ...eq, translations: merged as EquipmentItem['translations'] } : eq
+        )
+      );
+    });
     onAuditLog?.({
       actor: currentUser,
       action: 'create',
@@ -144,6 +152,13 @@ export function useEquipmentsStore(
       ...audit
     };
     setEquipments((prev) => prev.map((eq) => (eq.id === stamped.id ? stamped : eq)));
+    void buildMergedJsonTranslationsOnSave(stamped).then((merged) => {
+      setEquipments((prev) =>
+        prev.map((eq) =>
+          eq.id === stamped.id ? { ...eq, translations: merged as EquipmentItem['translations'] } : eq
+        )
+      );
+    });
     onAuditLog?.({
       actor: currentUser,
       action: 'update',

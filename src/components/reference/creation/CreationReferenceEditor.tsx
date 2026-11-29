@@ -25,19 +25,18 @@ import type {
 } from '../../../types/masterReference';
 import type { LogisticsVehicle } from '../../../types/logistics';
 import { resolveCategoryByPath } from '../../../utils/masterReferenceResolver';
-import { Save, Check, CheckCircle2, AlertTriangle, Compass } from 'lucide-react';
-import type { Asset } from '../../MediaUploadSection';
+import { Save, Check, CheckCircle2, AlertTriangle, Compass, Plus } from 'lucide-react';
+import type { Asset } from '../../shared';
 import { CreationReferenceTwoColumnView } from './CreationReferenceTwoColumnView';
 import { ActivityCollection } from '../../activities/CollectionsManager';
 import { loadWaypointsBankFromDb, saveWaypointsToBankDb } from '../../../db/localWaypointsDb';
 import { AppUser } from '../../../types/auth';
-import type {
-  ActivityCostProfile,
-  OperationalCostLineItem
-} from '../../../types/operationalCost';
 import {
-  computeLineItemCostEGP,
-  getEntitySegmentBaseRevenueEGP
+  getCostProfileLinkedEntities,
+  getCostProfilesForEntity,
+  type ActivityCostProfile,
+  type CostEntityType,
+  type OperationalCostLineItem
 } from '../../../types/operationalCost';
 import type { PersonProfile } from '../../../types/personProfile';
 import type { PlatformPricingSettings } from '../../pricing/PricingToolManager';
@@ -84,6 +83,7 @@ export interface CreationReferenceEditorProps {
   activity: Activity;
   onSave: (updatedActivity: Activity) => void | Promise<void>;
   onCancel: () => void;
+  onCreateNew?: () => void;
   currentUser?: AppUser;
   equipments?: EquipmentItem[];
   equipmentTypes?: EquipmentTypeDefinition[];
@@ -150,6 +150,7 @@ export interface CreationReferenceEditorProps {
     entityName: string;
     computedItems: Array<{ item: OperationalCostLineItem; impactEGP: number }>;
   }) => Promise<number>;
+  onOpenOperationalCosts?: (entityType: CostEntityType, entityId: string) => void;
 }
 
 export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = ({
@@ -158,6 +159,7 @@ export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = (
   activity,
   onSave,
   onCancel,
+  onCreateNew,
   currentUser,
   equipments = [],
   equipmentTypes = [],
@@ -195,30 +197,15 @@ export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = (
   personProfiles = [],
   platformPricingSettings,
   onSaveCostProfile,
-  onSyncCostItemsToLedger
+  onOpenOperationalCosts
 }) => {
   const isNew = isNewActivity ?? !allActivities.some((a) => a.id === activity.id);
   const [formData, setFormData] = useState<Activity>({ ...activity });
-  const existingCostProfile = React.useMemo(
-    () => costProfiles.find((p) => p.entityId === activity.id),
-    [costProfiles, activity.id]
+  const linkedCostProfiles = React.useMemo(
+    () => getCostProfilesForEntity(costProfiles, formData.id, terms.kind),
+    [costProfiles, formData.id, terms.kind]
   );
-  const [draftCostItems, setDraftCostItems] = useState<OperationalCostLineItem[]>(
-    () => existingCostProfile?.items || []
-  );
-  const [draftEurRate, setDraftEurRate] = useState<number>(
-    () => existingCostProfile?.eurToEgpRate || 52
-  );
-  const [draftExpectedPax, setDraftExpectedPax] = useState<number>(
-    () => existingCostProfile?.defaultExpectedPax || Math.max(1, activity.minPax || 4)
-  );
-  useEffect(() => {
-    if (existingCostProfile) {
-      setDraftCostItems(existingCostProfile.items);
-      setDraftEurRate(existingCostProfile.eurToEgpRate || 52);
-      setDraftExpectedPax(existingCostProfile.defaultExpectedPax || 4);
-    }
-  }, [existingCostProfile?.id]);
+  const existingCostProfile = linkedCostProfiles[0] || null;
   const [newWaypointName, setNewWaypointName] = useState('');
   const [newWaypointType, setNewWaypointType] = useState<Waypoint['type']>('stopover');
   const [newWaypointDuration, setNewWaypointDuration] = useState(0);
@@ -979,8 +966,7 @@ export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = (
     setNewYoutubeTitle('');
   };
 
-  const handleSaveAll = async () => {
-    if (isSaving) return;
+  const validateForm = (): string[] => {
     const errors: string[] = [];
 
     const hasImage = formData.media.some(
@@ -1019,6 +1005,45 @@ export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = (
       errors.push(...overrides.customValidate(formData));
     }
 
+    return errors;
+  };
+
+  const syncCostProfileEntityNameIfNeeded = () => {
+    const cleanName = formData.name.trim();
+    if (!cleanName || !onSaveCostProfile || linkedCostProfiles.length === 0) return;
+    for (const prof of linkedCostProfiles) {
+      const currentRefs = getCostProfileLinkedEntities(prof);
+      const needsEntityRename =
+        prof.entityId === formData.id && prof.entityName !== cleanName;
+      const needsRefRename = currentRefs.some(
+        (r) => r.entityId === formData.id && r.entityName !== cleanName
+      );
+      if (!needsEntityRename && !needsRefRename) continue;
+      onSaveCostProfile({
+        id: prof.id,
+        profileName: prof.profileName,
+        effectiveDate: prof.effectiveDate,
+        effectiveEndDate: prof.effectiveEndDate,
+        linkedEntities: currentRefs.map((r) =>
+          r.entityId === formData.id ? { ...r, entityName: cleanName } : r
+        ),
+        entityId: prof.entityId,
+        entityType: prof.entityType,
+        entityName: prof.entityId === formData.id ? cleanName : prof.entityName,
+        eurToEgpRate: prof.eurToEgpRate,
+        defaultExpectedPax: prof.defaultExpectedPax,
+        depositSettlementMode: prof.depositSettlementMode,
+        items: prof.items,
+        actualRuns: prof.actualRuns || [],
+        notes: prof.notes
+      });
+    }
+  };
+
+  const handleSaveAll = async () => {
+    if (isSaving) return;
+    const errors = validateForm();
+
     if (errors.length > 0) {
       setValidationErrors(errors);
       setShowSaveAlert(false);
@@ -1030,46 +1055,33 @@ export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = (
     setIsSaving(true);
     try {
       await onSave(formData);
-      if (onSaveCostProfile && (draftCostItems.length > 0 || existingCostProfile)) {
-        const savedProfile = onSaveCostProfile({
-          id: existingCostProfile?.id,
-          entityId: formData.id,
-          entityType: terms.kind,
-          entityName: formData.name,
-          eurToEgpRate: draftEurRate,
-          defaultExpectedPax: draftExpectedPax,
-          items: draftCostItems,
-          actualRuns: existingCostProfile?.actualRuns || []
-        });
-        if (onSyncCostItemsToLedger && draftCostItems.some((it) => it.assignedProfileId)) {
-          const rev = getEntitySegmentBaseRevenueEGP(
-            formData,
-            'egyptianB2C',
-            draftExpectedPax,
-            draftEurRate
-          );
-          const computedItems = draftCostItems
-            .filter((item) => item.assignedProfileId)
-            .map((item) => ({
-              item,
-              impactEGP: computeLineItemCostEGP(
-                item,
-                draftExpectedPax,
-                rev.grossRevenueEGP,
-                draftEurRate
-              )
-            }));
-          if (computedItems.length > 0) {
-            void onSyncCostItemsToLedger({
-              entityId: savedProfile.entityId,
-              entityName: savedProfile.entityName,
-              computedItems
-            });
-          }
-        }
-      }
+      syncCostProfileEntityNameIfNeeded();
       setShowSaveAlert(true);
       setTimeout(() => setShowSaveAlert(false), 2500);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleOpenOperationalCostsAction = async () => {
+    if (!onOpenOperationalCosts) return;
+    if (!isNew) {
+      onOpenOperationalCosts(terms.kind, formData.id);
+      return;
+    }
+    if (isSaving) return;
+    const errors = validateForm();
+    if (errors.length > 0) {
+      setValidationErrors(errors);
+      setShowSaveAlert(false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    setValidationErrors([]);
+    setIsSaving(true);
+    try {
+      await onSave(formData);
+      onOpenOperationalCosts(terms.kind, formData.id);
     } finally {
       setIsSaving(false);
     }
@@ -1094,6 +1106,17 @@ export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = (
         </div>
 
         <div className="flex flex-wrap items-center gap-3 w-full md:w-auto justify-end">
+          {!isNew && onCreateNew && (
+            <button
+              type="button"
+              onClick={onCreateNew}
+              disabled={isSaving}
+              className="flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 rounded-lg shadow-sm transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>إضافة</span>
+            </button>
+          )}
           <button
             onClick={onCancel}
             disabled={isSaving}
@@ -1279,14 +1302,16 @@ export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = (
         onCreateCountryRef={onCreateCountryRef}
         onCreateCityRef={onCreateCityRef}
         onCreateMeetingPointRef={onCreateMeetingPointRef}
-        draftCostItems={draftCostItems}
-        setDraftCostItems={setDraftCostItems}
-        draftEurRate={draftEurRate}
-        setDraftEurRate={setDraftEurRate}
-        draftExpectedPax={draftExpectedPax}
-        setDraftExpectedPax={setDraftExpectedPax}
         personProfiles={personProfiles}
         platformPricingSettings={platformPricingSettings}
+        linkedCostProfile={existingCostProfile}
+        linkedCostProfiles={linkedCostProfiles}
+        onOpenOperationalCosts={() => void handleOpenOperationalCostsAction()}
+        onDirectOpenOperationalCosts={
+          onOpenOperationalCosts
+            ? () => onOpenOperationalCosts(terms.kind, formData.id)
+            : undefined
+        }
       />
 
       <CreationReferenceModals

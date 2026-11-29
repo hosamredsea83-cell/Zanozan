@@ -5,6 +5,11 @@ import type { LogisticsVehicle } from '../../types/logistics';
 import type { ResourceMaintenanceBlock, SelectedPaidAddonItem } from '../../types/finance';
 import { BookingRequest } from '../trips/BookingQueueModal';
 import {
+  findMatchingAvailabilitySlot,
+  formatAvailabilitySlotDisplay,
+  formatDateDDMMYYYY
+} from '../../utils/activityDisplayHelpers';
+import {
   detectAllScheduleConflicts,
   getConflictsForBooking
 } from '../../utils/conflictDetection';
@@ -17,6 +22,11 @@ import {
   isEgyptianNationality,
   resolveAudienceByNationality
 } from '../../utils/customerEligibility';
+import {
+  CUSTOMER_LANGUAGE_OPTIONS,
+  type CustomerLanguageCode,
+  normalizeCustomerLanguage
+} from '../../utils/i18nJson';
 import {
   CalendarCheck,
   Ship,
@@ -200,7 +210,17 @@ interface BookingsManagerViewProps {
     name: string;
     phone: string;
     nationality: string;
+    preferredLanguage?: string;
   }) => void;
+  registeredCustomers?: Array<{
+    id: string;
+    name: string;
+    phone: string;
+    nationality?: string;
+    preferredLanguage?: string;
+    label?: string;
+  }>;
+  onNavigateToAddCustomer?: () => void;
 }
 
 export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
@@ -224,7 +244,9 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
   onAddTripBooking,
   onUpdateTripBooking,
   onDeleteTripBooking,
-  onRegisterCompanyCustomer
+  onRegisterCompanyCustomer,
+  registeredCustomers = [],
+  onNavigateToAddCustomer
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -335,8 +357,10 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
     });
   };
 
-  // Add New Booking Modal state
+  // Inline Add New Booking Panel state (same page, never separate modal)
   const [showAddModal, setShowAddModal] = useState(false);
+  const [selectedCustomerIdAct, setSelectedCustomerIdAct] = useState('');
+  const [selectedCustomerIdTrip, setSelectedCustomerIdTrip] = useState('');
 
   // Activity booking form state
   const [selectedActId, setSelectedActId] = useState(activities[0]?.id || '');
@@ -345,6 +369,7 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
   const [actCustomerPhone, setActCustomerPhone] = useState('');
   const [actNationality, setActNationality] = useState<string>('مصر');
   const [actCustomNationality, setActCustomNationality] = useState<string>('');
+  const [actCustomerLanguage, setActCustomerLanguage] = useState<CustomerLanguageCode>('en');
   const [actRegisterAsCompanyCustomer, setActRegisterAsCompanyCustomer] = useState<boolean>(true);
   const [actTripDate, setActTripDate] = useState('2026-11-15');
   const [actAdults, setActAdults] = useState(2);
@@ -362,6 +387,7 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
   const [tripCustomerName, setTripCustomerName] = useState('');
   const [tripCustomerPhone, setTripCustomerPhone] = useState('');
   const [tripNationality, setTripNationality] = useState<string>('مصر');
+  const [tripCustomerLanguage, setTripCustomerLanguage] = useState<CustomerLanguageCode>('en');
   const [tripAdults, setTripAdults] = useState(2);
   const [tripChildren, setTripChildren] = useState(0);
   const [tripInfants, setTripInfants] = useState(0);
@@ -614,13 +640,31 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
     if (!selectedActivity || !actCustomerName.trim()) return;
     const finalPhone = actCustomerPhone.trim() || '+20 100 000 0000';
     const selectedDelegate = partnerOptions.find((p) => p.id === actDelegateId);
+    const matchedSlotEntry = findMatchingAvailabilitySlot(
+      selectedActivity.bookingAvailabilitySlots,
+      actTripDate
+    );
+    const resolvedTripDate =
+      selectedActivity.bookingAvailabilitySlots &&
+      selectedActivity.bookingAvailabilitySlots.length > 0 &&
+      !matchedSlotEntry
+        ? selectedActivity.bookingAvailabilitySlots[0].date
+        : actTripDate;
+    const effectiveSlotEntry = findMatchingAvailabilitySlot(
+      selectedActivity.bookingAvailabilitySlots,
+      resolvedTripDate
+    );
+    const resolvedSlotLabel =
+      effectiveSlotEntry?.showTimeToClient === false
+        ? 'طوال اليوم'
+        : selectedSlotLabel || selectedActivity.slots[0]?.timeLabel || '09:00 ص';
     const newBooking: BookingRequest = {
       id: `req-${Date.now().toString().slice(-4)}`,
       bookingCode: `ZN-${Math.floor(85000 + Math.random() * 9999)}`,
       activityId: selectedActivity.id,
       activityName: selectedActivity.name,
-      slotLabel: selectedSlotLabel || selectedActivity.slots[0]?.timeLabel || '09:00 ص',
-      tripDate: actTripDate,
+      slotLabel: resolvedSlotLabel,
+      tripDate: resolvedTripDate,
       customerName: actCustomerName.trim(),
       customerPhone: finalPhone,
       customerType: actCustomerType,
@@ -649,11 +693,13 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
       onRegisterCompanyCustomer?.({
         name: actCustomerName.trim(),
         phone: actCustomerPhone.trim(),
-        nationality: resolvedActNationality
+        nationality: resolvedActNationality,
+        preferredLanguage: actCustomerLanguage
       });
     }
     setActCustomerName('');
     setActCustomerPhone('');
+    setActCustomerLanguage('en');
     setActDelegateId('');
     setActAddonQuantities({});
     setShowAddModal(false);
@@ -691,11 +737,13 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
       onRegisterCompanyCustomer?.({
         name: tripCustomerName.trim(),
         phone: tripCustomerPhone.trim(),
-        nationality: tripNationality
+        nationality: tripNationality,
+        preferredLanguage: tripCustomerLanguage
       });
     }
     setTripCustomerName('');
     setTripCustomerPhone('');
+    setTripCustomerLanguage('en');
     setTripDelegateId('');
     setShowAddModal(false);
   };
@@ -734,13 +782,699 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
 
         <button
           type="button"
-          onClick={() => setShowAddModal(true)}
+          onClick={() => setShowAddModal((prev) => !prev)}
           className="flex items-center gap-1.5 px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-cyan-950/40 transition-colors shrink-0 cursor-pointer"
         >
           <Plus className="w-4 h-4" />
-          <span>{mode === 'activities' ? '+ تسجيل حجز نشاط' : '+ تسجيل حجز رحلة'}</span>
+          <span>
+            {showAddModal
+              ? 'إخفاء نموذج تسجيل الحجز'
+              : mode === 'activities'
+                ? '+ تسجيل حجز نشاط'
+                : '+ تسجيل حجز رحلة'}
+          </span>
         </button>
       </div>
+
+      {/* Inline Add Booking Form (appears on same page, NOT a separate modal/page) */}
+      {showAddModal && (
+        <div className="bg-slate-900 border border-cyan-500/40 rounded-2xl p-5 space-y-4 animate-fade-in shadow-xl">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <h3 className="font-bold text-white text-sm flex items-center gap-2">
+              {mode === 'activities' ? (
+                <CalendarCheck className="w-4 h-4 text-cyan-400" />
+              ) : (
+                <Ship className="w-4 h-4 text-cyan-400" />
+              )}
+              <span>{mode === 'activities' ? 'تسجيل حجز نشاط جديد (بنفس الصفحة)' : 'تسجيل حجز رحلة جديدة (بنفس الصفحة)'}</span>
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowAddModal(false)}
+              className="text-slate-400 hover:text-white"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          {mode === 'activities' ? (
+            <form onSubmit={handleCreateActivityBooking} className="space-y-3 text-xs">
+              <div>
+                <label className="text-slate-300 block mb-1 font-semibold">اختر النشاط</label>
+                <select
+                  value={selectedActId}
+                  onChange={(e) => {
+                    const nextAct = activities.find((a) => a.id === e.target.value);
+                    setSelectedActId(e.target.value);
+                    setActAddonQuantities({});
+                    const nextScheds = nextAct?.bookingAvailabilitySlots || [];
+                    const matchedDateEntry = findMatchingAvailabilitySlot(nextScheds, actTripDate);
+                    const targetSched = matchedDateEntry || nextScheds[0];
+                    if (targetSched) {
+                      setActTripDate(targetSched.date);
+                      if (targetSched.showTimeToClient === false) {
+                        setSelectedSlotLabel('طوال اليوم');
+                      } else if (targetSched.timeSlots?.[0]) {
+                        setSelectedSlotLabel(targetSched.timeSlots[0]);
+                      } else if (nextAct?.slots[0]) {
+                        setSelectedSlotLabel(nextAct.slots[0].timeLabel);
+                      }
+                    } else if (nextAct?.slots[0]) {
+                      setSelectedSlotLabel(nextAct.slots[0].timeLabel);
+                    }
+                  }}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                >
+                  {activities.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-slate-300 block mb-1 font-semibold">تاريخ النشاط</label>
+                  {selectedActivity?.bookingAvailabilitySlots &&
+                  selectedActivity.bookingAvailabilitySlots.length > 0 ? (
+                    <select
+                      value={
+                        findMatchingAvailabilitySlot(
+                          selectedActivity.bookingAvailabilitySlots,
+                          actTripDate
+                        )?.date || actTripDate
+                      }
+                      onChange={(e) => {
+                        const nextDate = e.target.value;
+                        setActTripDate(nextDate);
+                        const matched = findMatchingAvailabilitySlot(
+                          selectedActivity.bookingAvailabilitySlots,
+                          nextDate
+                        );
+                        if (matched?.showTimeToClient === false) {
+                          setSelectedSlotLabel('طوال اليوم');
+                        } else if (matched?.timeSlots?.[0]) {
+                          setSelectedSlotLabel(matched.timeSlots[0]);
+                        }
+                      }}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
+                    >
+                      {selectedActivity.bookingAvailabilitySlots.map((av) => (
+                        <option key={`${av.date}-${av.endDate || ''}`} value={av.date}>
+                          {formatAvailabilitySlotDisplay(av)}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="date"
+                      value={actTripDate}
+                      onChange={(e) => setActTripDate(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
+                    />
+                  )}
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-semibold">موعد الانطلاق</label>
+                  {(() => {
+                    const matchedSlotEntry = findMatchingAvailabilitySlot(
+                      selectedActivity?.bookingAvailabilitySlots,
+                      actTripDate
+                    );
+                    if (matchedSlotEntry?.showTimeToClient === false) {
+                      return (
+                        <div className="w-full bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2 text-slate-400 text-xs">
+                          حجز بالموعد (الساعة مخفية للعميل)
+                        </div>
+                      );
+                    }
+                    const scheduledHours = matchedSlotEntry?.timeSlots || [];
+                    const baseLabels = selectedActivity?.slots.length
+                      ? selectedActivity.slots.map((s) => s.timeLabel)
+                      : ['09:00 ص'];
+                    const merged = Array.from(new Set([...scheduledHours, ...baseLabels]));
+                    return (
+                      <select
+                        value={selectedSlotLabel}
+                        onChange={(e) => setSelectedSlotLabel(e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                      >
+                        {merged.map((label) => (
+                          <option key={label} value={label}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    );
+                  })()}
+                </div>
+              </div>
+
+              {/* اختيار العميل من قائمة العملاء المسجلين + زر إضافة عميل */}
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-slate-200 font-bold text-xs">
+                    اختيار العميل من القائمة:
+                  </label>
+                  {onNavigateToAddCustomer && (
+                    <button
+                      type="button"
+                      onClick={onNavigateToAddCustomer}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>إضافة عميل</span>
+                    </button>
+                  )}
+                </div>
+                <select
+                  value={selectedCustomerIdAct}
+                  onChange={(e) => {
+                    const cid = e.target.value;
+                    setSelectedCustomerIdAct(cid);
+                    const found = registeredCustomers.find((c) => c.id === cid);
+                    if (found) {
+                      setActCustomerName(found.name);
+                      setActCustomerPhone(found.phone);
+                      if (found.nationality) setActNationality(found.nationality);
+                      setActCustomerLanguage(normalizeCustomerLanguage(found.preferredLanguage));
+                    }
+                  }}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white text-xs"
+                >
+                  <option value="">
+                    {registeredCustomers.length === 0
+                      ? '-- لا يوجد عملاء مسجلون لقائمتك — اضغط إضافة عميل --'
+                      : '-- اختر عميلاً مسجلاً من قائمة عملائك --'}
+                  </option>
+                  {registeredCustomers.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} {c.phone ? `· ${c.phone}` : ''}
+                    </option>
+                  ))}
+                </select>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className="text-slate-300 block mb-1 font-semibold">اسم العميل</label>
+                    <input
+                      type="text"
+                      required
+                      value={actCustomerName}
+                      onChange={(e) => setActCustomerName(e.target.value)}
+                      placeholder="اختر من القائمة أو اكتب الاسم..."
+                      className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-300 block mb-1 font-semibold">رقم الهاتف</label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={actCustomerPhone}
+                      onChange={(e) => setActCustomerPhone(e.target.value)}
+                      placeholder="+20 10..."
+                      className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2 bg-slate-950 border border-slate-800 rounded-xl p-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-slate-300 block mb-1 font-semibold">
+                      جنسية العميل (تحدد التسعير تلقائياً) *
+                    </label>
+                    <select
+                      value={actNationality}
+                      onChange={(e) => setActNationality(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
+                    >
+                      {CUSTOMER_NATIONALITY_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.labelAr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-slate-300 block mb-1 font-semibold">
+                      لغة العميل (صفحة العميل) *
+                    </label>
+                    <select
+                      value={actCustomerLanguage}
+                      onChange={(e) =>
+                        setActCustomerLanguage(normalizeCustomerLanguage(e.target.value))
+                      }
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
+                    >
+                      {CUSTOMER_LANGUAGE_OPTIONS.map((opt) => (
+                        <option key={opt.code} value={opt.code}>
+                          {opt.labelAr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                {actNationality === 'أخرى' && (
+                  <input
+                    type="text"
+                    value={actCustomNationality}
+                    onChange={(e) => setActCustomNationality(e.target.value)}
+                    placeholder="اكتب جنسية العميل..."
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-white"
+                  />
+                )}
+                <div className="text-[11px] font-semibold text-cyan-300">
+                  {isEgyptianNationality(resolvedActNationality)
+                    ? 'التسعير التلقائي: السعر المصري (ج.م)'
+                    : 'التسعير التلقائي: السعر الأجنبي (€)'}
+                </div>
+                <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={actRegisterAsCompanyCustomer}
+                    onChange={(e) => setActRegisterAsCompanyCustomer(e.target.checked)}
+                    className="rounded border-slate-700"
+                  />
+                  <span>تسجيل العميل كـ «عميل شركة» (يرى أنشطة ورحلات شركتنا فقط)</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="text-slate-400 block mb-1">بالغ</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={actAdults}
+                    onChange={(e) => setActAdults(Math.max(1, parseInt(e.target.value) || 1))}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-center font-mono text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">طفل</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={actChildren}
+                    onChange={(e) => setActChildren(Math.max(0, parseInt(e.target.value) || 0))}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-center font-mono text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">رضيع</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={actInfants}
+                    onChange={(e) => setActInfants(Math.max(0, parseInt(e.target.value) || 0))}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-center font-mono text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="text-slate-300 block mb-1 font-semibold">نقطة الاستقبال</label>
+                  <input
+                    type="text"
+                    value={actPickup}
+                    onChange={(e) => setActPickup(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                  />
+                </div>
+                {partnerOptions.length > 0 && (
+                  <div>
+                    <label className="text-slate-300 block mb-1 font-semibold">مندوب المبيعات / الوسيط (اختياري)</label>
+                    <select
+                      value={actDelegateId}
+                      onChange={(e) => setActDelegateId(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                    >
+                      <option value="">حجز مباشر بدون مندوب</option>
+                      {partnerOptions.map((po) => (
+                        <option key={po.id} value={po.id}>
+                          {po.name} ({po.role})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              {selectedActivity && selectedActivity.inclusions?.paidAddons?.length > 0 && (
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-cyan-300 font-bold text-[11px]">
+                      إضافات اختيارية مدفوعة (تحديد الكمية عند الدفع):
+                    </span>
+                    <span className="text-[10px] text-slate-400">تُضرب تلقائياً في السعر</span>
+                  </div>
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                    {selectedActivity.inclusions.paidAddons.map((addon) => {
+                      const qty = actAddonQuantities[addon.id] || 0;
+                      const unitPrice =
+                        actCustomerType === 'egyptian' ? addon.priceEGP : addon.priceEUR;
+                      const unitSym = actCustomerType === 'egyptian' ? 'ج.م' : '€';
+                      return (
+                        <div
+                          key={addon.id}
+                          className="flex items-center justify-between gap-2 bg-slate-900/80 border border-slate-800 rounded-lg px-2.5 py-1.5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold text-white truncate">{addon.title}</div>
+                            <div className="text-[10px] text-slate-400 font-mono tabular-nums">
+                              {unitPrice.toLocaleString()} {unitSym}
+                              {addon.unitLabel ? ` / ${addon.unitLabel}` : ''}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setActAddonQuantities((prev) => ({
+                                  ...prev,
+                                  [addon.id]: Math.max(0, (prev[addon.id] || 0) - 1)
+                                }))
+                              }
+                              className="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 text-white font-bold cursor-pointer"
+                            >
+                              -
+                            </button>
+                            <input
+                              type="number"
+                              min={0}
+                              value={qty}
+                              onChange={(e) =>
+                                setActAddonQuantities((prev) => ({
+                                  ...prev,
+                                  [addon.id]: Math.max(0, parseInt(e.target.value, 10) || 0)
+                                }))
+                              }
+                              className="w-11 bg-slate-950 border border-slate-700 rounded py-0.5 text-center font-mono text-white font-bold tabular-nums"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setActAddonQuantities((prev) => ({
+                                  ...prev,
+                                  [addon.id]: (prev[addon.id] || 0) + 1
+                                }))
+                              }
+                              className="w-6 h-6 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-bold cursor-pointer"
+                            >
+                              +
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="bg-slate-950 border border-cyan-500/30 rounded-xl p-3 flex items-center justify-between">
+                <span className="text-slate-300 font-semibold">التكلفة المحسوبة تلقائياً:</span>
+                <span className="text-base font-bold font-mono text-emerald-400 tabular-nums">
+                  {actCustomerType === 'egyptian'
+                    ? `${estimatedActPrice.egp.toLocaleString()} ج.م`
+                    : `€${estimatedActPrice.eur.toLocaleString()}`}
+                </span>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(false)}
+                  className="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl font-bold cursor-pointer"
+                >
+                  حفظ الحجز
+                </button>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={handleCreateTripBooking} className="space-y-3 text-xs">
+              <div>
+                <label className="text-slate-300 block mb-1 font-semibold">عنوان الرحلة / الباقة</label>
+                <input
+                  type="text"
+                  required
+                  value={tripTitle}
+                  onChange={(e) => setTripTitle(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="text-slate-300 block mb-1 font-semibold">نوع الرحلة</label>
+                  <select
+                    value={tripType}
+                    onChange={(e) => setTripType(e.target.value as TripBooking['tripType'])}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-white"
+                  >
+                    <option value="combo">رحلة مجمعة (Combo)</option>
+                    <option value="private_charter">رحلة خاصة VIP</option>
+                    <option value="group_trip">رحلة جماعية</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-semibold">التاريخ</label>
+                  <input
+                    type="date"
+                    value={tripDate}
+                    onChange={(e) => setTripDate(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-semibold">الساعة</label>
+                  <input
+                    type="text"
+                    value={tripTime}
+                    onChange={(e) => setTripTime(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-white"
+                  />
+                </div>
+              </div>
+
+              {/* اختيار العميل من قائمة العملاء المسجلين + زر إضافة عميل */}
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-slate-200 font-bold text-xs">
+                    اختيار العميل من القائمة:
+                  </label>
+                  {onNavigateToAddCustomer && (
+                    <button
+                      type="button"
+                      onClick={onNavigateToAddCustomer}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>إضافة عميل</span>
+                    </button>
+                  )}
+                </div>
+                <select
+                  value={selectedCustomerIdTrip}
+                  onChange={(e) => {
+                    const cid = e.target.value;
+                    setSelectedCustomerIdTrip(cid);
+                    const found = registeredCustomers.find((c) => c.id === cid);
+                    if (found) {
+                      setTripCustomerName(found.name);
+                      setTripCustomerPhone(found.phone);
+                      if (found.nationality) setTripNationality(found.nationality);
+                      setTripCustomerLanguage(normalizeCustomerLanguage(found.preferredLanguage));
+                    }
+                  }}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white text-xs"
+                >
+                  <option value="">
+                    {registeredCustomers.length === 0
+                      ? '-- لا يوجد عملاء مسجلون لقائمتك — اضغط إضافة عميل --'
+                      : '-- اختر عميلاً مسجلاً من قائمة عملائك --'}
+                  </option>
+                  {registeredCustomers.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} {c.phone ? `· ${c.phone}` : ''}
+                    </option>
+                  ))}
+                </select>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className="text-slate-300 block mb-1 font-semibold">اسم العميل / المسؤول</label>
+                    <input
+                      type="text"
+                      required
+                      value={tripCustomerName}
+                      onChange={(e) => setTripCustomerName(e.target.value)}
+                      placeholder="الاسم الكامل..."
+                      className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-300 block mb-1 font-semibold">رقم الهاتف</label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={tripCustomerPhone}
+                      onChange={(e) => setTripCustomerPhone(e.target.value)}
+                      placeholder="+20 10..."
+                      className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="text-slate-400 block mb-1">بالغ</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={tripAdults}
+                    onChange={(e) => setTripAdults(Math.max(1, parseInt(e.target.value) || 1))}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-center font-mono text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">طفل</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={tripChildren}
+                    onChange={(e) => setTripChildren(Math.max(0, parseInt(e.target.value) || 0))}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-center font-mono text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">رضيع</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={tripInfants}
+                    onChange={(e) => setTripInfants(Math.max(0, parseInt(e.target.value) || 0))}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-center font-mono text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                <div>
+                  <label className="text-slate-300 block mb-1 font-semibold">جنسية العميل *</label>
+                  <select
+                    value={tripNationality}
+                    onChange={(e) => setTripNationality(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-white"
+                  >
+                    {CUSTOMER_NATIONALITY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.value}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-semibold">لغة العميل *</label>
+                  <select
+                    value={tripCustomerLanguage}
+                    onChange={(e) =>
+                      setTripCustomerLanguage(normalizeCustomerLanguage(e.target.value))
+                    }
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-white"
+                  >
+                    {CUSTOMER_LANGUAGE_OPTIONS.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.labelAr}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-semibold">
+                    الإجمالي ({tripCustomerType === 'egyptian' ? 'ج.م' : '€'})
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={tripPrice}
+                    onChange={(e) => setTripPrice(Math.max(0, parseInt(e.target.value) || 0))}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 font-mono text-emerald-300 font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-semibold">حالة السداد</label>
+                  <select
+                    value={tripPaymentStatus}
+                    onChange={(e) => setTripPaymentStatus(e.target.value as TripBooking['paymentStatus'])}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-white"
+                  >
+                    <option value="paid">مدفوع بالكامل</option>
+                    <option value="deposit">عربون مدفوع</option>
+                    <option value="pending">بانتظار السداد</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="text-slate-300 block mb-1 font-semibold">بيانات النقل والانتقالات</label>
+                  <input
+                    type="text"
+                    value={tripTransport}
+                    onChange={(e) => setTripTransport(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                  />
+                </div>
+                {partnerOptions.length > 0 && (
+                  <div>
+                    <label className="text-slate-300 block mb-1 font-semibold">مندوب المبيعات (اختياري)</label>
+                    <select
+                      value={tripDelegateId}
+                      onChange={(e) => setTripDelegateId(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                    >
+                      <option value="">حجز مباشر بدون مندوب</option>
+                      {partnerOptions.map((po) => (
+                        <option key={po.id} value={po.id}>
+                          {po.name} ({po.role})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(false)}
+                  className="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl font-bold cursor-pointer"
+                >
+                  حفظ حجز الرحلة
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -967,7 +1701,7 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
 
                     <div>
                       <span className="text-slate-500 block text-[11px]">موعد التشغيل</span>
-                      <span className="text-slate-200 font-mono font-semibold block">{req.tripDate}</span>
+                      <span className="text-slate-200 font-mono font-semibold block">{formatDateDDMMYYYY(req.tripDate)}</span>
                       <span className="text-cyan-400 text-[11px]">{req.slotLabel}</span>
                     </div>
 
@@ -1518,7 +2252,7 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
                   <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
                     <span className="text-slate-400 block text-[11px]">الموعد</span>
                     <span className="text-white font-mono font-semibold block mt-0.5">
-                      {'tripDate' in selectedDetails ? selectedDetails.tripDate : selectedDetails.departureDate}
+                      {formatDateDDMMYYYY('tripDate' in selectedDetails ? selectedDetails.tripDate : selectedDetails.departureDate)}
                     </span>
                     <span className="text-cyan-400 text-[11px]">
                       {'slotLabel' in selectedDetails ? selectedDetails.slotLabel : selectedDetails.departureTime}
@@ -1713,501 +2447,6 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
           </div>
         );
       })()}
-
-      {/* Add Booking Modal */}
-      {showAddModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <h3 className="font-bold text-white text-sm flex items-center gap-2">
-                {mode === 'activities' ? (
-                  <CalendarCheck className="w-4 h-4 text-cyan-400" />
-                ) : (
-                  <Ship className="w-4 h-4 text-cyan-400" />
-                )}
-                <span>{mode === 'activities' ? 'تسجيل حجز نشاط جديد' : 'تسجيل حجز رحلة جديدة'}</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowAddModal(false)}
-                className="text-slate-400 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {mode === 'activities' ? (
-              <form onSubmit={handleCreateActivityBooking} className="space-y-3 text-xs">
-                <div>
-                  <label className="text-slate-300 block mb-1 font-semibold">اختر النشاط</label>
-                  <select
-                    value={selectedActId}
-                    onChange={(e) => {
-                      const nextAct = activities.find((a) => a.id === e.target.value);
-                      setSelectedActId(e.target.value);
-                      setActAddonQuantities({});
-                      if (nextAct?.slots[0]) setSelectedSlotLabel(nextAct.slots[0].timeLabel);
-                    }}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
-                  >
-                    {activities.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-slate-300 block mb-1 font-semibold">تاريخ النشاط</label>
-                    <input
-                      type="date"
-                      value={actTripDate}
-                      onChange={(e) => setActTripDate(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-slate-300 block mb-1 font-semibold">موعد الانطلاق</label>
-                    <select
-                      value={selectedSlotLabel}
-                      onChange={(e) => setSelectedSlotLabel(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
-                    >
-                      {(selectedActivity?.slots.length
-                        ? selectedActivity.slots
-                        : [{ id: 'def', timeLabel: '09:00 ص' }]
-                      ).map((sl) => (
-                        <option key={sl.id} value={sl.timeLabel}>
-                          {sl.timeLabel}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-slate-300 block mb-1 font-semibold">اسم العميل</label>
-                    <input
-                      type="text"
-                      required
-                      value={actCustomerName}
-                      onChange={(e) => setActCustomerName(e.target.value)}
-                      placeholder="الاسم الكامل..."
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-slate-300 block mb-1 font-semibold">رقم الهاتف</label>
-                    <input
-                      type="text"
-                      dir="ltr"
-                      value={actCustomerPhone}
-                      onChange={(e) => setActCustomerPhone(e.target.value)}
-                      placeholder="+20 10..."
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-2 bg-slate-950 border border-slate-800 rounded-xl p-3">
-                  <div>
-                    <label className="text-slate-300 block mb-1 font-semibold">
-                      جنسية العميل (تحدد التسعير تلقائياً) *
-                    </label>
-                    <select
-                      value={actNationality}
-                      onChange={(e) => setActNationality(e.target.value)}
-                      className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                    >
-                      {CUSTOMER_NATIONALITY_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.labelAr}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  {actNationality === 'أخرى' && (
-                    <input
-                      type="text"
-                      value={actCustomNationality}
-                      onChange={(e) => setActCustomNationality(e.target.value)}
-                      placeholder="اكتب جنسية العميل..."
-                      className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-white"
-                    />
-                  )}
-                  <div className="text-[11px] font-semibold text-cyan-300">
-                    {isEgyptianNationality(resolvedActNationality)
-                      ? 'التسعير التلقائي: السعر المصري (ج.م)'
-                      : 'التسعير التلقائي: السعر الأجنبي (€)'}
-                  </div>
-                  <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer pt-1">
-                    <input
-                      type="checkbox"
-                      checked={actRegisterAsCompanyCustomer}
-                      onChange={(e) => setActRegisterAsCompanyCustomer(e.target.checked)}
-                      className="rounded border-slate-700"
-                    />
-                    <span>تسجيل العميل كـ «عميل شركة» (يرى أنشطة ورحلات شركتنا فقط)</span>
-                  </label>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="text-slate-400 block mb-1">بالغ</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={actAdults}
-                      onChange={(e) => setActAdults(Math.max(1, parseInt(e.target.value) || 1))}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-center font-mono text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-slate-400 block mb-1">طفل</label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={actChildren}
-                      onChange={(e) => setActChildren(Math.max(0, parseInt(e.target.value) || 0))}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-center font-mono text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-slate-400 block mb-1">رضيع</label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={actInfants}
-                      onChange={(e) => setActInfants(Math.max(0, parseInt(e.target.value) || 0))}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-center font-mono text-white"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <div>
-                    <label className="text-slate-300 block mb-1 font-semibold">نقطة الاستقبال</label>
-                    <input
-                      type="text"
-                      value={actPickup}
-                      onChange={(e) => setActPickup(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
-                    />
-                  </div>
-                  {partnerOptions.length > 0 && (
-                    <div>
-                      <label className="text-slate-300 block mb-1 font-semibold">مندوب المبيعات / الوسيط (اختياري)</label>
-                      <select
-                        value={actDelegateId}
-                        onChange={(e) => setActDelegateId(e.target.value)}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
-                      >
-                        <option value="">حجز مباشر بدون مندوب</option>
-                        {partnerOptions.map((po) => (
-                          <option key={po.id} value={po.id}>
-                            {po.name} ({po.role})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                </div>
-
-                {selectedActivity && selectedActivity.inclusions?.paidAddons?.length > 0 && (
-                  <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-cyan-300 font-bold text-[11px]">
-                        إضافات اختيارية مدفوعة (تحديد الكمية عند الدفع):
-                      </span>
-                      <span className="text-[10px] text-slate-400">
-                        تُضرب تلقائياً في السعر
-                      </span>
-                    </div>
-                    <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                      {selectedActivity.inclusions.paidAddons.map((addon) => {
-                        const qty = actAddonQuantities[addon.id] || 0;
-                        const unitPrice =
-                          actCustomerType === 'egyptian' ? addon.priceEGP : addon.priceEUR;
-                        const unitSym = actCustomerType === 'egyptian' ? 'ج.م' : '€';
-                        return (
-                          <div
-                            key={addon.id}
-                            className="flex items-center justify-between gap-2 bg-slate-900/80 border border-slate-800 rounded-lg px-2.5 py-1.5"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="font-semibold text-white truncate">{addon.title}</div>
-                              <div className="text-[10px] text-slate-400 font-mono tabular-nums">
-                                {unitPrice.toLocaleString()} {unitSym}
-                                {addon.unitLabel ? ` / ${addon.unitLabel}` : ''}
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setActAddonQuantities((prev) => ({
-                                    ...prev,
-                                    [addon.id]: Math.max(0, (prev[addon.id] || 0) - 1)
-                                  }))
-                                }
-                                className="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 text-white font-bold cursor-pointer"
-                              >
-                                -
-                              </button>
-                              <input
-                                type="number"
-                                min={0}
-                                value={qty}
-                                onChange={(e) =>
-                                  setActAddonQuantities((prev) => ({
-                                    ...prev,
-                                    [addon.id]: Math.max(0, parseInt(e.target.value, 10) || 0)
-                                  }))
-                                }
-                                className="w-11 bg-slate-950 border border-slate-700 rounded py-0.5 text-center font-mono text-white font-bold tabular-nums"
-                              />
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setActAddonQuantities((prev) => ({
-                                    ...prev,
-                                    [addon.id]: (prev[addon.id] || 0) + 1
-                                  }))
-                                }
-                                className="w-6 h-6 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-bold cursor-pointer"
-                              >
-                                +
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                <div className="bg-slate-950 border border-cyan-500/30 rounded-xl p-3 flex items-center justify-between">
-                  <span className="text-slate-300 font-semibold">التكلفة المحسوبة تلقائياً:</span>
-                  <span className="text-base font-bold font-mono text-emerald-400 tabular-nums">
-                    {actCustomerType === 'egyptian'
-                      ? `${estimatedActPrice.egp.toLocaleString()} ج.م`
-                      : `€${estimatedActPrice.eur.toLocaleString()}`}
-                  </span>
-                </div>
-
-                <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddModal(false)}
-                    className="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold"
-                  >
-                    إلغاء
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl font-bold cursor-pointer"
-                  >
-                    حفظ الحجز
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <form onSubmit={handleCreateTripBooking} className="space-y-3 text-xs">
-                <div>
-                  <label className="text-slate-300 block mb-1 font-semibold">عنوان الرحلة / الباقة</label>
-                  <input
-                    type="text"
-                    required
-                    value={tripTitle}
-                    onChange={(e) => setTripTitle(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
-                  />
-                </div>
-
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="text-slate-300 block mb-1 font-semibold">نوع الرحلة</label>
-                    <select
-                      value={tripType}
-                      onChange={(e) => setTripType(e.target.value as TripBooking['tripType'])}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-white"
-                    >
-                      <option value="combo">رحلة مجمعة (Combo)</option>
-                      <option value="private_charter">رحلة خاصة VIP</option>
-                      <option value="group_trip">رحلة جماعية</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-slate-300 block mb-1 font-semibold">التاريخ</label>
-                    <input
-                      type="date"
-                      value={tripDate}
-                      onChange={(e) => setTripDate(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-white font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-slate-300 block mb-1 font-semibold">الساعة</label>
-                    <input
-                      type="text"
-                      value={tripTime}
-                      onChange={(e) => setTripTime(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-white"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-slate-300 block mb-1 font-semibold">اسم العميل / المسؤول</label>
-                    <input
-                      type="text"
-                      required
-                      value={tripCustomerName}
-                      onChange={(e) => setTripCustomerName(e.target.value)}
-                      placeholder="الاسم الكامل..."
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-slate-300 block mb-1 font-semibold">رقم الهاتف</label>
-                    <input
-                      type="text"
-                      dir="ltr"
-                      value={tripCustomerPhone}
-                      onChange={(e) => setTripCustomerPhone(e.target.value)}
-                      placeholder="+20 10..."
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="text-slate-400 block mb-1">بالغ</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={tripAdults}
-                      onChange={(e) => setTripAdults(Math.max(1, parseInt(e.target.value) || 1))}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-center font-mono text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-slate-400 block mb-1">طفل</label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={tripChildren}
-                      onChange={(e) => setTripChildren(Math.max(0, parseInt(e.target.value) || 0))}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-center font-mono text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-slate-400 block mb-1">رضيع</label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={tripInfants}
-                      onChange={(e) => setTripInfants(Math.max(0, parseInt(e.target.value) || 0))}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-center font-mono text-white"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="text-slate-300 block mb-1 font-semibold">جنسية العميل *</label>
-                    <select
-                      value={tripNationality}
-                      onChange={(e) => setTripNationality(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-white"
-                    >
-                      {CUSTOMER_NATIONALITY_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.value}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-slate-300 block mb-1 font-semibold">
-                      الإجمالي ({tripCustomerType === 'egyptian' ? 'ج.م' : '€'})
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={tripPrice}
-                      onChange={(e) => setTripPrice(Math.max(0, parseInt(e.target.value) || 0))}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 font-mono text-emerald-300 font-bold"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-slate-300 block mb-1 font-semibold">حالة السداد</label>
-                    <select
-                      value={tripPaymentStatus}
-                      onChange={(e) => setTripPaymentStatus(e.target.value as TripBooking['paymentStatus'])}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-white"
-                    >
-                      <option value="paid">مدفوع بالكامل</option>
-                      <option value="deposit">عربون مدفوع</option>
-                      <option value="pending">بانتظار السداد</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <div>
-                    <label className="text-slate-300 block mb-1 font-semibold">بيانات النقل والانتقالات</label>
-                    <input
-                      type="text"
-                      value={tripTransport}
-                      onChange={(e) => setTripTransport(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
-                    />
-                  </div>
-                  {partnerOptions.length > 0 && (
-                    <div>
-                      <label className="text-slate-300 block mb-1 font-semibold">مندوب المبيعات (اختياري)</label>
-                      <select
-                        value={tripDelegateId}
-                        onChange={(e) => setTripDelegateId(e.target.value)}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
-                      >
-                        <option value="">حجز مباشر بدون مندوب</option>
-                        {partnerOptions.map((po) => (
-                          <option key={po.id} value={po.id}>
-                            {po.name} ({po.role})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddModal(false)}
-                    className="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold"
-                  >
-                    إلغاء
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl font-bold cursor-pointer"
-                  >
-                    حفظ حجز الرحلة
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        </div>
-      )}
 
       <InvoiceVoucherModal
         voucher={activeVoucher}

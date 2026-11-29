@@ -257,6 +257,31 @@ export async function saveTripToDb(trip: TripRecord): Promise<TripRecord> {
   return record;
 }
 
+export async function patchTripTranslationsInDb(
+  tripId: string,
+  translations: TripRecord['translations']
+): Promise<void> {
+  try {
+    const existing = await readTripsFromLocalDb();
+    const target = existing.find((t) => t.id === tripId);
+    if (target) {
+      await putTripInLocalDb({ ...target, translations });
+    }
+  } catch {
+    // ignore local DB read error
+  }
+
+  try {
+    await fetch(`/api/trips/${encodeURIComponent(tripId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ translations })
+    });
+  } catch {
+    // Local IndexedDB already updated
+  }
+}
+
 export async function deleteTripFromDb(tripId: string): Promise<void> {
   await deleteTripFromLocalDb(tripId);
   try {

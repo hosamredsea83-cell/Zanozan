@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { Image as ImageIcon } from 'lucide-react';
-import { MediaUploadSection, Asset } from '../MediaUploadSection';
+import { MediaUploadSection, Asset } from './MediaUploadSection';
 import { INITIAL_STORED_MEDIA_LIBRARY } from '../activities/activityEditorData';
 
-interface StandardMediaUploaderProps {
+export interface StandardMediaUploaderProps {
   title?: string;
   initialFiles: Asset[];
   existingLibrary?: Asset[];
@@ -13,6 +13,8 @@ interface StandardMediaUploaderProps {
   ownerTier?: string;
   storageDescription?: string;
   maxQuotaMB?: number;
+  totalStorageBytes?: number;
+  storagePercentage?: number;
 }
 
 export const StandardMediaUploader: React.FC<StandardMediaUploaderProps> = ({
@@ -24,7 +26,9 @@ export const StandardMediaUploader: React.FC<StandardMediaUploaderProps> = ({
   onAddToLibrary,
   ownerTier = 'افتراضي',
   storageDescription = 'الحدود مرتبطة بباقة صاحب النشاط. روابط YouTube لا تستهلك مساحة التخزين في المنصة.',
-  maxQuotaMB = 2048
+  maxQuotaMB = 2048,
+  totalStorageBytes: totalStorageBytesOverride,
+  storagePercentage: storagePercentageOverride
 }) => {
   const [localLibrary, setLocalLibrary] = useState<Asset[]>(() => INITIAL_STORED_MEDIA_LIBRARY);
 
@@ -42,15 +46,15 @@ export const StandardMediaUploader: React.FC<StandardMediaUploaderProps> = ({
     });
   };
 
-  const totalStorageBytes = initialFiles.reduce(
-    (acc, asset) => acc + (asset.sizeBytes || 1200000),
-    0
-  );
+  const totalStorageBytes =
+    typeof totalStorageBytesOverride === 'number'
+      ? totalStorageBytesOverride
+      : initialFiles.reduce((acc, asset) => acc + (asset.sizeBytes || 1200000), 0);
   const maxStorageBytes = maxQuotaMB * 1024 * 1024;
-  const storagePercentage = Math.min(
-    100,
-    Math.round((totalStorageBytes / maxStorageBytes) * 100)
-  );
+  const storagePercentage =
+    typeof storagePercentageOverride === 'number'
+      ? storagePercentageOverride
+      : Math.min(100, Math.round((totalStorageBytes / maxStorageBytes) * 100));
 
   return (
     <div className="space-y-4">

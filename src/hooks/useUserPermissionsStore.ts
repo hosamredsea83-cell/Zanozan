@@ -18,8 +18,10 @@ import {
 } from '../types/permissions';
 import type { LogAuditEventInput } from './useAuditLogStore';
 import { fetchDomainStore, saveDomainStore } from '../services/serverStoreSync';
+import { normalizeCustomerLanguage } from '../utils/i18nJson';
 
 const USER_PERMISSIONS_STORAGE_KEY = 'zanoza_user_permissions_v1';
+const USER_PERMISSIONS_RESET_MARKER_KEY = 'zanoza_user_permissions_reset_v2';
 
 const AVATAR_COLORS = [
   'bg-cyan-600',
@@ -34,6 +36,7 @@ export function mapAuthRoleToFixedGroup(user: AppUser): FixedRoleGroupId {
   if (rk === 'platform_admin') return 'super_admin';
   if (rk === 'employee') return 'employee';
   if (rk === 'driver') return 'driver';
+  if (rk === 'equipment_owner') return 'equipment_owner';
   if (rk === 'tour_guide') return 'tour_guide';
   if (rk === 'delegate') return 'delegate';
   if (rk === 'customer') return 'customer';
@@ -44,6 +47,7 @@ export function mapFixedGroupToAuthRole(fixedRole: FixedRoleGroupId): UserRoleKe
   if (fixedRole === 'super_admin' || fixedRole === 'admin') return 'platform_admin';
   if (fixedRole === 'employee') return 'employee';
   if (fixedRole === 'driver') return 'driver';
+  if (fixedRole === 'equipment_owner') return 'equipment_owner';
   if (fixedRole === 'tour_guide') return 'tour_guide';
   if (fixedRole === 'delegate') return 'delegate';
   if (fixedRole === 'customer') return 'customer';
@@ -60,6 +64,7 @@ export function inferSubscriptionFromUser(
   if (tierText.includes('أساطيل') || tierText.includes('شركات')) return 'enterprise_fleet';
   if (tierText.includes('موظف')) return 'employee_seat';
   if (tierText.includes('سائق')) return 'driver_field';
+  if (tierText.includes('معدة')) return 'equipment_owner_fleet';
   if (tierText.includes('مرشد') || tierText.includes('مرافق')) return 'guide_field';
   if (tierText.includes('مندوب')) return 'delegate_sales';
   if (tierText.includes('عميل') || tierText.includes('سائح')) return 'customer_free';
@@ -81,6 +86,10 @@ function buildRecordFromAppUser(
     email: user.email || '',
     companyName: user.companyName || 'منصة ZanoZa',
     nationality: user.nationality,
+    preferredLanguage:
+      fixedRole === 'customer'
+        ? normalizeCustomerLanguage(user.preferredLanguage)
+        : user.preferredLanguage,
     customerScope: user.customerScope || (fixedRole === 'customer' ? 'platform' : undefined),
     registeredCompanyId: user.registeredCompanyId,
     registeredCompanyName: user.registeredCompanyName,
@@ -103,6 +112,7 @@ function createInitialState(): UserPermissionsStoreState {
     subscriber: { ...DEFAULT_FIXED_ROLE_TEMPLATES.subscriber },
     employee: { ...DEFAULT_FIXED_ROLE_TEMPLATES.employee },
     driver: { ...DEFAULT_FIXED_ROLE_TEMPLATES.driver },
+    equipment_owner: { ...DEFAULT_FIXED_ROLE_TEMPLATES.equipment_owner },
     tour_guide: { ...DEFAULT_FIXED_ROLE_TEMPLATES.tour_guide },
     delegate: { ...DEFAULT_FIXED_ROLE_TEMPLATES.delegate },
     customer: { ...DEFAULT_FIXED_ROLE_TEMPLATES.customer }
@@ -150,6 +160,7 @@ function createInitialState(): UserPermissionsStoreState {
       email: 'nour.guest@zanoza.com',
       companyName: 'حساب عميل منصة (جميع الشركات)',
       nationality: 'مصر',
+      preferredLanguage: 'en',
       customerScope: 'platform',
       registrationSource: 'platform_signup',
       fixedRole: 'customer',
@@ -169,6 +180,7 @@ function createInitialState(): UserPermissionsStoreState {
       email: 'max.muller@zanoza.com',
       companyName: 'الشناوي مارين لليخوت والرحلات البحرية',
       nationality: 'ألمانيا',
+      preferredLanguage: 'de',
       customerScope: 'company',
       registeredCompanyId: 'user-ahmed',
       registeredCompanyName: 'الشناوي مارين لليخوت والرحلات البحرية',
@@ -222,6 +234,45 @@ function createInitialState(): UserPermissionsStoreState {
   };
 }
 
+const PROTECTED_SUPER_ADMIN_ID = 'user-ahmed';
+
+function enforceCanonicalSuperAdminRecord(
+  u: ManagedUserPermissionRecord,
+  fixedTemplates: Record<FixedRoleGroupId, FixedRoleTemplate>
+): ManagedUserPermissionRecord {
+  if (u.userId !== PROTECTED_SUPER_ADMIN_ID) return u;
+  const superTpl = DEFAULT_FIXED_ROLE_TEMPLATES.super_admin;
+  const activeSuperTpl = fixedTemplates.super_admin || superTpl;
+  const needsRepair =
+    u.fixedRole !== 'super_admin' ||
+    !u.isActive ||
+    u.permissionMode !== 'fixed_group' ||
+    !Array.isArray(u.customViewPermissions) ||
+    u.customViewPermissions.length < superTpl.viewPermissions.length ||
+    !Array.isArray(u.customActionPermissions) ||
+    u.customActionPermissions.length < superTpl.actionPermissions.length ||
+    Boolean(u.customerScope) ||
+    Boolean(u.registeredCompanyId);
+
+  if (!needsRepair) return u;
+
+  return {
+    ...u,
+    fixedRole: 'super_admin',
+    subscriptionType: 'gold_vip',
+    permissionMode: 'fixed_group',
+    customViewPermissions: [...activeSuperTpl.viewPermissions],
+    customActionPermissions: [...activeSuperTpl.actionPermissions],
+    dynamicPermissions: deriveDynamicIdsFromFixedTemplate(activeSuperTpl),
+    customerScope: undefined,
+    registeredCompanyId: undefined,
+    registeredCompanyName: undefined,
+    registrationSource: undefined,
+    isActive: true,
+    updatedAt: new Date().toISOString()
+  };
+}
+
 function normalizeStoreState(raw: unknown): UserPermissionsStoreState {
   const initial = createInitialState();
   if (!raw || typeof raw !== 'object') return initial;
@@ -234,6 +285,14 @@ function normalizeStoreState(raw: unknown): UserPermissionsStoreState {
     (Object.keys(initial.fixedTemplates) as FixedRoleGroupId[]).forEach((roleId) => {
       const incoming = candidate.fixedTemplates?.[roleId];
       if (incoming && typeof incoming === 'object') {
+        if (roleId === 'super_admin') {
+          fixedTemplates.super_admin = {
+            ...DEFAULT_FIXED_ROLE_TEMPLATES.super_admin,
+            viewPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.super_admin.viewPermissions],
+            actionPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.super_admin.actionPermissions]
+          };
+          return;
+        }
         fixedTemplates[roleId] = {
           ...initial.fixedTemplates[roleId],
           ...incoming,
@@ -257,12 +316,32 @@ function normalizeStoreState(raw: unknown): UserPermissionsStoreState {
 
   const baseList = rawList.length > 0 ? rawList : initial.managedUsers;
   const managedUsers = baseList.map((u) => {
+    if (u.userId === PROTECTED_SUPER_ADMIN_ID) {
+      return enforceCanonicalSuperAdminRecord(u, fixedTemplates);
+    }
+    if (u.userId === 'user-tarek' && u.fixedRole === 'subscriber') {
+      const eqTpl = fixedTemplates.equipment_owner || DEFAULT_FIXED_ROLE_TEMPLATES.equipment_owner;
+      return {
+        ...u,
+        fixedRole: 'equipment_owner' as const,
+        customViewPermissions: [...eqTpl.viewPermissions],
+        customActionPermissions: [...eqTpl.actionPermissions],
+        dynamicPermissions: deriveDynamicIdsFromFixedTemplate(eqTpl)
+      };
+    }
     if (u.userId === 'user-nour-customer' && !u.nationality) {
       return {
         ...u,
         nationality: 'مصر',
+        preferredLanguage: normalizeCustomerLanguage(u.preferredLanguage),
         customerScope: u.customerScope || ('platform' as const),
         registrationSource: u.registrationSource || ('platform_signup' as const)
+      };
+    }
+    if (u.fixedRole === 'customer' && !u.preferredLanguage) {
+      return {
+        ...u,
+        preferredLanguage: u.userId === 'user-max-company-customer' ? 'de' : 'en'
       };
     }
     return u;
@@ -285,12 +364,107 @@ function normalizeStoreState(raw: unknown): UserPermissionsStoreState {
   };
 }
 
+function buildDefaultFixedTemplatesMap(): Record<FixedRoleGroupId, FixedRoleTemplate> {
+  return {
+    super_admin: {
+      ...DEFAULT_FIXED_ROLE_TEMPLATES.super_admin,
+      viewPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.super_admin.viewPermissions],
+      actionPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.super_admin.actionPermissions]
+    },
+    admin: {
+      ...DEFAULT_FIXED_ROLE_TEMPLATES.admin,
+      viewPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.admin.viewPermissions],
+      actionPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.admin.actionPermissions]
+    },
+    subscriber: {
+      ...DEFAULT_FIXED_ROLE_TEMPLATES.subscriber,
+      viewPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.subscriber.viewPermissions],
+      actionPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.subscriber.actionPermissions]
+    },
+    employee: {
+      ...DEFAULT_FIXED_ROLE_TEMPLATES.employee,
+      viewPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.employee.viewPermissions],
+      actionPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.employee.actionPermissions]
+    },
+    driver: {
+      ...DEFAULT_FIXED_ROLE_TEMPLATES.driver,
+      viewPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.driver.viewPermissions],
+      actionPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.driver.actionPermissions]
+    },
+    equipment_owner: {
+      ...DEFAULT_FIXED_ROLE_TEMPLATES.equipment_owner,
+      viewPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.equipment_owner.viewPermissions],
+      actionPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.equipment_owner.actionPermissions]
+    },
+    tour_guide: {
+      ...DEFAULT_FIXED_ROLE_TEMPLATES.tour_guide,
+      viewPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.tour_guide.viewPermissions],
+      actionPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.tour_guide.actionPermissions]
+    },
+    delegate: {
+      ...DEFAULT_FIXED_ROLE_TEMPLATES.delegate,
+      viewPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.delegate.viewPermissions],
+      actionPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.delegate.actionPermissions]
+    },
+    customer: {
+      ...DEFAULT_FIXED_ROLE_TEMPLATES.customer,
+      viewPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.customer.viewPermissions],
+      actionPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.customer.actionPermissions]
+    }
+  };
+}
+
+function buildResetPermissionsState(
+  prev: UserPermissionsStoreState
+): UserPermissionsStoreState {
+  const fixedTemplates = buildDefaultFixedTemplatesMap();
+  const nowIso = new Date().toISOString();
+  const sysMap = new Map(SYSTEM_USERS.map((s) => [s.id, s]));
+  const managedUsers = prev.managedUsers.map((u) => {
+    const sysMatch = sysMap.get(u.userId);
+    const canonicalRole: FixedRoleGroupId =
+      u.userId === PROTECTED_SUPER_ADMIN_ID
+        ? 'super_admin'
+        : sysMatch
+          ? mapAuthRoleToFixedGroup(sysMatch)
+          : u.fixedRole;
+    const tpl = fixedTemplates[canonicalRole] || DEFAULT_FIXED_ROLE_TEMPLATES.subscriber;
+    const baseReset: ManagedUserPermissionRecord = {
+      ...u,
+      fixedRole: canonicalRole,
+      subscriptionType:
+        u.userId === PROTECTED_SUPER_ADMIN_ID ? 'gold_vip' : u.subscriptionType,
+      isActive: u.userId === PROTECTED_SUPER_ADMIN_ID ? true : u.isActive,
+      permissionMode: 'fixed_group' as const,
+      customViewPermissions: [...tpl.viewPermissions],
+      customActionPermissions: [...tpl.actionPermissions],
+      dynamicPermissions: deriveDynamicIdsFromFixedTemplate(tpl),
+      updatedAt: nowIso
+    };
+    return u.userId === PROTECTED_SUPER_ADMIN_ID
+      ? enforceCanonicalSuperAdminRecord(baseReset, fixedTemplates)
+      : baseReset;
+  });
+  return { fixedTemplates, managedUsers };
+}
+
+function shouldRunOneTimePermissionsReset(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(USER_PERMISSIONS_RESET_MARKER_KEY) !== 'done';
+  } catch {
+    return false;
+  }
+}
+
 function readStoredPermissionsState(): UserPermissionsStoreState {
   if (typeof window === 'undefined') return createInitialState();
   try {
     const raw = window.localStorage.getItem(USER_PERMISSIONS_STORAGE_KEY);
-    if (!raw) return createInitialState();
-    return normalizeStoreState(JSON.parse(raw));
+    const normalized = raw ? normalizeStoreState(JSON.parse(raw)) : createInitialState();
+    return shouldRunOneTimePermissionsReset()
+      ? buildResetPermissionsState(normalized)
+      : normalized;
   } catch {
     return createInitialState();
   }
@@ -311,9 +485,11 @@ export interface CreateManagedUserInput {
   email?: string;
   companyName: string;
   nationality?: string;
+  preferredLanguage?: string;
   customerScope?: 'platform' | 'company';
   registeredCompanyId?: string;
   registeredCompanyName?: string;
+  addedByUserId?: string;
   registrationSource?: 'platform_signup' | 'company_page' | 'booking_clerk';
   fixedRole: FixedRoleGroupId;
   subscriptionType: SubscriptionTypeId;
@@ -325,6 +501,7 @@ export function useUserPermissionsStore(
   externalPlatformUsers: AppUser[],
   logAuditEvent?: (input: LogAuditEventInput) => void
 ) {
+  const needsOneTimeResetRef = useRef<boolean>(shouldRunOneTimePermissionsReset());
   const [storeState, setStoreState] = useState<UserPermissionsStoreState>(() =>
     readStoredPermissionsState()
   );
@@ -337,11 +514,32 @@ export function useUserPermissionsStore(
       .then((srvState) => {
         if (!active) return;
         if (srvState && typeof srvState === 'object') {
-          setStoreState(normalizeStoreState(srvState));
+          const normalized = normalizeStoreState(srvState);
+          setStoreState(
+            needsOneTimeResetRef.current
+              ? buildResetPermissionsState(normalized)
+              : normalized
+          );
+        }
+        if (needsOneTimeResetRef.current) {
+          try {
+            window.localStorage.setItem(USER_PERMISSIONS_RESET_MARKER_KEY, 'done');
+          } catch {
+            // ignore storage errors
+          }
+          needsOneTimeResetRef.current = false;
         }
         hasHydratedRef.current = true;
       })
       .catch(() => {
+        if (needsOneTimeResetRef.current) {
+          try {
+            window.localStorage.setItem(USER_PERMISSIONS_RESET_MARKER_KEY, 'done');
+          } catch {
+            // ignore storage errors
+          }
+          needsOneTimeResetRef.current = false;
+        }
         hasHydratedRef.current = true;
       });
     return () => {
@@ -393,9 +591,14 @@ export function useUserPermissionsStore(
         email: input.email?.trim() || '',
         companyName: input.companyName.trim() || 'حساب مشترك بالمنصة',
         nationality: input.nationality?.trim() || undefined,
+        preferredLanguage:
+          input.fixedRole === 'customer'
+            ? normalizeCustomerLanguage(input.preferredLanguage)
+            : input.preferredLanguage,
         customerScope: input.customerScope,
         registeredCompanyId: input.registeredCompanyId,
         registeredCompanyName: input.registeredCompanyName,
+        addedByUserId: input.addedByUserId || currentUser.id,
         registrationSource: input.registrationSource,
         fixedRole: input.fixedRole,
         subscriptionType: input.subscriptionType,
@@ -435,11 +638,14 @@ export function useUserPermissionsStore(
       setStoreState((prev) => {
         const nextUsers = prev.managedUsers.map((u) => {
           if (u.userId !== userId) return u;
-          return {
+          const updated: ManagedUserPermissionRecord = {
             ...u,
             ...patch,
             updatedAt: new Date().toISOString()
           };
+          return u.userId === PROTECTED_SUPER_ADMIN_ID
+            ? enforceCanonicalSuperAdminRecord(updated, prev.fixedTemplates)
+            : updated;
         });
         return {
           ...prev,
@@ -514,8 +720,11 @@ export function useUserPermissionsStore(
 
   const applyFixedTemplateToUser = useCallback(
     (userId: string, roleId: FixedRoleGroupId) => {
+      const effectiveRoleId: FixedRoleGroupId =
+        userId === PROTECTED_SUPER_ADMIN_ID ? 'super_admin' : roleId;
       setStoreState((prev) => {
-        const tpl = prev.fixedTemplates[roleId] || DEFAULT_FIXED_ROLE_TEMPLATES[roleId];
+        const tpl =
+          prev.fixedTemplates[effectiveRoleId] || DEFAULT_FIXED_ROLE_TEMPLATES[effectiveRoleId];
         const derivedDynamic = deriveDynamicIdsFromFixedTemplate(tpl);
         return {
           ...prev,
@@ -523,7 +732,7 @@ export function useUserPermissionsStore(
             u.userId === userId
               ? {
                   ...u,
-                  fixedRole: roleId,
+                  fixedRole: effectiveRoleId,
                   customViewPermissions: [...tpl.viewPermissions],
                   customActionPermissions: [...tpl.actionPermissions],
                   dynamicPermissions: derivedDynamic,
@@ -538,8 +747,8 @@ export function useUserPermissionsStore(
         action: 'update',
         domain: 'partner',
         entityId: userId,
-        entityName: DEFAULT_FIXED_ROLE_TEMPLATES[roleId].label,
-        summary: `طبّق ${currentUser.name} قالب المجموعة الثابتة «${DEFAULT_FIXED_ROLE_TEMPLATES[roleId].label}» على المستخدم`
+        entityName: DEFAULT_FIXED_ROLE_TEMPLATES[effectiveRoleId].label,
+        summary: `طبّق ${currentUser.name} قالب المجموعة الثابتة «${DEFAULT_FIXED_ROLE_TEMPLATES[effectiveRoleId].label}» على المستخدم`
       });
     },
     [currentUser, logAuditEvent]
@@ -548,6 +757,28 @@ export function useUserPermissionsStore(
   const getAllowedNavKeysForUser = useCallback(
     (user?: AppUser): Set<string> | null => {
       if (!user) return null;
+      if (user.id === PROTECTED_SUPER_ADMIN_ID) {
+        return computeEffectiveNavKeysForRecord(
+          {
+            userId: PROTECTED_SUPER_ADMIN_ID,
+            personNumber: 'USR-1001',
+            personName: user.name,
+            phone: user.phone,
+            companyName: user.companyName,
+            fixedRole: 'super_admin',
+            subscriptionType: 'gold_vip',
+            permissionMode: 'fixed_group',
+            customViewPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.super_admin.viewPermissions],
+            customActionPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.super_admin.actionPermissions],
+            dynamicPermissions: deriveDynamicIdsFromFixedTemplate(
+              DEFAULT_FIXED_ROLE_TEMPLATES.super_admin
+            ),
+            isActive: true,
+            updatedAt: ''
+          },
+          storeState.fixedTemplates
+        );
+      }
       const record = storeState.managedUsers.find((r) => r.userId === user.id);
       if (!record) return null;
       if (!record.isActive) {
@@ -580,6 +811,10 @@ export function useUserPermissionsStore(
           initials,
           avatarInitials: initials,
           nationality: r.nationality,
+          preferredLanguage:
+            r.fixedRole === 'customer'
+              ? normalizeCustomerLanguage(r.preferredLanguage)
+              : r.preferredLanguage,
           customerScope: r.customerScope,
           registeredCompanyId: r.registeredCompanyId,
           registeredCompanyName: r.registeredCompanyName,
@@ -593,6 +828,7 @@ export function useUserPermissionsStore(
       name: string;
       phone: string;
       nationality: string;
+      preferredLanguage?: string;
       companyUser: AppUser;
     }) => {
       const cleanPhone = input.phone.replace(/[^\d]/g, '').trim();
@@ -600,7 +836,12 @@ export function useUserPermissionsStore(
       const existing = storeState.managedUsers.find(
         (u) =>
           u.fixedRole === 'customer' &&
-          u.phone.replace(/[^\d]/g, '').trim() === cleanPhone
+          u.phone.replace(/[^\d]/g, '').trim() === cleanPhone &&
+          (u.registeredCompanyId === input.companyUser.id ||
+            u.addedByUserId === input.companyUser.id)
+      );
+      const nextPreferredLanguage = normalizeCustomerLanguage(
+        input.preferredLanguage || existing?.preferredLanguage
       );
       if (existing) {
         updateManagedUser(
@@ -608,12 +849,14 @@ export function useUserPermissionsStore(
           {
             personName: input.name.trim(),
             nationality: input.nationality,
+            preferredLanguage: nextPreferredLanguage,
             customerScope: 'company',
             registeredCompanyId: input.companyUser.id,
             registeredCompanyName: input.companyUser.companyName,
+            addedByUserId: input.companyUser.id,
             registrationSource: 'booking_clerk'
           },
-          `حدّث موظف الحجز (${input.companyUser.name}) ملف العميل «${input.name.trim()}» بجنسية ${input.nationality} (عميل شركة)`
+          `حدّث موظف الحجز (${input.companyUser.name}) ملف العميل «${input.name.trim()}» بجنسية ${input.nationality} ولغة ${nextPreferredLanguage.toUpperCase()} (عميل شركة)`
         );
         return;
       }
@@ -623,9 +866,11 @@ export function useUserPermissionsStore(
         phone: input.phone.trim(),
         companyName: input.companyUser.companyName || 'حساب عميل شركة',
         nationality: input.nationality,
+        preferredLanguage: nextPreferredLanguage,
         customerScope: 'company',
         registeredCompanyId: input.companyUser.id,
         registeredCompanyName: input.companyUser.companyName,
+        addedByUserId: input.companyUser.id,
         registrationSource: 'booking_clerk',
         fixedRole: 'customer',
         subscriptionType: 'customer_free',
@@ -633,6 +878,144 @@ export function useUserPermissionsStore(
       });
     },
     [addManagedUser, storeState.managedUsers, updateManagedUser]
+  );
+
+  const savePermissionsChanges = useCallback(
+    (payload: {
+      templateUpdates?: Partial<Record<FixedRoleGroupId, FixedRoleTemplate>>;
+      userUpdates?: Array<{
+        userId: string;
+        patch: Pick<
+          ManagedUserPermissionRecord,
+          | 'fixedRole'
+          | 'permissionMode'
+          | 'customViewPermissions'
+          | 'customActionPermissions'
+          | 'dynamicPermissions'
+        >;
+      }>;
+    }) => {
+      const nowIso = new Date().toISOString();
+      const tplEntries = Object.entries(payload.templateUpdates || {}) as Array<
+        [FixedRoleGroupId, FixedRoleTemplate]
+      >;
+      const userUpdatesList = payload.userUpdates || [];
+      if (tplEntries.length === 0 && userUpdatesList.length === 0) return;
+
+      const userPatchMap = new Map(userUpdatesList.map((u) => [u.userId, u.patch]));
+
+      setStoreState((prev) => {
+        const nextTemplates = { ...prev.fixedTemplates };
+        tplEntries.forEach(([roleId, tpl]) => {
+          if (roleId === 'super_admin') return;
+          nextTemplates[roleId] = {
+            ...nextTemplates[roleId],
+            ...tpl,
+            id: roleId,
+            viewPermissions: [...tpl.viewPermissions],
+            actionPermissions: [...tpl.actionPermissions]
+          };
+        });
+
+        const nextUsers = prev.managedUsers.map((u) => {
+          const patch = userPatchMap.get(u.userId);
+          if (!patch) return u;
+          if (u.userId === PROTECTED_SUPER_ADMIN_ID) {
+            return enforceCanonicalSuperAdminRecord(u, nextTemplates);
+          }
+          return {
+            ...u,
+            fixedRole: patch.fixedRole,
+            permissionMode: patch.permissionMode,
+            customViewPermissions: [...patch.customViewPermissions],
+            customActionPermissions: [...patch.customActionPermissions],
+            dynamicPermissions: [...patch.dynamicPermissions],
+            updatedAt: nowIso
+          };
+        });
+
+        return {
+          fixedTemplates: nextTemplates,
+          managedUsers: nextUsers
+        };
+      });
+
+      tplEntries.forEach(([roleId]) => {
+        logAuditEvent?.({
+          actor: currentUser,
+          action: 'update',
+          domain: 'partner',
+          entityId: `fixed-role-${roleId}`,
+          entityName: DEFAULT_FIXED_ROLE_TEMPLATES[roleId].label,
+          summary: `حفظ ${currentUser.name} تعديلات صلاحيات المجموعة الثابتة «${DEFAULT_FIXED_ROLE_TEMPLATES[roleId].label}»`
+        });
+      });
+
+      userUpdatesList.forEach(({ userId }) => {
+        const target = storeState.managedUsers.find((u) => u.userId === userId);
+        logAuditEvent?.({
+          actor: currentUser,
+          action: 'update',
+          domain: 'partner',
+          entityId: userId,
+          entityName: target?.personName || userId,
+          summary: `حفظ ${currentUser.name} صلاحيات المستخدم «${target?.personName || userId}» يدوياً`
+        });
+      });
+    },
+    [currentUser, logAuditEvent, storeState.managedUsers]
+  );
+
+  const resetAllPermissions = useCallback(() => {
+    setStoreState((prev) => buildResetPermissionsState(prev));
+    try {
+      window.localStorage.setItem(USER_PERMISSIONS_RESET_MARKER_KEY, 'done');
+    } catch {
+      // ignore storage errors
+    }
+    logAuditEvent?.({
+      actor: currentUser,
+      action: 'update',
+      domain: 'partner',
+      entityId: 'all-user-permissions',
+      entityName: 'مصفوفة الصلاحيات الكاملة',
+      summary: `نفّذ ${currentUser.name} إعادة ضبط (Reset) شاملة لجميع صلاحيات المستخدمين والقوالب الثابتة للوضع الافتراضي`
+    });
+  }, [currentUser, logAuditEvent]);
+
+  const resetUserPermissions = useCallback(
+    (userId: string) => {
+      const target = storeState.managedUsers.find((u) => u.userId === userId);
+      setStoreState((prev) => {
+        const nowIso = new Date().toISOString();
+        return {
+          ...prev,
+          managedUsers: prev.managedUsers.map((u) => {
+            if (u.userId !== userId) return u;
+            const tpl = DEFAULT_FIXED_ROLE_TEMPLATES[u.fixedRole];
+            return {
+              ...u,
+              permissionMode: 'fixed_group',
+              customViewPermissions: [...tpl.viewPermissions],
+              customActionPermissions: [...tpl.actionPermissions],
+              dynamicPermissions: deriveDynamicIdsFromFixedTemplate(tpl),
+              updatedAt: nowIso
+            };
+          })
+        };
+      });
+      if (target) {
+        logAuditEvent?.({
+          actor: currentUser,
+          action: 'update',
+          domain: 'partner',
+          entityId: userId,
+          entityName: target.personName,
+          summary: `أعاد ${currentUser.name} ضبط صلاحيات «${target.personName}» للوضع الافتراضي`
+        });
+      }
+    },
+    [currentUser, logAuditEvent, storeState.managedUsers]
   );
 
   return {
@@ -644,6 +1027,9 @@ export function useUserPermissionsStore(
     deleteManagedUser,
     updateFixedTemplate,
     applyFixedTemplateToUser,
+    savePermissionsChanges,
+    resetAllPermissions,
+    resetUserPermissions,
     getAllowedNavKeysForUser,
     upsertCompanyCustomerFromClerk
   };

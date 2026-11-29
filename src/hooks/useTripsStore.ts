@@ -5,11 +5,13 @@ import {
   deleteTripFromDb,
   loadAllTripsFromDb,
   loadCompanyTripsFromDb,
+  patchTripTranslationsInDb,
   saveTripToDb
 } from '../db/localTripsDb';
 import { saveWaypointsToBankDb } from '../db/localWaypointsDb';
 import type { LogAuditEventInput } from './useAuditLogStore';
 import { buildCreateAuditTrail, buildUpdateAuditTrail } from './useAuditLogStore';
+import { buildMergedJsonTranslationsOnSave } from '../utils/i18nJson';
 
 export function buildBlankTripForUser(currentUser: AppUser): TripRecord {
   const todayIso = new Date().toISOString().split('T')[0];
@@ -18,6 +20,7 @@ export function buildBlankTripForUser(currentUser: AppUser): TripRecord {
     id: `trp-${Date.now()}`,
     entityKind: 'trip',
     name: '',
+    highlights: [],
     translations: {
       en: {
         name: '',
@@ -182,8 +185,13 @@ export function useTripsStore(
       tier: updatedTrip.owner?.tier || currentUser.tier
     };
 
+    const mergedTranslations = await buildMergedJsonTranslationsOnSave(updatedTrip, {
+      previousEntity: existing
+    });
+
     const persisted = await saveTripToDb({
       ...updatedTrip,
+      translations: mergedTranslations as TripRecord['translations'],
       entityKind: 'trip',
       owner: normalizedOwner,
       ...audit
@@ -302,11 +310,22 @@ export function useTripsStore(
     );
   };
 
+  const persistTripTranslations = async (
+    tripId: string,
+    translations: TripRecord['translations']
+  ) => {
+    setTrips((prev) =>
+      prev.map((t) => (t.id === tripId ? { ...t, translations } : t))
+    );
+    await patchTripTranslationsInDb(tripId, translations);
+  };
+
   return {
     trips,
     setTrips,
     hasLoadedTripsFromDb,
     saveTrip,
+    persistTripTranslations,
     deleteTrip,
     toggleTripStatus,
     removeTripEquipmentReference,

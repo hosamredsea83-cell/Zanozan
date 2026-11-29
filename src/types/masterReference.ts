@@ -103,3 +103,36 @@ export interface MeetingPointRecord extends Partial<EntityAuditTrail> {
   updatedAt: string;
 }
 
+export type CostCatalogRefScope = 'internal' | 'external';
+
+export type CostCatalogBaseCategory =
+  | 'crew'
+  | 'fuel'
+  | 'other'
+  | 'reps'
+  | 'transport'
+  | 'external_crew';
+
+export interface CostCatalogCategoryOption extends Partial<EntityAuditTrail> {
+  id: string;
+  scope: CostCatalogRefScope;
+  baseCategory: CostCatalogBaseCategory;
+  label: string;
+  isBuiltIn?: boolean;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CostCatalogRefItem extends Partial<EntityAuditTrail> {
+  id: string;
+  scope: CostCatalogRefScope;
+  baseCategory: CostCatalogBaseCategory;
+  categoryOptionId?: string;
+  categoryLabel?: string;
+  name: string;
+  description?: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}

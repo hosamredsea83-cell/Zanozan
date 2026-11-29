@@ -1,5 +1,5 @@
 export const UNIFIED_DB_NAME = 'zanoza_local_db';
-export const UNIFIED_DB_VERSION = 11;
+export const UNIFIED_DB_VERSION = 13;
 export const CATEGORIES_STORE_NAME = 'categories';
 export const ACTIVITIES_STORE_NAME = 'activities';
 export const TRIPS_STORE_NAME = 'trips';
@@ -23,6 +23,8 @@ export const MANUFACTURER_MODELS_STORE_NAME = 'ref_manufacturer_models';
 export const COUNTRIES_REF_STORE_NAME = 'ref_countries';
 export const CITIES_REF_STORE_NAME = 'ref_cities';
 export const MEETING_POINTS_REF_STORE_NAME = 'ref_meeting_points';
+export const COST_CATALOG_REF_STORE_NAME = 'ref_cost_catalog';
+export const COST_CATALOG_CATEGORIES_STORE_NAME = 'ref_cost_catalog_categories';
 
 const LEGACY_ACTIVITIES_DB_NAME = 'zanoza_activities_db';
 export const V6_CLEAN_RESET_FLAG_KEY = 'zanoza_v6_master_ref_clean_reset_done';
@@ -238,6 +240,18 @@ function ensureStores(
   if (!db.objectStoreNames.contains(MEETING_POINTS_REF_STORE_NAME)) {
     const mpStore = db.createObjectStore(MEETING_POINTS_REF_STORE_NAME, { keyPath: 'id' });
     mpStore.createIndex('cityId', 'cityId', { unique: false });
+  }
+
+  if (!db.objectStoreNames.contains(COST_CATALOG_REF_STORE_NAME)) {
+    const costCatStore = db.createObjectStore(COST_CATALOG_REF_STORE_NAME, { keyPath: 'id' });
+    costCatStore.createIndex('scope', 'scope', { unique: false });
+  }
+
+  if (!db.objectStoreNames.contains(COST_CATALOG_CATEGORIES_STORE_NAME)) {
+    const costCatOptsStore = db.createObjectStore(COST_CATALOG_CATEGORIES_STORE_NAME, {
+      keyPath: 'id'
+    });
+    costCatOptsStore.createIndex('scope', 'scope', { unique: false });
   }
 }
 

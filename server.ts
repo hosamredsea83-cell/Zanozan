@@ -56,13 +56,19 @@ const ALLOWED_STORE_DOMAINS = new Set<string>([
   'maintenance_blocks',
   'audit_logs',
   'master_reference',
-  'user_permissions'
+  'user_permissions',
+  'partner_documents',
+  'partner_request_decisions',
+  'trip_cost_records'
 ]);
 
 type ServerUserRoleKey =
   | 'platform_admin'
   | 'subscriber_owner'
+  | 'employee'
   | 'driver'
+  | 'tour_guide'
+  | 'delegate'
   | 'equipment_owner'
   | 'customer';
 
@@ -79,6 +85,7 @@ interface StoredAuthUser {
   initials: string;
   avatarInitials: string;
   nationality?: string;
+  preferredLanguage?: string;
   customerScope?: 'platform' | 'company';
   registeredCompanyId?: string;
   registeredCompanyName?: string;
@@ -242,11 +249,35 @@ function sanitizeAuthUser(u: StoredAuthUser) {
     initials: u.initials,
     avatarInitials: u.avatarInitials,
     nationality: u.nationality,
+    preferredLanguage: u.preferredLanguage,
     customerScope: u.customerScope,
     registeredCompanyId: u.registeredCompanyId,
     registeredCompanyName: u.registeredCompanyName,
     registrationSource: u.registrationSource
   };
+}
+
+function normalizeCustomerLanguageServer(val?: unknown): 'en' | 'de' | 'ru' {
+  const raw = typeof val === 'string' ? val.trim().toLowerCase() : '';
+  if (raw === 'de' || raw === 'ru' || raw === 'en') return raw;
+  return 'en';
+}
+
+function sanitizeTranslationsJsonServer(translations: unknown): Record<string, unknown> {
+  if (!translations || typeof translations !== 'object' || Array.isArray(translations)) {
+    return { en: { name: '', description: '' } };
+  }
+  const clean: Record<string, unknown> = {};
+  for (const [langCode, entry] of Object.entries(translations as Record<string, unknown>)) {
+    if (langCode === 'ar') continue; // JSON keeps English by default + on-demand de/ru only
+    if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+      clean[langCode] = entry;
+    }
+  }
+  if (!clean.en) {
+    clean.en = { name: '', description: '' };
+  }
+  return clean;
 }
 
 function isEgyptianNationalityServer(val?: string): boolean {
@@ -424,13 +455,25 @@ function matchesActivityOwner(
   return false;
 }
 
-type SupportedLang = 'ar' | 'en' | 'ru' | 'de';
+type SupportedLang = string;
 
-const LANG_LABELS: Record<SupportedLang, string> = {
+const LANG_LABELS: Record<string, string> = {
   ar: 'Arabic',
   en: 'English',
   ru: 'Russian',
   de: 'German',
+  fr: 'French',
+  it: 'Italian',
+  es: 'Spanish',
+  tr: 'Turkish',
+  nl: 'Dutch',
+  pl: 'Polish',
+  cs: 'Czech',
+  pt: 'Portuguese',
+  zh: 'Chinese',
+  ja: 'Japanese',
+  ko: 'Korean',
+  hi: 'Hindi'
 };
 
 let cachedAiClient: GoogleGenAI | null = null;
@@ -489,8 +532,11 @@ function getGeminiClient(): GoogleGenAI | null {
 }
 
 function normalizeLang(lang: unknown, fallback: SupportedLang): SupportedLang {
-  if (lang === 'ar' || lang === 'en' || lang === 'ru' || lang === 'de') {
-    return lang;
+  if (typeof lang === 'string') {
+    const cleaned = lang.trim().toLowerCase();
+    if (/^[a-z]{2,5}(-[a-z]{2,4})?$/.test(cleaned)) {
+      return cleaned;
+    }
   }
   return fallback;
 }
@@ -575,8 +621,10 @@ async function translateBatchWithGemini(
   const ai = getGeminiClient();
   if (!ai) return null;
 
-  const sourceLabel = LANG_LABELS[sourceLang];
-  const targetLabels = targetLangs.map((l) => `${l} (${LANG_LABELS[l]})`).join(', ');
+  const sourceLabel = LANG_LABELS[sourceLang] || sourceLang.toUpperCase();
+  const targetLabels = targetLangs
+    .map((l) => `${l} (${LANG_LABELS[l] || l.toUpperCase()})`)
+    .join(', ');
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -949,6 +997,7 @@ async function startServer() {
         const nowIso = new Date().toISOString().split('T')[0];
         const record: StoredActivityRecord = {
           ...activity,
+          translations: sanitizeTranslationsJsonServer(activity.translations),
           updatedAt: nowIso,
           createdAt: activity.createdAt || nowIso,
         };
@@ -983,6 +1032,7 @@ async function startServer() {
         const nowIso = new Date().toISOString().split('T')[0];
         const record: StoredActivityRecord = {
           ...activity,
+          translations: sanitizeTranslationsJsonServer(activity.translations),
           id,
           updatedAt: nowIso,
           createdAt: activity.createdAt || nowIso,
@@ -1017,6 +1067,9 @@ async function startServer() {
         const nextRecord: StoredActivityRecord = {
           ...list[idx],
           ...updates,
+          ...(updates.translations
+            ? { translations: sanitizeTranslationsJsonServer(updates.translations) }
+            : {}),
           id,
           updatedAt: nowIso,
         };
@@ -1096,6 +1149,7 @@ async function startServer() {
         const nowIso = new Date().toISOString().split('T')[0];
         const record: StoredActivityRecord = {
           ...trip,
+          translations: sanitizeTranslationsJsonServer(trip.translations),
           updatedAt: nowIso,
           createdAt: trip.createdAt || nowIso,
         };
@@ -1130,6 +1184,7 @@ async function startServer() {
         const nowIso = new Date().toISOString().split('T')[0];
         const record: StoredActivityRecord = {
           ...trip,
+          translations: sanitizeTranslationsJsonServer(trip.translations),
           id,
           updatedAt: nowIso,
           createdAt: trip.createdAt || nowIso,
@@ -1164,6 +1219,9 @@ async function startServer() {
         const nextRecord: StoredActivityRecord = {
           ...list[idx],
           ...updates,
+          ...(updates.translations
+            ? { translations: sanitizeTranslationsJsonServer(updates.translations) }
+            : {}),
           id,
           updatedAt: nowIso,
         };
@@ -1608,7 +1666,9 @@ async function startServer() {
         companyName?: string;
         password?: string;
         roleKey?: ServerUserRoleKey;
+        roleLabel?: string;
         nationality?: string;
+        preferredLanguage?: string;
         customerScope?: 'platform' | 'company';
         registeredCompanyId?: string;
         registeredCompanyName?: string;
@@ -1621,7 +1681,10 @@ async function startServer() {
         (typeof body.companyName === 'string' && body.companyName.trim()) || name;
       const password = typeof body.password === 'string' ? body.password : '';
       const requestedRole = body.roleKey;
+      const customRoleLabel =
+        typeof body.roleLabel === 'string' ? body.roleLabel.trim().slice(0, 80) : '';
       const nationality = typeof body.nationality === 'string' ? body.nationality.trim() : '';
+      const preferredLanguage = normalizeCustomerLanguageServer(body.preferredLanguage);
       const customerScope =
         body.customerScope === 'company' ? ('company' as const) : ('platform' as const);
       const registeredCompanyId =
@@ -1643,6 +1706,8 @@ async function startServer() {
         'subscriber_owner',
         'driver',
         'equipment_owner',
+        'delegate',
+        'tour_guide',
         'customer'
       ];
       let assignedRole: ServerUserRoleKey = allowedSelfRoles.includes(
@@ -1672,7 +1737,10 @@ async function startServer() {
       const roleDisplayMap: Record<ServerUserRoleKey, string> = {
         platform_admin: 'صاحب الموقع / مدير المنصة',
         subscriber_owner: 'مشترك / صاحب نشاط',
-        driver: 'سائق / مندوب توصيل',
+        employee: 'موظف تشغيل',
+        driver: 'سائق / نقل سياحي',
+        tour_guide: 'منفّذ / مرشد سياحي',
+        delegate: 'مندوب مبيعات وحجز',
         equipment_owner: 'صاحب معدة',
         customer: 'عميل / سائح'
       };
@@ -1680,7 +1748,10 @@ async function startServer() {
       const colorMap: Record<ServerUserRoleKey, string> = {
         platform_admin: 'bg-cyan-600',
         subscriber_owner: 'bg-amber-600',
+        employee: 'bg-sky-600',
         driver: 'bg-indigo-600',
+        tour_guide: 'bg-violet-600',
+        delegate: 'bg-teal-600',
         equipment_owner: 'bg-emerald-600',
         customer: 'bg-slate-600'
       };
@@ -1705,7 +1776,7 @@ async function startServer() {
               ? registeredCompanyName || companyName
               : companyName,
           phone,
-          role: roleDisplayMap[assignedRole],
+          role: customRoleLabel || roleDisplayMap[assignedRole],
           roleKey: assignedRole,
           tier: assignedRole === 'customer' ? 'عضو عملاء' : 'حساب موثّق',
           avatarColor: colorMap[assignedRole],
@@ -1714,6 +1785,7 @@ async function startServer() {
           ...(assignedRole === 'customer'
             ? {
                 nationality,
+                preferredLanguage,
                 customerScope,
                 registeredCompanyId: customerScope === 'company' ? registeredCompanyId || undefined : undefined,
                 registeredCompanyName: customerScope === 'company' ? registeredCompanyName || undefined : undefined,

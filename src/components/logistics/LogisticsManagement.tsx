@@ -10,8 +10,6 @@ import {
   CheckCircle2,
   X,
   ArrowRight,
-  Snowflake,
-  Navigation,
   Compass,
   ExternalLink
 } from 'lucide-react';
@@ -28,16 +26,18 @@ import type {
   MeetingPointRecord
 } from '../../types/masterReference';
 import { vehicleBelongsToEditableUser } from '../../utils/assetCustodyHelpers';
-import type { Asset } from '../MediaUploadSection';
-import { StandardMediaUploader } from '../shared/StandardMediaUploader';
-import { ReferenceSelectWithAdd } from '../shared/ReferenceSelectWithAdd';
 import {
+  SharedBilingualNameDescBlock,
+  StandardMediaUploader,
+  ReferenceSelectWithAdd,
+  SharedVehicleOperationalBlock,
   RegistryColumnFilterDropdown,
-  RegistryFilterOption,
   RegistryFilterSummaryBar,
   RegistrySortIcon,
-  useRegistryTableState
-} from '../shared/RegistryTableControls';
+  useRegistryTableState,
+  type Asset,
+  type RegistryFilterOption
+} from '../shared';
 import {
   LOGISTICS_CATEGORY_LABELS,
   LOGISTICS_OWNERSHIP_LABELS,
@@ -748,6 +748,7 @@ export const LogisticsManagement: React.FC<LogisticsManagementProps> = ({
         hasAC: formState.hasAC,
         hasGPS: formState.hasGPS,
         notes: formState.notes.trim(),
+        translations: existing?.translations,
         media: formState.media,
         createdAt: existing?.createdAt || today,
         updatedAt: today
@@ -950,20 +951,25 @@ export const LogisticsManagement: React.FC<LogisticsManagementProps> = ({
               </div>
 
               <form onSubmit={handleSaveVehicle} className="space-y-5 text-xs">
+                <SharedBilingualNameDescBlock
+                  variant="embedded"
+                  title="اسم وسيلة النقل والوصف"
+                  entityNoun="وسيلة النقل"
+                  nameAr={formState.name}
+                  descriptionAr={formState.notes}
+                  nameArLabel="اسم / موديل وسيلة النقل"
+                  descriptionArLabel="وصف وملاحظات تشغيل وسيلة النقل"
+                  nameArPlaceholder="مثال: تويوتا هاي إس سياحي سقف عالي"
+                  descriptionArPlaceholder="تفاصيل خط السير، مواعيد التحرك، وتجهيزات الراحة..."
+                  descriptionRows={2}
+                  onChangeNameAr={(value) => setFormState((prev) => ({ ...prev, name: value }))}
+                  onChangeDescriptionAr={(value) =>
+                    setFormState((prev) => ({ ...prev, notes: value }))
+                  }
+                  className="bg-slate-950/60 border border-slate-800 rounded-xl p-4"
+                />
+
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div>
-                    <label className="text-slate-300 font-semibold block mb-1">
-                      اسم / موديل وسيلة النقل *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={formState.name}
-                      onChange={(e) => setFormState({ ...formState, name: e.target.value })}
-                      placeholder="مثال: تويوتا هاي إس سياحي سقف عالي"
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-cyan-500"
-                    />
-                  </div>
 
                   <div>
                     <label className="text-slate-300 font-semibold block mb-1">
@@ -1067,23 +1073,6 @@ export const LogisticsManagement: React.FC<LogisticsManagementProps> = ({
                       null;
                     const selectedModelId = resolvedModel?.id || formState.modelId || '';
 
-                    const resolvedCountry =
-                      countriesRef.find((c) => c.name === formState.country) ||
-                      countriesRef[0] ||
-                      null;
-                    const availableCities = resolvedCountry
-                      ? citiesRef.filter((ct) => ct.countryId === resolvedCountry.id)
-                      : citiesRef;
-                    const resolvedCity =
-                      availableCities.find((ct) => ct.name === formState.city) ||
-                      citiesRef.find((ct) => ct.name === formState.city) ||
-                      null;
-                    const availableMeetingPoints = resolvedCity
-                      ? meetingPointsRef.filter((mp) => mp.cityId === resolvedCity.id)
-                      : meetingPointsRef;
-                    const resolvedPoint =
-                      availableMeetingPoints.find((mp) => mp.name === formState.zone) || null;
-
                     return (
                       <>
                         <ReferenceSelectWithAdd
@@ -1177,117 +1166,6 @@ export const LogisticsManagement: React.FC<LogisticsManagementProps> = ({
                             className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
                           />
                         </div>
-
-                        <ReferenceSelectWithAdd
-                          label="الدولة"
-                          value={resolvedCountry?.id || formState.country}
-                          options={countriesRef.map((c) => ({ id: c.id, label: c.name }))}
-                          placeholder="-- اختر الدولة --"
-                          addLabel="إضافة دولة جديدة"
-                          addInputPlaceholder="اسم الدولة الجديدة..."
-                          legacyFallbackLabel={formState.country}
-                          selectClassName="rounded-xl"
-                          onChange={(cntId) => {
-                            const cnt = countriesRef.find((c) => c.id === cntId);
-                            const nextCountryName = cnt ? cnt.name : cntId;
-                            const nextCities = cnt
-                              ? citiesRef.filter((ct) => ct.countryId === cnt.id)
-                              : [];
-                            setFormState({
-                              ...formState,
-                              country: nextCountryName,
-                              city: nextCities[0]?.name || '',
-                              zone: ''
-                            });
-                          }}
-                          onAddNew={(newName) => {
-                            if (!onCreateCountryRef) {
-                              setFormState({ ...formState, country: newName });
-                              return;
-                            }
-                            const created = onCreateCountryRef({ name: newName });
-                            setFormState({
-                              ...formState,
-                              country: created.name,
-                              city: '',
-                              zone: ''
-                            });
-                          }}
-                        />
-
-                        <ReferenceSelectWithAdd
-                          label="المدينة"
-                          value={resolvedCity?.id || formState.city}
-                          options={availableCities.map((ct) => ({ id: ct.id, label: ct.name }))}
-                          placeholder="-- اختر المدينة --"
-                          addLabel="إضافة مدينة جديدة"
-                          addInputPlaceholder="مثال: الغردقة، دهب، العلمين..."
-                          legacyFallbackLabel={formState.city}
-                          selectClassName="rounded-xl"
-                          onChange={(ctId) => {
-                            const ct = availableCities.find((x) => x.id === ctId);
-                            const nextCityName = ct ? ct.name : ctId;
-                            setFormState({
-                              ...formState,
-                              city: nextCityName
-                            });
-                          }}
-                          onAddNew={(newName) => {
-                            if (!onCreateCityRef) {
-                              setFormState({ ...formState, city: newName });
-                              return;
-                            }
-                            const targetCountryId =
-                              resolvedCountry?.id || countriesRef[0]?.id || 'cnt-eg';
-                            const created = onCreateCityRef({
-                              countryId: targetCountryId,
-                              name: newName
-                            });
-                            setFormState({
-                              ...formState,
-                              city: created.name
-                            });
-                          }}
-                        />
-
-                        <ReferenceSelectWithAdd
-                          label="نقطة الالتقاء / نطاق التغطية"
-                          value={resolvedPoint?.id || formState.zone}
-                          options={availableMeetingPoints.map((mp) => ({
-                            id: mp.id,
-                            label: mp.name
-                          }))}
-                          placeholder="-- اختر نقطة الالتقاء --"
-                          addLabel="إضافة نقطة التقاء جديدة"
-                          addInputPlaceholder="مثال: مطار الغردقة الدولي، سهل حشيش..."
-                          legacyFallbackLabel={formState.zone}
-                          selectClassName="rounded-xl"
-                          onChange={(mpId) => {
-                            const mp = availableMeetingPoints.find((x) => x.id === mpId);
-                            setFormState({
-                              ...formState,
-                              zone: mp ? mp.name : mpId
-                            });
-                          }}
-                          onAddNew={(newName) => {
-                            if (!onCreateMeetingPointRef) {
-                              setFormState({ ...formState, zone: newName });
-                              return;
-                            }
-                            const targetCityId =
-                              resolvedCity?.id || availableCities[0]?.id || citiesRef[0]?.id || 'cty-hrg';
-                            const created = onCreateMeetingPointRef({
-                              countryId: resolvedCountry?.id,
-                              cityId: targetCityId,
-                              name: newName,
-                              pointType: 'both'
-                            });
-                            setFormState({
-                              ...formState,
-                              zone: created.name
-                            });
-                          }}
-                        />
                       </>
                     );
                   })()}
@@ -1310,57 +1188,75 @@ export const LogisticsManagement: React.FC<LogisticsManagementProps> = ({
                     />
                   </div>
 
-                  <div>
-                    <label className="text-slate-300 font-semibold block mb-1">
-                      ربط بملف السائق / مالك السيارة الموحد
-                    </label>
-                    <select
-                      value={formState.personProfileId}
-                      onChange={(e) => {
-                        const prof = personProfiles.find((p) => p.id === e.target.value);
-                        setFormState({
-                          ...formState,
-                          personProfileId: e.target.value,
-                          driverName: prof ? prof.name : formState.driverName,
-                          driverPhone: prof ? prof.phone : formState.driverPhone,
-                          ownershipType: prof ? 'partner_shared' : formState.ownershipType
-                        });
-                      }}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
-                    >
-                      <option value="">-- بدون ربط / إدخال السائق يدوياً --</option>
-                      {personProfiles.map((prof) => (
-                        <option key={prof.id} value={prof.id}>
-                          {prof.name} ({prof.phone})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="text-slate-300 font-semibold block mb-1">
-                      اسم السائق / القبطان المسؤول
-                    </label>
-                    <input
-                      type="text"
-                      value={formState.driverName}
-                      onChange={(e) => setFormState({ ...formState, driverName: e.target.value })}
-                      placeholder="مثال: كابتن محمود السيد"
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-slate-300 font-semibold block mb-1">
-                      رقم هاتف السائق
-                    </label>
-                    <input
-                      type="text"
-                      dir="ltr"
-                      value={formState.driverPhone}
-                      onChange={(e) => setFormState({ ...formState, driverPhone: e.target.value })}
-                      placeholder="+2010..."
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono"
+                  <div className="md:col-span-3">
+                    <SharedVehicleOperationalBlock
+                      country={formState.country}
+                      city={formState.city}
+                      zone={formState.zone}
+                      driverName={formState.driverName}
+                      driverPhone={formState.driverPhone}
+                      hasAC={formState.hasAC}
+                      hasGPS={formState.hasGPS}
+                      onChangeCountry={(nextCountry, resetCity) =>
+                        setFormState((prev) => ({
+                          ...prev,
+                          country: nextCountry,
+                          city: resetCity ?? '',
+                          zone: ''
+                        }))
+                      }
+                      onChangeCity={(nextCity) =>
+                        setFormState((prev) => ({ ...prev, city: nextCity }))
+                      }
+                      onChangeZone={(nextZone) =>
+                        setFormState((prev) => ({ ...prev, zone: nextZone }))
+                      }
+                      onChangeDriverName={(nextDriverName) =>
+                        setFormState((prev) => ({ ...prev, driverName: nextDriverName }))
+                      }
+                      onChangeDriverPhone={(nextDriverPhone) =>
+                        setFormState((prev) => ({ ...prev, driverPhone: nextDriverPhone }))
+                      }
+                      onChangeHasAC={(checked) =>
+                        setFormState((prev) => ({ ...prev, hasAC: checked }))
+                      }
+                      onChangeHasGPS={(checked) =>
+                        setFormState((prev) => ({ ...prev, hasGPS: checked }))
+                      }
+                      countriesRef={countriesRef}
+                      citiesRef={citiesRef}
+                      meetingPointsRef={meetingPointsRef}
+                      onCreateCountryRef={onCreateCountryRef}
+                      onCreateCityRef={onCreateCityRef}
+                      onCreateMeetingPointRef={onCreateMeetingPointRef}
+                      extraDriverSlot={
+                        <div>
+                          <label className="text-[10px] text-slate-300 font-semibold block mb-1">
+                            ربط بملف السائق / مالك السيارة الموحد
+                          </label>
+                          <select
+                            value={formState.personProfileId}
+                            onChange={(e) => {
+                              const prof = personProfiles.find((p) => p.id === e.target.value);
+                              setFormState((prev) => ({
+                                ...prev,
+                                personProfileId: e.target.value,
+                                driverName: prof ? prof.name : prev.driverName,
+                                driverPhone: prof ? prof.phone : prev.driverPhone,
+                                ownershipType: prof ? 'partner_shared' : prev.ownershipType
+                              }));
+                            }}
+                            className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white"
+                          >
+                            <option value="">-- بدون ربط / إدخال السائق يدوياً --</option>
+                            {personProfiles.map((prof) => (
+                              <option key={prof.id} value={prof.id}>
+                                {prof.name} ({prof.phone})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      }
                     />
                   </div>
 
@@ -1464,43 +1360,6 @@ export const LogisticsManagement: React.FC<LogisticsManagementProps> = ({
                       />
                     </div>
                   </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-4 pt-1">
-                  <label className="inline-flex items-center gap-2 text-slate-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formState.hasAC}
-                      onChange={(e) => setFormState({ ...formState, hasAC: e.target.checked })}
-                      className="rounded border-slate-700 bg-slate-950 text-cyan-500"
-                    />
-                    <Snowflake className="w-3.5 h-3.5 text-cyan-400" />
-                    <span>تكييف مركزي متاح</span>
-                  </label>
-
-                  <label className="inline-flex items-center gap-2 text-slate-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formState.hasGPS}
-                      onChange={(e) => setFormState({ ...formState, hasGPS: e.target.checked })}
-                      className="rounded border-slate-700 bg-slate-950 text-cyan-500"
-                    />
-                    <Navigation className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>تتبع GPS ومراقبة المسار</span>
-                  </label>
-                </div>
-
-                <div>
-                  <label className="text-slate-300 font-semibold block mb-1">
-                    ملاحظات تشغيلية / خطوط السير المعتمدة
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={formState.notes}
-                    onChange={(e) => setFormState({ ...formState, notes: e.target.value })}
-                    placeholder="تفاصيل خط السير، مواعيد التحرك، أو اشتراطات التحميل..."
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
-                  />
                 </div>
 
                 {/* Rule 2: StandardMediaUploader with Saved Library + Storage Quota Gauge */}

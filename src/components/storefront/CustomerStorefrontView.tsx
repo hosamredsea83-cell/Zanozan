@@ -30,7 +30,14 @@ import {
   Check,
   Tag,
   HelpCircle,
-  Send
+  Send,
+  ChevronDown,
+  ChevronUp,
+  ChevronLeft,
+  ChevronRight,
+  Play,
+  Video,
+  Sparkles
 } from 'lucide-react';
 import type { Activity, SeasonalDiscount, TimeSlotCapacity } from '../../types/activity';
 import { resolveUserRoleKey, type AppUser } from '../../types/auth';
@@ -83,6 +90,21 @@ import {
   validatePromoCodeForBooking,
   type PromoCodeDefinition
 } from '../../utils/bookingPricing';
+import {
+  STOREFRONT_LANGUAGES,
+  getLocalizedField,
+  translateEntityToLanguageOnDemand
+} from '../../utils/i18nJson';
+import {
+  resolveActivityAgeTiers,
+  buildActivityInclusionsChecklist,
+  formatDateDDMMYYYY,
+  formatAvailabilitySlotDisplay,
+  findMatchingAvailabilitySlot,
+  getBookingAvailabilityEntryKey,
+  extractYouTubeEmbedUrl,
+  extractYouTubeThumbnailUrl
+} from '../../utils/activityDisplayHelpers';
 
 export interface StorefrontCompanyOption {
   id: string;
@@ -147,8 +169,10 @@ interface CustomerStorefrontViewProps {
   onChangeSection?: (section: CustomerPortalSection) => void;
   currency?: 'EGP' | 'EUR';
   onChangeCurrency?: (currency: 'EGP' | 'EUR') => void;
-  lang?: 'ar' | 'en';
-  onChangeLang?: (lang: 'ar' | 'en') => void;
+  lang?: string;
+  onChangeLang?: (lang: string) => void;
+  onSaveActivity?: (act: Activity) => Promise<Activity> | void;
+  onSaveTrip?: (trip: TripRecord) => Promise<TripRecord> | void;
   isStandaloneCustomerShell?: boolean;
 }
 
@@ -216,11 +240,13 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
   onChangeCurrency,
   lang: controlledLang,
   onChangeLang,
+  onSaveActivity,
+  onSaveTrip,
   isStandaloneCustomerShell = false
 }) => {
   const [internalSection, setInternalSection] = useState<CustomerPortalSection>('catalog');
   const [internalCurrency, setInternalCurrency] = useState<'EGP' | 'EUR'>('EGP');
-  const [internalLang, setInternalLang] = useState<'ar' | 'en'>('ar');
+  const [internalLang, setInternalLang] = useState<string>('ar');
 
   const activeTab = controlledSection ?? internalSection;
   const setActiveTab = (sec: CustomerPortalSection) => {
@@ -235,11 +261,12 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
   };
 
   const lang = controlledLang ?? internalLang;
-  const setLang = (l: 'ar' | 'en') => {
+  const setLang = (l: string) => {
     setInternalLang(l);
     onChangeLang?.(l);
   };
-  const isEn = lang === 'en';
+  const isEn = lang !== 'ar';
+  const translatedLangBatchRef = React.useRef<Set<string>>(new Set());
 
   // Automatic nationality-locked pricing & scope rules
   const isCustomerAccount =
@@ -294,6 +321,8 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
 
   // Image fallback tracker
   const [brokenImageIds, setBrokenImageIds] = useState<Record<string, boolean>>({});
+  const [expandedCatalogCardIds, setExpandedCatalogCardIds] = useState<Record<string, boolean>>({});
+  const [cardMediaIdxById, setCardMediaIdxById] = useState<Record<string, number>>({});
 
   // Booking Modal / PDP State
   const [selectedItem, setSelectedItem] = useState<
@@ -301,6 +330,7 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
   >(null);
   const [activeMediaIndex, setActiveMediaIndex] = useState<number>(0);
   const [tripDate, setTripDate] = useState<string>(getTodayIso);
+  const [selectedScheduleKey, setSelectedScheduleKey] = useState<string>('');
   const [selectedSlot, setSelectedSlot] = useState<string>('');
   const [bookingMode, setBookingMode] = useState<'per_person' | 'private_group'>('per_person');
   const [paymentMethod, setPaymentMethod] = useState<
@@ -442,6 +472,39 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
     return [...pubActs, ...pubTrips];
   }, [activities, trips, currentUser]);
 
+  // البند 9: عند اختيار العميل لغة جديدة (مثل الألمانية)، يتم ترجمتها وتراكمها مع الإنجليزية في JSON وحفظها بقاعدة البيانات
+  useEffect(() => {
+    if (!lang || lang === 'ar' || catalogItems.length === 0) return;
+    let cancelled = false;
+
+    const runOnDemandAccumulation = async () => {
+      for (const item of catalogItems) {
+        if (cancelled) break;
+        const batchKey = `${lang}:${item.id}`;
+        if (translatedLangBatchRef.current.has(batchKey)) continue;
+        if (item.translations?.[lang]?.name?.trim()) {
+          translatedLangBatchRef.current.add(batchKey);
+          continue;
+        }
+        translatedLangBatchRef.current.add(batchKey);
+        const res = await translateEntityToLanguageOnDemand(item, lang);
+        if (!cancelled && res.didChange) {
+          const { _kind: _ignored, ...cleanEntity } = res.entity as typeof item;
+          if (item._kind === 'trip' && onSaveTrip) {
+            await onSaveTrip(cleanEntity as TripRecord);
+          } else if (item._kind === 'activity' && onSaveActivity) {
+            await onSaveActivity(cleanEntity as Activity);
+          }
+        }
+      }
+    };
+
+    void runOnDemandAccumulation();
+    return () => {
+      cancelled = true;
+    };
+  }, [lang, catalogItems, onSaveActivity, onSaveTrip]);
+
   const categories = useMemo(() => {
     const set = new Set<string>();
     catalogItems.forEach((item) => {
@@ -564,18 +627,57 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
     return { maxCap, bookedForDate, remaining, blocked, opOk };
   };
 
+  const getUpcomingSelectableDatesForItem = (
+    item: Pick<Activity, 'slots' | 'equipmentIds'>,
+    fromIso = getTodayIso()
+  ): string[] => {
+    const slot = item.slots?.[0];
+    const eqIds = new Set(item.equipmentIds || []);
+    const startDate = new Date(`${fromIso}T12:00:00Z`);
+    if (Number.isNaN(startDate.getTime())) return [fromIso];
+    const dates: string[] = [];
+    for (let offset = 0; offset < 45 && dates.length < 30; offset += 1) {
+      const candidate = new Date(startDate.getTime() + offset * 86400000);
+      const iso = candidate.toISOString().split('T')[0];
+      const opOk = isSlotOperatingOnDate(slot, iso);
+      const blocked = maintenanceBlocks.some(
+        (b) => eqIds.has(b.resourceId) && iso >= b.startDate && iso <= b.endDate
+      );
+      if (opOk && !blocked) dates.push(iso);
+    }
+    return dates.length > 0 ? dates : [fromIso];
+  };
+
   const openExperienceModal = (item: Activity & { _kind: 'activity' | 'trip' }) => {
-    const firstSlot = item.slots?.[0]?.timeLabel || '09:00 ص';
-    const nearestDate = findNearestAvailableDate({
-      item,
-      slotLabel: firstSlot,
-      maintenanceBlocks,
-      fromDateIso: getTodayIso()
-    });
+    const baseSlot = item.slots?.[0]?.timeLabel || '09:00 ص';
+    const todayIso = getTodayIso();
+    const configuredSlots = item.bookingAvailabilitySlots || [];
+    const upcomingConfigured =
+      configuredSlots.find((av) => (av.endDate || av.date) >= todayIso) || configuredSlots[0];
+
+    const nearestDate = upcomingConfigured
+      ? upcomingConfigured.date
+      : findNearestAvailableDate({
+          item,
+          slotLabel: baseSlot,
+          maintenanceBlocks,
+          fromDateIso: todayIso
+        });
+    const matchingAvailOnNearest =
+      upcomingConfigured || findMatchingAvailabilitySlot(configuredSlots, nearestDate);
+    const hideHoursOnNearest = matchingAvailOnNearest
+      ? matchingAvailOnNearest.showTimeToClient === false
+      : false;
+    const firstSlot = hideHoursOnNearest
+      ? 'طوال اليوم'
+      : matchingAvailOnNearest?.timeSlots?.[0] || baseSlot;
     const defaultMode = resolveDefaultBookingMode(item, pricingAudience);
     setSelectedItem(item);
     setActiveMediaIndex(0);
     setTripDate(nearestDate);
+    setSelectedScheduleKey(
+      matchingAvailOnNearest ? getBookingAvailabilityEntryKey(matchingAvailOnNearest) : ''
+    );
     setSelectedSlot(firstSlot);
     setBookingMode(defaultMode);
     setAdults(Math.max(1, item.minPax || 1));
@@ -626,9 +728,21 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
         equipmentConflictWarning: null as string | null
       };
     }
+    const matchingScheduledSlot =
+      (selectedScheduleKey
+        ? selectedItem.bookingAvailabilitySlots?.find(
+            (av) => getBookingAvailabilityEntryKey(av) === selectedScheduleKey
+          )
+        : undefined) ||
+      findMatchingAvailabilitySlot(selectedItem.bookingAvailabilitySlots, tripDate);
+    const hideHoursForSelectedDate = matchingScheduledSlot
+      ? matchingScheduledSlot.showTimeToClient === false
+      : false;
     const slotObj =
       selectedItem.slots?.find((s) => s.timeLabel === selectedSlot) || selectedItem.slots?.[0];
-    const activeSlotLabel = slotObj?.timeLabel || selectedSlot || '09:00 ص';
+    const activeSlotLabel = hideHoursForSelectedDate
+      ? 'طوال اليوم'
+      : slotObj?.timeLabel || selectedSlot || '09:00 ص';
     const seatStats = computeRemainingSeatsForItem(
       selectedItem,
       tripDate,
@@ -643,14 +757,14 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
 
     const operatingDayWarning = !seatStats.opOk
       ? isEn
-        ? `This slot does not operate on ${tripDate}. Available days: ${allowedDaysLabel}.`
-        : `هذا الموعد لا يعمل في يوم ${tripDate}. أيام التشغيل المتاحة: ${allowedDaysLabel}.`
+        ? `This slot does not operate on ${formatDateDDMMYYYY(tripDate)}. Available days: ${allowedDaysLabel}.`
+        : `هذا الموعد لا يعمل في يوم ${formatDateDDMMYYYY(tripDate)}. أيام التشغيل المتاحة: ${allowedDaysLabel}.`
       : null;
 
     const maintenanceWarning = seatStats.blocked
       ? isEn
-        ? `Equipment "${seatStats.blocked.resourceName}" is under scheduled maintenance on ${tripDate}. Please pick another date.`
-        : `المعدة «${seatStats.blocked.resourceName}» في صيانة مجدولة بتاريخ ${tripDate} (${seatStats.blocked.reason || 'صيانة'}). يرجى اختيار يوم آخر.`
+        ? `Equipment "${seatStats.blocked.resourceName}" is under scheduled maintenance on ${formatDateDDMMYYYY(tripDate)}. Please pick another date.`
+        : `المعدة «${seatStats.blocked.resourceName}» في صيانة مجدولة بتاريخ ${formatDateDDMMYYYY(tripDate)} (${seatStats.blocked.reason || 'صيانة'}). يرجى اختيار يوم آخر.`
       : null;
 
     // Shared equipment conflict detection across OTHER activities/trips at same date & slot
@@ -688,8 +802,8 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
 
         if (usedElsewhereCount >= totalUnits) {
           equipmentConflictWarning = isEn
-            ? `Shared equipment "${eqObj?.name || eqId}" is already reserved on ${tripDate} (${activeSlotLabel}).`
-            : `المعدة المشتركة «${eqObj?.name || eqId}» محجوزة بالكامل في موعد ${tripDate} (${activeSlotLabel}) لنشاط آخر. يرجى اختيار موعد أو يوم آخر.`;
+            ? `Shared equipment "${eqObj?.name || eqId}" is already reserved on ${formatDateDDMMYYYY(tripDate)} (${activeSlotLabel}).`
+            : `المعدة المشتركة «${eqObj?.name || eqId}» محجوزة بالكامل في موعد ${formatDateDDMMYYYY(tripDate)} (${activeSlotLabel}) لنشاط آخر. يرجى اختيار موعد أو يوم آخر.`;
           break;
         }
       }
@@ -1014,10 +1128,22 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
     const promoDiscountEGP = effectiveCurrency === 'EGP' ? checkoutPricing.promoSaved : 0;
     const promoDiscountEUR = effectiveCurrency === 'EUR' ? checkoutPricing.promoSaved : 0;
 
+    const matchingScheduledSlotForSubmit =
+      (selectedScheduleKey
+        ? selectedItem.bookingAvailabilitySlots?.find(
+            (av) => getBookingAvailabilityEntryKey(av) === selectedScheduleKey
+          )
+        : undefined) ||
+      findMatchingAvailabilitySlot(selectedItem.bookingAvailabilitySlots, tripDate);
+    const effectiveSlotLabel =
+      matchingScheduledSlotForSubmit?.showTimeToClient === false
+        ? 'طوال اليوم'
+        : selectedSlot || '09:00 ص';
+
     const requestBody = {
       activityId: selectedItem.id,
       activityName: selectedItem.name,
-      slotLabel: selectedSlot || '09:00 ص',
+      slotLabel: effectiveSlotLabel,
       tripDate,
       customerName: customerName.trim(),
       customerPhone: customerPhone.trim(),
@@ -1087,7 +1213,7 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
               tripType: bookingMode === 'private_group' ? 'private_charter' : 'group_trip',
               linkedActivities: [selectedItem.name],
               departureDate: tripDate,
-              departureTime: selectedSlot || '09:00 ص',
+              departureTime: effectiveSlotLabel,
               customerName: requestBody.customerName,
               customerPhone: requestBody.customerPhone,
               customerNationality: payloadNationality,
@@ -1122,7 +1248,7 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
             tripType: bookingMode === 'private_group' ? 'private_charter' : 'group_trip',
             linkedActivities: [selectedItem.name],
             departureDate: tripDate,
-            departureTime: selectedSlot || '09:00 ص',
+            departureTime: effectiveSlotLabel,
             customerName: requestBody.customerName,
             customerPhone: requestBody.customerPhone,
             customerNationality: payloadNationality,
@@ -1183,7 +1309,9 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
           customerName: createdTrip.customerName,
           customerPhone: createdTrip.customerPhone,
           customerType: createdTrip.customerType,
-          tripDate: createdTrip.departureDate,
+          tripDate: matchingScheduledSlotForSubmit
+            ? formatAvailabilitySlotDisplay(matchingScheduledSlotForSubmit, isEn)
+            : formatDateDDMMYYYY(createdTrip.departureDate),
           tripTime: createdTrip.departureTime,
           pickupLocation: createdTrip.transportInfo,
           guestsSummary: `${createdTrip.adultsCount} بالغ · ${createdTrip.childrenCount} طفل · ${createdTrip.infantsCount} رضيع`,
@@ -1253,7 +1381,9 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
           customerName: createdBooking.customerName,
           customerPhone: createdBooking.customerPhone,
           customerType: createdBooking.customerType,
-          tripDate: createdBooking.tripDate,
+          tripDate: matchingScheduledSlotForSubmit
+            ? formatAvailabilitySlotDisplay(matchingScheduledSlotForSubmit, isEn)
+            : formatDateDDMMYYYY(createdBooking.tripDate),
           tripTime: createdBooking.slotLabel,
           pickupLocation: createdBooking.pickupLocation,
           guestsSummary: `${createdBooking.adultsCount} بالغ · ${createdBooking.childrenCount} طفل · ${createdBooking.infantsCount} رضيع`,
@@ -1786,26 +1916,18 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
                 </div>
               )}
 
-              <div className="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setLang('ar')}
-                  className={`px-2.5 py-1.5 rounded-lg font-bold ${
-                    lang === 'ar' ? 'bg-slate-800 text-white' : 'text-slate-400'
-                  }`}
-                >
-                  عربي
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLang('en')}
-                  className={`px-2.5 py-1.5 rounded-lg font-bold ${
-                    lang === 'en' ? 'bg-slate-800 text-white' : 'text-slate-400'
-                  }`}
-                >
-                  EN
-                </button>
-              </div>
+              <select
+                value={lang}
+                onChange={(e) => setLang(e.target.value)}
+                className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-cyan-500"
+                title="تغيير لغة العرض"
+              >
+                {STOREFRONT_LANGUAGES.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.nativeLabel}
+                  </option>
+                ))}
+              </select>
             </div>
           )}
         </div>
@@ -2227,10 +2349,36 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
                   effectiveCurrency
                 );
                 const stats = ratingStatsByTarget.get(item.id);
-                const displayName =
-                  lang === 'en' && item.translations?.en?.name
-                    ? item.translations.en.name
-                    : item.name;
+                const displayName = getLocalizedField(item, lang, 'name') || item.name;
+                const displayDescription =
+                  getLocalizedField(item, lang, 'summary') ||
+                  getLocalizedField(item, lang, 'description') ||
+                  item.summary ||
+                  item.description;
+                const resolvedAges = resolveActivityAgeTiers(item);
+                const checklist = buildActivityInclusionsChecklist(item);
+                const highlightsList = (item.highlights || [])
+                  .map((h) => h.trim())
+                  .filter((h) => h.length > 0);
+                const childUnitPrice = effectiveCurrency === 'EGP' ? tier.childEGP : tier.childEUR;
+                const infantUnitPrice = effectiveCurrency === 'EGP' ? tier.infantEGP : tier.infantEUR;
+                const childDisplayTotal =
+                  childUnitPrice > 0
+                    ? calculateCustomerFeeAndTax(
+                        applySeasonalDiscountAmount(childUnitPrice, todayDiscount, effectiveCurrency),
+                        platformPricingSettings,
+                        effectiveCurrency
+                      ).total
+                    : 0;
+                const infantDisplayTotal =
+                  infantUnitPrice > 0
+                    ? calculateCustomerFeeAndTax(
+                        applySeasonalDiscountAmount(infantUnitPrice, todayDiscount, effectiveCurrency),
+                        platformPricingSettings,
+                        effectiveCurrency
+                      ).total
+                    : 0;
+                const isCardExpanded = Boolean(expandedCatalogCardIds[item.id]);
                 const catLabel =
                   item.categoryPath?.[item.categoryPath.length - 1] ||
                   item.categoryPath?.[0] ||
@@ -2252,132 +2400,467 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
                       }`
                   : null;
 
+                const formatUnitMoney = (amt: number) =>
+                  amt <= 0
+                    ? isEn
+                      ? 'Free'
+                      : 'مجاني'
+                    : effectiveCurrency === 'EGP'
+                      ? `${amt.toLocaleString()} ج.م`
+                      : `€ ${amt.toLocaleString()}`;
+
                 return (
                   <div
                     key={`${item._kind}-${item.id}`}
-                    className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden flex flex-col justify-between transition-transform hover:-translate-y-0.5"
+                    className={`bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden flex flex-col justify-between transition-transform hover:-translate-y-0.5 ${
+                      isCardExpanded ? 'md:col-span-2 lg:col-span-2' : ''
+                    }`}
                   >
-                    <div>
-                      <div className="aspect-[16/10] bg-slate-950 relative overflow-hidden">
-                        {cover?.url && !imageBroken ? (
-                          <img
-                            src={cover.url}
-                            alt={displayName}
-                            referrerPolicy="no-referrer"
-                            onError={() =>
-                              setBrokenImageIds((prev) => ({ ...prev, [item.id]: true }))
-                            }
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <div className="w-full h-full bg-gradient-to-br from-slate-900 via-slate-800 to-cyan-950/50 flex flex-col items-center justify-center gap-2 text-slate-500">
-                            {item._kind === 'trip' ? (
-                              <Ship className="w-8 h-8 text-cyan-500/60" />
+                    {!isCardExpanded ? (
+                      /* العرض المختصر: الصورة الرئيسية + الاسم + الوصف المختصر + سعر الفرد (الأساسي) + المزيد */
+                      <>
+                        <div>
+                          <div className="aspect-[16/10] bg-slate-950 relative overflow-hidden">
+                            {cover?.url && !imageBroken ? (
+                              <img
+                                src={cover.url}
+                                alt={displayName}
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setBrokenImageIds((prev) => ({ ...prev, [item.id]: true }))
+                                }
+                                className="w-full h-full object-cover"
+                              />
                             ) : (
-                              <Compass className="w-8 h-8 text-cyan-500/60" />
+                              <div className="w-full h-full bg-gradient-to-br from-slate-900 via-slate-800 to-cyan-950/50 flex flex-col items-center justify-center gap-2 text-slate-500">
+                                {item._kind === 'trip' ? (
+                                  <Ship className="w-8 h-8 text-cyan-500/60" />
+                                ) : (
+                                  <Compass className="w-8 h-8 text-cyan-500/60" />
+                                )}
+                                <span className="text-[11px]">{catLabel}</span>
+                              </div>
                             )}
-                            <span className="text-[11px]">{catLabel}</span>
                           </div>
-                        )}
-                        {discountBadgeLabel && (
-                          <span className="absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-emerald-600/95 text-white text-[11px] font-bold font-mono tabular-nums shadow">
-                            {discountBadgeLabel}
-                          </span>
-                        )}
-                        {onToggleFavorite && (
+
+                          <div className="p-4 space-y-2">
+                            <h3 className="text-base font-bold text-white leading-snug line-clamp-2">
+                              {displayName}
+                            </h3>
+
+                            <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed">
+                              {displayDescription}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="px-4 pb-4 pt-3 border-t border-slate-800/80 flex items-center justify-between gap-3">
+                          <div>
+                            <span className="block text-[10px] font-semibold text-slate-400">
+                              {isPrivateOnlyCard
+                                ? isEn
+                                  ? 'Private Group · Base'
+                                  : 'المجموعة الخاصة · الأساسي'
+                                : isEn
+                                  ? 'Adult Price · Base'
+                                  : 'سعر الفرد · الأساسي'}
+                            </span>
+                            <div className="flex items-baseline gap-2 font-mono tabular-nums">
+                              <span className="text-base font-bold text-emerald-300">
+                                {effectiveCurrency === 'EGP'
+                                  ? `${finalCalc.total.toLocaleString()} ج.م`
+                                  : `€ ${finalCalc.total.toLocaleString()}`}
+                              </span>
+                              {todayDiscount && rawFinalCalc.total > finalCalc.total && (
+                                <span className="text-xs text-slate-500 line-through">
+                                  {effectiveCurrency === 'EGP'
+                                    ? `${rawFinalCalc.total.toLocaleString()}`
+                                    : `€${rawFinalCalc.total.toLocaleString()}`}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
                           <button
                             type="button"
-                            onClick={() => onToggleFavorite(item.id)}
-                            aria-label={isEn ? 'Save to favorites' : 'حفظ في المفضلة'}
-                            className={`absolute top-3 left-3 p-2 rounded-full backdrop-blur-sm border transition-colors ${
-                              isFav
-                                ? 'bg-rose-600/90 border-rose-400 text-white'
-                                : 'bg-slate-950/70 border-slate-700 text-slate-200 hover:text-rose-400'
-                            }`}
+                            onClick={() =>
+                              setExpandedCatalogCardIds((prev) => ({
+                                ...prev,
+                                [item.id]: true
+                              }))
+                            }
+                            className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
                           >
-                            <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                            <ChevronDown className="w-4 h-4" />
+                            <span>{isEn ? 'More' : 'المزيد'}</span>
                           </button>
-                        )}
-                      </div>
-
-                      <div className="p-4 space-y-2.5">
-                        {/* Unboxed metadata per zero-pill discipline */}
-                        <div className="flex items-center gap-2 text-[11px] text-slate-400 flex-wrap">
-                          <span className="text-cyan-400 font-medium">{catLabel}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{item.location?.city || 'البحر الأحمر'}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums">
-                            {item.duration?.hours || 3} {isEn ? 'hrs' : 'ساعات'}
-                          </span>
-                          {stats && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="text-amber-300 font-mono tabular-nums">
-                                ★ {stats.avg} ({stats.count})
-                              </span>
-                            </>
-                          )}
                         </div>
+                      </>
+                    ) : (
+                      /* البطاقة الكاملة عند الضغط على المزيد: الصورة الرئيسية + باقي الصور + فيديو يوتيوب مضمن + باقي العناصر */
+                      <>
+                        <div>
+                          {(() => {
+                            const mediaList = item.media || [];
+                            const curIdx = Math.min(
+                              cardMediaIdxById[item.id] || 0,
+                              Math.max(0, mediaList.length - 1)
+                            );
+                            const currentMedia = mediaList[curIdx];
+                            const ytEmbed =
+                              currentMedia?.type === 'video'
+                                ? extractYouTubeEmbedUrl(currentMedia.youtubeUrl || currentMedia.url)
+                                : null;
 
-                        <h3 className="text-base font-bold text-white leading-snug line-clamp-2">
-                          {displayName}
-                        </h3>
+                            return (
+                              <div className="bg-slate-950 border-b border-slate-800">
+                                <div className="aspect-[16/9] bg-slate-950 relative overflow-hidden">
+                                  {currentMedia ? (
+                                    ytEmbed ? (
+                                      <iframe
+                                        src={ytEmbed}
+                                        title={currentMedia.title || displayName}
+                                        className="w-full h-full border-0"
+                                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                                        allowFullScreen
+                                      />
+                                    ) : currentMedia.type === 'image' &&
+                                      currentMedia.url &&
+                                      !brokenImageIds[`exp-${item.id}-${currentMedia.id}`] ? (
+                                      <img
+                                        src={currentMedia.url}
+                                        alt={currentMedia.title || displayName}
+                                        referrerPolicy="no-referrer"
+                                        onError={() =>
+                                          setBrokenImageIds((prev) => ({
+                                            ...prev,
+                                            [`exp-${item.id}-${currentMedia.id}`]: true
+                                          }))
+                                        }
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
+                                        {currentMedia.title || displayName}
+                                      </div>
+                                    )
+                                  ) : (
+                                    <div className="w-full h-full bg-gradient-to-br from-slate-900 via-slate-800 to-cyan-950/50 flex flex-col items-center justify-center gap-2 text-slate-500">
+                                      {item._kind === 'trip' ? (
+                                        <Ship className="w-8 h-8 text-cyan-500/60" />
+                                      ) : (
+                                        <Compass className="w-8 h-8 text-cyan-500/60" />
+                                      )}
+                                      <span className="text-[11px]">{catLabel}</span>
+                                    </div>
+                                  )}
 
-                        <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed">
-                          {lang === 'en' && item.translations?.en?.description
-                            ? item.translations.en.description
-                            : item.summary || item.description}
-                        </p>
+                                  {mediaList.length > 1 && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setCardMediaIdxById((prev) => ({
+                                            ...prev,
+                                            [item.id]:
+                                              (curIdx - 1 + mediaList.length) % mediaList.length
+                                          }))
+                                        }
+                                        className="absolute right-2.5 top-1/2 -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-slate-950/80 hover:bg-cyan-600 text-white border border-slate-700 flex items-center justify-center"
+                                        aria-label={isEn ? 'Previous media' : 'الوسيط السابق'}
+                                      >
+                                        <ChevronRight className="w-4 h-4" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setCardMediaIdxById((prev) => ({
+                                            ...prev,
+                                            [item.id]: (curIdx + 1) % mediaList.length
+                                          }))
+                                        }
+                                        className="absolute left-2.5 top-1/2 -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-slate-950/80 hover:bg-cyan-600 text-white border border-slate-700 flex items-center justify-center"
+                                        aria-label={isEn ? 'Next media' : 'الوسيط التالي'}
+                                      >
+                                        <ChevronLeft className="w-4 h-4" />
+                                      </button>
+                                    </>
+                                  )}
 
-                        {todayDiscount && (
-                          <div className="text-[11px] text-emerald-300 font-medium flex items-center justify-between gap-2 pt-1">
-                            <span className="truncate">{todayDiscount.title}</span>
-                            {todayDiscount.endDate && (
-                              <span className="text-[10px] text-slate-400 font-mono shrink-0">
-                                {isEn ? `Ends ${todayDiscount.endDate}` : `حتى ${todayDiscount.endDate}`}
+                                  {discountBadgeLabel && (
+                                    <span className="absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-emerald-600/95 text-white text-[11px] font-bold font-mono tabular-nums shadow pointer-events-none">
+                                      {discountBadgeLabel}
+                                    </span>
+                                  )}
+                                  {onToggleFavorite && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onToggleFavorite(item.id)}
+                                      aria-label={isEn ? 'Save to favorites' : 'حفظ في المفضلة'}
+                                      className={`absolute top-3 left-3 p-2 rounded-full backdrop-blur-sm border transition-colors ${
+                                        isFav
+                                          ? 'bg-rose-600/90 border-rose-400 text-white'
+                                          : 'bg-slate-950/70 border-slate-700 text-slate-200 hover:text-rose-400'
+                                      }`}
+                                    >
+                                      <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                                    </button>
+                                  )}
+                                </div>
+
+                                {mediaList.length > 1 && (
+                                  <div className="p-2.5 flex items-center gap-2 overflow-x-auto bg-slate-950/90 border-t border-slate-800/80">
+                                    {mediaList.map((m, idx) => {
+                                      const ytThumb =
+                                        m.type === 'video'
+                                          ? extractYouTubeThumbnailUrl(m.youtubeUrl || m.url)
+                                          : null;
+                                      return (
+                                        <button
+                                          key={m.id}
+                                          type="button"
+                                          onClick={() =>
+                                            setCardMediaIdxById((prev) => ({
+                                              ...prev,
+                                              [item.id]: idx
+                                            }))
+                                          }
+                                          className={`w-16 h-11 rounded-lg overflow-hidden border shrink-0 relative transition-all ${
+                                            idx === curIdx
+                                              ? 'border-cyan-400 ring-1 ring-cyan-400'
+                                              : 'border-slate-800 opacity-75 hover:opacity-100'
+                                          }`}
+                                          title={m.title || displayName}
+                                        >
+                                          {m.type === 'image' && m.url ? (
+                                            <img
+                                              src={m.url}
+                                              alt={m.title}
+                                              referrerPolicy="no-referrer"
+                                              className="w-full h-full object-cover"
+                                            />
+                                          ) : ytThumb ? (
+                                            <div className="w-full h-full relative">
+                                              <img
+                                                src={ytThumb}
+                                                alt={m.title || 'فيديو'}
+                                                referrerPolicy="no-referrer"
+                                                className="w-full h-full object-cover"
+                                              />
+                                              <div className="absolute inset-0 flex items-center justify-center bg-slate-950/45">
+                                                <Play className="w-4 h-4 text-white fill-current" />
+                                              </div>
+                                            </div>
+                                          ) : (
+                                            <div className="w-full h-full bg-slate-900 flex items-center justify-center text-rose-400">
+                                              <Video className="w-4 h-4" />
+                                            </div>
+                                          )}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
+
+                          <div className="p-5 space-y-4">
+                            <div className="flex items-center gap-2 text-[11px] text-slate-400 flex-wrap">
+                              <span className="text-cyan-400 font-medium">{catLabel}</span>
+                              <span aria-hidden="true">·</span>
+                              <span>{item.location?.city || 'البحر الأحمر'}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums">
+                                {item.duration?.hours || 3} {isEn ? 'hrs' : 'ساعات'}
                               </span>
+                              {stats && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-amber-300 font-mono tabular-nums">
+                                    ★ {stats.avg} ({stats.count})
+                                  </span>
+                                </>
+                              )}
+                            </div>
+
+                            <div>
+                              <h3 className="text-base font-bold text-white leading-snug">
+                                {displayName}
+                              </h3>
+                              <p className="text-xs text-slate-300 leading-relaxed mt-1.5 whitespace-pre-line">
+                                {getLocalizedField(item, lang, 'description') || item.description}
+                              </p>
+                            </div>
+
+                            {/* الأعمار والأسعار حسب خصائص السعر المحفوظة للنشاط */}
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] bg-slate-950 border border-slate-800 rounded-xl p-3">
+                              <div className="space-y-0.5">
+                                <span className="text-slate-400 block">
+                                  {isEn ? 'Adult (Base)' : 'الفرد (الأساسي)'}
+                                </span>
+                                <span className="text-white font-semibold block">
+                                  {resolvedAges.adultAge}
+                                </span>
+                                <span className="text-emerald-300 font-mono font-bold tabular-nums">
+                                  {formatUnitMoney(finalCalc.total)}
+                                </span>
+                              </div>
+                              <div className="space-y-0.5">
+                                <span className="text-slate-400 block">
+                                  {isEn ? 'Child' : 'الطفل'}
+                                </span>
+                                <span className="text-cyan-300 font-semibold block">
+                                  {resolvedAges.childAge}
+                                </span>
+                                <span className="text-cyan-200 font-mono font-bold tabular-nums">
+                                  {formatUnitMoney(childDisplayTotal)}
+                                </span>
+                              </div>
+                              <div className="space-y-0.5">
+                                <span className="text-slate-400 block">
+                                  {isEn ? 'Infant' : 'الرضيع'}
+                                </span>
+                                <span className="text-emerald-300 font-semibold block">
+                                  {resolvedAges.infantAge}
+                                </span>
+                                <span className="text-emerald-200 font-mono font-bold tabular-nums">
+                                  {formatUnitMoney(infantDisplayTotal)}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* أبرز النقاط */}
+                            {highlightsList.length > 0 && (
+                              <div className="bg-amber-950/20 border border-amber-500/25 rounded-xl p-3 space-y-2">
+                                <div className="flex items-center gap-1.5 text-amber-300 font-bold text-xs">
+                                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                                  <span>{isEn ? 'Highlights' : 'أبرز النقاط'}</span>
+                                </div>
+                                <ul className="space-y-1.5 text-[11px] text-slate-200">
+                                  {highlightsList.map((hl, idx) => (
+                                    <li key={`sf-hl-${item.id}-${idx}`} className="flex items-start gap-2">
+                                      <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                                      <span>{hl}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+
+                            {/* يشمل السعر (صح) / غير مشمول (X) / شروط السلامة (صح) */}
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-[11px]">
+                              <div className="bg-emerald-950/15 border border-emerald-900/35 rounded-xl p-3 space-y-1.5">
+                                <div className="font-bold text-emerald-300">
+                                  {isEn ? 'Included in Price' : 'يشمل السعر'}
+                                </div>
+                                <ul className="space-y-1 text-slate-200">
+                                  {(checklist.includedItems.length > 0
+                                    ? checklist.includedItems
+                                    : [isEn ? 'Full program & core gear' : 'البرنامج الكامل والمعدات الأساسية']
+                                  ).map((inc, idx) => (
+                                    <li key={`sf-inc-${item.id}-${idx}`} className="flex items-start gap-1.5">
+                                      <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                                      <span>{inc}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+
+                              <div className="bg-rose-950/20 border border-rose-900/30 rounded-xl p-3 space-y-1.5">
+                                <div className="font-bold text-rose-300">
+                                  {isEn ? 'Not Included' : 'غير مشمول في السعر'}
+                                </div>
+                                <ul className="space-y-1 text-slate-300">
+                                  {(checklist.excludedItems.length > 0
+                                    ? checklist.excludedItems
+                                    : [isEn ? 'Personal expenses & optional extras' : 'المصروفات الشخصية والإضافات الاختيارية']
+                                  ).map((exc, idx) => (
+                                    <li key={`sf-exc-${item.id}-${idx}`} className="flex items-start gap-1.5">
+                                      <X className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                                      <span>{exc}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+
+                              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-1.5">
+                                <div className="font-bold text-cyan-300">
+                                  {isEn ? 'Safety Rules' : 'شروط السلامة'}
+                                </div>
+                                <ul className="space-y-1 text-slate-200">
+                                  {(checklist.safetyItems.length > 0
+                                    ? checklist.safetyItems
+                                    : [isEn ? 'Standard guide supervision & safety briefing' : 'الالتزام بتعليمات السلامة العامة ومشرف النشاط']
+                                  ).map((saf, idx) => (
+                                    <li key={`sf-saf-${item.id}-${idx}`} className="flex items-start gap-1.5">
+                                      <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                                      <span>{saf}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            </div>
+
+                            {item.bookingAvailabilitySlots && item.bookingAvailabilitySlots.length > 0 && (
+                              <div className="bg-cyan-950/25 border border-cyan-800/40 rounded-xl p-3 space-y-1.5 text-[11px]">
+                                <div className="font-bold text-cyan-300">
+                                  {isEn ? 'Available Dates:' : 'المواعيد المتاحة للحجز:'}
+                                </div>
+                                <div className="flex flex-wrap gap-1.5 font-mono text-[10px] text-slate-200">
+                                  {item.bookingAvailabilitySlots.map((av) => (
+                                    <span
+                                      key={getBookingAvailabilityEntryKey(av)}
+                                      className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800"
+                                    >
+                                      {formatAvailabilitySlotDisplay(av, isEn)}
+                                      {av.showTimeToClient !== false && av.timeSlots.length > 0
+                                        ? ` (${av.timeSlots.join('، ')})`
+                                        : ''}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {todayDiscount && (
+                              <div className="text-[11px] text-emerald-300 font-medium flex items-center justify-between gap-2 pt-1">
+                                <span className="truncate">{todayDiscount.title}</span>
+                                {todayDiscount.endDate && (
+                                  <span className="text-[10px] text-slate-400 font-mono shrink-0">
+                                    {isEn ? `Ends ${formatDateDDMMYYYY(todayDiscount.endDate)}` : `حتى ${formatDateDDMMYYYY(todayDiscount.endDate)}`}
+                                  </span>
+                                )}
+                              </div>
                             )}
                           </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="px-4 pb-4 pt-3 border-t border-slate-800/80 flex items-center justify-between gap-3">
-                      <div>
-                        <span className="block text-[10px] text-slate-400">
-                          {isPrivateOnlyCard
-                            ? isEn
-                              ? 'Private Group Rate'
-                              : 'سعر المجموعة الخاصة'
-                            : isEn
-                              ? 'All-in per adult'
-                              : 'السعر الشامل للفرد'}
-                        </span>
-                        <div className="flex items-baseline gap-2 font-mono tabular-nums">
-                          <span className="text-base font-bold text-emerald-300">
-                            {effectiveCurrency === 'EGP'
-                              ? `${finalCalc.total.toLocaleString()} ج.م`
-                              : `€ ${finalCalc.total.toLocaleString()}`}
-                          </span>
-                          {todayDiscount && rawFinalCalc.total > finalCalc.total && (
-                            <span className="text-xs text-slate-500 line-through">
-                              {effectiveCurrency === 'EGP'
-                                ? `${rawFinalCalc.total.toLocaleString()}`
-                                : `€${rawFinalCalc.total.toLocaleString()}`}
-                            </span>
-                          )}
                         </div>
-                      </div>
 
-                      <button
-                        type="button"
-                        onClick={() => openExperienceModal(item)}
-                        className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-colors whitespace-nowrap shrink-0"
-                      >
-                        {isEn ? 'Details & Book' : 'عرض التفاصيل والحجز'}
-                      </button>
-                    </div>
+                        <div className="px-5 pb-4 pt-3 border-t border-slate-800/80 flex items-center justify-between gap-3">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedCatalogCardIds((prev) => ({
+                                ...prev,
+                                [item.id]: false
+                              }))
+                            }
+                            className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition-colors flex items-center gap-1"
+                          >
+                            <ChevronUp className="w-4 h-4" />
+                            <span>{isEn ? 'Less' : 'عرض مختصر'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => openExperienceModal(item)}
+                            className="px-5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-colors whitespace-nowrap shrink-0"
+                          >
+                            {isEn ? 'Details & Book' : 'عرض التفاصيل والحجز'}
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
                 );
               })}
@@ -2443,7 +2926,7 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
                             onClick={() => openExperienceModal(inc)}
                             className="px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-cyan-600/20 border border-slate-800 hover:border-cyan-500/40 text-xs text-cyan-300 font-semibold transition-colors"
                           >
-                            {isEn && inc.translations?.en?.name ? inc.translations.en.name : inc.name}
+                            {getLocalizedField(inc, lang, 'name') || inc.name}
                           </button>
                         ))}
                       </div>
@@ -2689,7 +3172,7 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
                           </div>
 
                           <div className="text-xs text-slate-400 flex items-center gap-3 flex-wrap">
-                            <span className="font-mono tabular-nums">{bk.tripDate}</span>
+                            <span className="font-mono tabular-nums">{formatDateDDMMYYYY(bk.tripDate)}</span>
                             <span>{bk.slotLabel}</span>
                             <span>{bk.pickupLocation}</span>
                             {bk.status === 'pending_approval' && !bkCompleted && (
@@ -2939,58 +3422,99 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
                             <span className="text-slate-300 font-semibold">
                               {isEn ? 'New Date & Slot:' : 'اختر الموعد الجديد:'}
                             </span>
-                            <input
-                              type="date"
-                              min={getTodayIso()}
+                            <select
                               value={rescheduleDate}
                               onChange={(e) => {
                                 setRescheduleDate(e.target.value);
                                 setRescheduleError(null);
                               }}
                               className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono"
-                            />
-                            {targetActivity?.slots && targetActivity.slots.length > 0 ? (
-                              <select
-                                value={rescheduleSlot}
-                                onChange={(e) => {
-                                  setRescheduleSlot(e.target.value);
-                                  setRescheduleError(null);
-                                }}
-                                className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
-                              >
-                                {targetActivity.slots.map((s) => {
-                                  const stats = computeRemainingSeatsForItem(
-                                    targetActivity,
-                                    rescheduleDate,
-                                    s,
-                                    s.timeLabel
-                                  );
-                                  return (
-                                    <option key={s.id} value={s.timeLabel}>
-                                      {s.timeLabel} (
-                                      {stats.blocked
-                                        ? isEn
-                                          ? 'Maintenance'
-                                          : 'صيانة'
-                                        : !stats.opOk
-                                          ? isEn
-                                            ? 'Closed'
-                                            : 'مغلق'
-                                          : `${stats.remaining} ${isEn ? 'seats' : 'مقعد'}`}
-                                      )
+                            >
+                              {targetActivity?.bookingAvailabilitySlots &&
+                              targetActivity.bookingAvailabilitySlots.length > 0
+                                ? targetActivity.bookingAvailabilitySlots.map((av) => (
+                                    <option key={getBookingAvailabilityEntryKey(av)} value={av.date}>
+                                      {formatAvailabilitySlotDisplay(av, isEn)}
                                     </option>
-                                  );
-                                })}
-                              </select>
-                            ) : (
-                              <input
-                                type="text"
-                                value={rescheduleSlot}
-                                onChange={(e) => setRescheduleSlot(e.target.value)}
-                                placeholder="09:00 ص"
-                                className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
-                              />
-                            )}
+                                  ))
+                                : (targetActivity
+                                    ? getUpcomingSelectableDatesForItem(targetActivity)
+                                    : [getTodayIso()]
+                                  ).map((iso) => (
+                                    <option key={iso} value={iso}>
+                                      {formatDateDDMMYYYY(iso)}
+                                    </option>
+                                  ))}
+                            </select>
+                            {(() => {
+                              const matchedResched = findMatchingAvailabilitySlot(
+                                targetActivity?.bookingAvailabilitySlots,
+                                rescheduleDate
+                              );
+                              if (matchedResched?.showTimeToClient === false) {
+                                return (
+                                  <span className="text-[11px] text-cyan-300 px-2">
+                                    {isEn ? 'Full schedule (no hour)' : 'حجز بالموعد (بدون ساعة)'}
+                                  </span>
+                                );
+                              }
+                              const schedHours = matchedResched?.timeSlots || [];
+                              if (schedHours.length > 0) {
+                                return (
+                                  <select
+                                    value={rescheduleSlot}
+                                    onChange={(e) => {
+                                      setRescheduleSlot(e.target.value);
+                                      setRescheduleError(null);
+                                    }}
+                                    className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
+                                  >
+                                    {schedHours.map((hr) => (
+                                      <option key={hr} value={hr}>
+                                        {hr}
+                                      </option>
+                                    ))}
+                                  </select>
+                                );
+                              }
+                              if (targetActivity?.slots && targetActivity.slots.length > 0) {
+                                return (
+                                  <select
+                                    value={rescheduleSlot}
+                                    onChange={(e) => {
+                                      setRescheduleSlot(e.target.value);
+                                      setRescheduleError(null);
+                                    }}
+                                    className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
+                                  >
+                                    {targetActivity.slots.map((s) => {
+                                      const stats = computeRemainingSeatsForItem(
+                                        targetActivity,
+                                        rescheduleDate,
+                                        s,
+                                        s.timeLabel
+                                      );
+                                      return (
+                                        <option key={s.id} value={s.timeLabel}>
+                                          {s.timeLabel} (
+                                          {stats.blocked
+                                            ? isEn
+                                              ? 'Maintenance'
+                                              : 'صيانة'
+                                            : !stats.opOk
+                                              ? isEn
+                                                ? 'Closed'
+                                                : 'مغلق'
+                                              : `${stats.remaining} ${isEn ? 'seats' : 'مقعد'}`}
+                                          )
+                                        </option>
+                                      );
+                                    })}
+                                  </select>
+                                );
+                              }
+                              return null;
+                            })()}
                             <button
                               type="button"
                               onClick={async () => {
@@ -3134,7 +3658,7 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
                             )}
                           </div>
                           <div className="text-xs text-slate-400 flex items-center gap-3 flex-wrap">
-                            <span className="font-mono tabular-nums">{tb.departureDate}</span>
+                            <span className="font-mono tabular-nums">{formatDateDDMMYYYY(tb.departureDate)}</span>
                             <span>{tb.departureTime}</span>
                             <span>{tb.transportInfo}</span>
                           </div>
@@ -3366,17 +3890,31 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
                             <span className="text-slate-300 font-semibold">
                               {isEn ? 'New Date & Slot:' : 'اختر الموعد الجديد:'}
                             </span>
-                            <input
-                              type="date"
-                              min={getTodayIso()}
+                            <select
                               value={rescheduleDate}
                               onChange={(e) => {
                                 setRescheduleDate(e.target.value);
                                 setRescheduleError(null);
                               }}
                               className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono"
-                            />
-                            {targetTrip?.slots && targetTrip.slots.length > 0 ? (
+                            >
+                              {targetTrip?.bookingAvailabilitySlots &&
+                              targetTrip.bookingAvailabilitySlots.length > 0
+                                ? targetTrip.bookingAvailabilitySlots.map((av) => (
+                                    <option key={getBookingAvailabilityEntryKey(av)} value={av.date}>
+                                      {formatAvailabilitySlotDisplay(av, isEn)}
+                                    </option>
+                                  ))
+                                : (targetTrip
+                                    ? getUpcomingSelectableDatesForItem(targetTrip)
+                                    : [getTodayIso()]
+                                  ).map((iso) => (
+                                    <option key={iso} value={iso}>
+                                      {formatDateDDMMYYYY(iso)}
+                                    </option>
+                                  ))}
+                            </select>
+                            {targetTrip?.slots && targetTrip.slots.length > 0 && (
                               <select
                                 value={rescheduleSlot}
                                 onChange={(e) => {
@@ -3391,14 +3929,6 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
                                   </option>
                                 ))}
                               </select>
-                            ) : (
-                              <input
-                                type="text"
-                                value={rescheduleSlot}
-                                onChange={(e) => setRescheduleSlot(e.target.value)}
-                                placeholder="09:00 ص"
-                                className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white"
-                              />
                             )}
                             <button
                               type="button"
@@ -3486,7 +4016,7 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
                   >
                     {eligibleReviewBookings.map((eb) => (
                       <option key={eb.bookingId} value={eb.bookingCode}>
-                        #{eb.bookingCode} · {eb.targetTitle} ({eb.tripDate})
+                        #{eb.bookingCode} · {eb.targetTitle} ({formatDateDDMMYYYY(eb.tripDate)})
                       </option>
                     ))}
                   </select>
@@ -3893,9 +4423,7 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
                     (isEn ? 'Free cancellation up to 24h' : 'إلغاء مجاني حتى 24 ساعة')}
                 </div>
                 <h3 className="text-xl font-bold text-white mt-1">
-                  {isEn && selectedItem.translations?.en?.name
-                    ? selectedItem.translations.en.name
-                    : selectedItem.name}
+                  {getLocalizedField(selectedItem, lang, 'name') || selectedItem.name}
                 </h3>
               </div>
               <div className="flex items-center gap-2">
@@ -3939,9 +4467,40 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
                 {selectedMediaList.length > 0 && (
                   <div className="space-y-2">
                     <div className="aspect-[16/9] bg-slate-950 rounded-xl overflow-hidden border border-slate-800">
-                      {activeMedia?.type === 'image' &&
-                      activeMedia.url &&
-                      !brokenImageIds[`modal-${activeMedia.id}`] ? (
+                      {activeMedia?.type === 'video' ? (
+                        (() => {
+                          const ytEmbed = extractYouTubeEmbedUrl(
+                            activeMedia.youtubeUrl || activeMedia.url
+                          );
+                          if (ytEmbed) {
+                            return (
+                              <iframe
+                                src={ytEmbed}
+                                title={activeMedia.title || selectedItem.name}
+                                className="w-full h-full border-0"
+                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                                allowFullScreen
+                              />
+                            );
+                          }
+                          if (activeMedia.url) {
+                            return (
+                              <video
+                                controls
+                                src={activeMedia.url}
+                                className="w-full h-full object-cover"
+                              />
+                            );
+                          }
+                          return (
+                            <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
+                              {activeMedia.title || selectedItem.name}
+                            </div>
+                          );
+                        })()
+                      ) : activeMedia?.type === 'image' &&
+                        activeMedia.url &&
+                        !brokenImageIds[`modal-${activeMedia.id}`] ? (
                         <img
                           src={activeMedia.url}
                           alt={selectedItem.name}
@@ -3962,39 +4521,77 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
                     </div>
                     {selectedMediaList.length > 1 && (
                       <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                        {selectedMediaList.map((m, idx) => (
-                          <button
-                            key={m.id}
-                            type="button"
-                            onClick={() => setActiveMediaIndex(idx)}
-                            className={`w-16 h-11 rounded-lg overflow-hidden border shrink-0 transition-all ${
-                              idx === activeMediaIndex
-                                ? 'border-cyan-400 ring-1 ring-cyan-400'
-                                : 'border-slate-800 opacity-70 hover:opacity-100'
-                            }`}
-                          >
-                            {m.url ? (
-                              <img
-                                src={m.url}
-                                alt={m.title}
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <div className="w-full h-full bg-slate-950" />
-                            )}
-                          </button>
-                        ))}
+                        {selectedMediaList.map((m, idx) => {
+                          const ytThumb =
+                            m.type === 'video'
+                              ? extractYouTubeThumbnailUrl(m.youtubeUrl || m.url)
+                              : null;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => setActiveMediaIndex(idx)}
+                              className={`w-16 h-11 rounded-lg overflow-hidden border shrink-0 transition-all relative ${
+                                idx === activeMediaIndex
+                                  ? 'border-cyan-400 ring-1 ring-cyan-400'
+                                  : 'border-slate-800 opacity-70 hover:opacity-100'
+                              }`}
+                            >
+                              {m.type === 'image' && m.url ? (
+                                <img
+                                  src={m.url}
+                                  alt={m.title}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : ytThumb ? (
+                                <div className="w-full h-full relative">
+                                  <img
+                                    src={ytThumb}
+                                    alt={m.title}
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover"
+                                  />
+                                  <div className="absolute inset-0 flex items-center justify-center bg-slate-950/45">
+                                    <Play className="w-4 h-4 text-white fill-current" />
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="w-full h-full bg-slate-950 flex items-center justify-center text-rose-400">
+                                  <Video className="w-4 h-4" />
+                                </div>
+                              )}
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
                 )}
 
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  {isEn && selectedItem.translations?.en?.description
-                    ? selectedItem.translations.en.description
-                    : selectedItem.description}
+                  {getLocalizedField(selectedItem, lang, 'description') || selectedItem.description}
                 </p>
+
+                {/* أبرز النقاط */}
+                {(selectedItem.highlights || []).filter((h) => h.trim()).length > 0 && (
+                  <div className="bg-amber-950/20 border border-amber-500/25 rounded-xl p-4 space-y-2">
+                    <h4 className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>{isEn ? 'Highlights' : 'أبرز النقاط'}</span>
+                    </h4>
+                    <ul className="space-y-1.5 text-xs text-slate-200">
+                      {(selectedItem.highlights || [])
+                        .filter((h) => h.trim())
+                        .map((hl, idx) => (
+                          <li key={`modal-hl-${idx}`} className="flex items-start gap-2">
+                            <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                            <span>{hl}</span>
+                          </li>
+                        ))}
+                    </ul>
+                  </div>
+                )}
 
                 {selectedItem.location?.itinerary &&
                   selectedItem.location.itinerary.length > 0 && (
@@ -4021,56 +4618,82 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
                     </div>
                   )}
 
-                {/* Inclusions, Safety & Equipment */}
-                <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2.5 text-xs">
-                  <div className="font-bold text-emerald-300">
-                    {isEn ? 'Inclusions & Safety:' : 'يشمل السعر وشروط السلامة:'}
-                  </div>
-                  <div className="text-slate-300">
-                    {[
-                      ...(selectedItem.inclusions?.meals || []),
-                      ...(selectedItem.inclusions?.drinks || []),
-                      ...(selectedItem.inclusions?.equipmentProvided || [])
-                    ].join(' · ') || (isEn ? 'Full program & core gear' : 'البرنامج الكامل والمعدات الأساسية')}
-                  </div>
-
-                  {selectedItem.safetyRules && (
-                    <div className="text-[11px] text-slate-400 space-y-1 border-t border-slate-800 pt-2">
-                      <div>
-                        {isEn ? 'Min Age:' : 'الحد الأدنى للعمر:'}{' '}
-                        <strong className="text-slate-200 tabular-nums">
-                          {selectedItem.safetyRules.minAge || 4}+ {isEn ? 'yrs' : 'سنوات'}
-                        </strong>
-                        {selectedItem.safetyRules.hasGuideSupervisor &&
-                          (isEn ? ' · Certified guide included' : ' · مرافقة مرشد ومشرف سلامة')}
+                {/* Inclusions, Exclusions, Safety & Equipment */}
+                {(() => {
+                  const modalChecklist = buildActivityInclusionsChecklist(selectedItem);
+                  return (
+                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3 text-xs">
+                      <div className="space-y-1.5">
+                        <div className="font-bold text-emerald-300">
+                          {isEn ? 'Included in Price:' : 'يشمل السعر:'}
+                        </div>
+                        <ul className="space-y-1.5 text-slate-200">
+                          {(modalChecklist.includedItems.length > 0
+                            ? modalChecklist.includedItems
+                            : [isEn ? 'Full program & core gear' : 'البرنامج الكامل والمعدات الأساسية']
+                          ).map((inc, idx) => (
+                            <li key={`mod-inc-${idx}`} className="flex items-start gap-2">
+                              <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                              <span>{inc}</span>
+                            </li>
+                          ))}
+                        </ul>
                       </div>
-                      {selectedItem.safetyRules.attireGearNotes && (
-                        <div>
-                          {isEn ? 'Notes:' : 'ملاحظات التجهيز:'}{' '}
-                          {selectedItem.safetyRules.attireGearNotes}
+
+                      <div className="space-y-1.5 border-t border-slate-800 pt-2.5">
+                        <div className="font-bold text-rose-300">
+                          {isEn ? 'Not Included:' : 'غير مشمول في السعر:'}
+                        </div>
+                        <ul className="space-y-1.5 text-slate-300">
+                          {(modalChecklist.excludedItems.length > 0
+                            ? modalChecklist.excludedItems
+                            : [isEn ? 'Personal expenses & tips' : 'المصروفات الشخصية وأي بنود غير مذكورة']
+                          ).map((exc, idx) => (
+                            <li key={`mod-exc-${idx}`} className="flex items-start gap-2">
+                              <X className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                              <span>{exc}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div className="space-y-1.5 border-t border-slate-800 pt-2.5">
+                        <div className="font-bold text-cyan-300">
+                          {isEn ? 'Safety Rules:' : 'شروط السلامة:'}
+                        </div>
+                        <ul className="space-y-1.5 text-slate-200">
+                          {(modalChecklist.safetyItems.length > 0
+                            ? modalChecklist.safetyItems
+                            : [isEn ? 'Certified safety supervisor & instructions' : 'الالتزام بتعليمات السلامة العامة ومشرف النشاط']
+                          ).map((saf, idx) => (
+                            <li key={`mod-saf-${idx}`} className="flex items-start gap-2">
+                              <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                              <span>{saf}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      {selectedItemEquipments.length > 0 && (
+                        <div className="text-[11px] text-cyan-300 border-t border-slate-800 pt-2 flex items-center gap-1.5 flex-wrap">
+                          <Wrench className="w-3.5 h-3.5 shrink-0" />
+                          <span>{isEn ? 'Assigned Gear:' : 'المعدات المخصصة:'}</span>
+                          <span className="text-slate-200">
+                            {selectedItemEquipments.map((eq) => eq.name).join(' · ')}
+                          </span>
                         </div>
                       )}
-                    </div>
-                  )}
 
-                  {selectedItemEquipments.length > 0 && (
-                    <div className="text-[11px] text-cyan-300 border-t border-slate-800 pt-2 flex items-center gap-1.5 flex-wrap">
-                      <Wrench className="w-3.5 h-3.5 shrink-0" />
-                      <span>{isEn ? 'Assigned Gear:' : 'المعدات المخصصة:'}</span>
-                      <span className="text-slate-200">
-                        {selectedItemEquipments.map((eq) => eq.name).join(' · ')}
-                      </span>
+                      <div className="flex items-center gap-1.5 text-cyan-300 pt-1">
+                        <ShieldCheck className="w-4 h-4 shrink-0" />
+                        <span>
+                          {selectedItem.cancellationPolicy?.name ||
+                            (isEn ? 'Flexible cancellation policy' : 'سياسة إلغاء مرنة')}
+                        </span>
+                      </div>
                     </div>
-                  )}
-
-                  <div className="flex items-center gap-1.5 text-cyan-300 pt-1">
-                    <ShieldCheck className="w-4 h-4 shrink-0" />
-                    <span>
-                      {selectedItem.cancellationPolicy?.name ||
-                        (isEn ? 'Flexible cancellation policy' : 'سياسة إلغاء مرنة')}
-                    </span>
-                  </div>
-                </div>
+                  );
+                })()}
 
                 {/* Embedded Activity Reviews */}
                 <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2.5 text-xs">
@@ -4152,8 +4775,21 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
                     {isEn ? 'Reserve Your Spot' : 'احجز مقعدك الآن'}
                   </h4>
                   <span className="text-[11px] text-emerald-400 font-mono tabular-nums">
-                    {isEn ? `Available on ${tripDate}:` : `متاح بتاريخ ${tripDate}:`}{' '}
-                    {slotAvailability.remainingSeats} {isEn ? 'seats' : 'مقعد'}
+                    {(() => {
+                      const hdrSched =
+                        (selectedScheduleKey
+                          ? selectedItem.bookingAvailabilitySlots?.find(
+                              (av) => getBookingAvailabilityEntryKey(av) === selectedScheduleKey
+                            )
+                          : undefined) ||
+                        findMatchingAvailabilitySlot(selectedItem.bookingAvailabilitySlots, tripDate);
+                      const formattedDate = hdrSched
+                        ? formatAvailabilitySlotDisplay(hdrSched, isEn)
+                        : formatDateDDMMYYYY(tripDate);
+                      return isEn
+                        ? `Available (${formattedDate}): ${slotAvailability.remainingSeats} seats`
+                        : `متاح (${formattedDate}): ${slotAvailability.remainingSeats} مقعد`;
+                    })()}
                   </span>
                 </div>
 
@@ -4258,74 +4894,160 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
-                      {isEn ? 'Date' : 'تاريخ الرحلة'}
-                    </label>
-                    <div className="relative">
-                      <Calendar
-                        className={`w-3.5 h-3.5 text-slate-500 absolute ${
-                          isEn ? 'left-2.5' : 'right-2.5'
-                        } top-2.5 pointer-events-none`}
-                      />
-                      <input
-                        type="date"
-                        min={getTodayIso()}
-                        value={tripDate}
-                        onChange={(e) => setTripDate(e.target.value)}
-                        className={`w-full bg-slate-900 border border-slate-700 rounded-lg ${
-                          isEn ? 'pl-8 pr-2' : 'pr-8 pl-2'
-                        } py-1.5 text-xs text-white font-mono`}
-                      />
+                {(() => {
+                  const configuredScheds = selectedItem.bookingAvailabilitySlots || [];
+                  const hasConfiguredScheds = configuredScheds.length > 0;
+                  const matchingSched =
+                    (selectedScheduleKey
+                      ? configuredScheds.find(
+                          (av) => getBookingAvailabilityEntryKey(av) === selectedScheduleKey
+                        )
+                      : undefined) || findMatchingAvailabilitySlot(configuredScheds, tripDate);
+                  const hideHoursForModal = matchingSched?.showTimeToClient === false;
+                  const selectableDates = hasConfiguredScheds
+                    ? []
+                    : getUpcomingSelectableDatesForItem(selectedItem);
+                  const availableHoursForSched =
+                    matchingSched && matchingSched.timeSlots.length > 0
+                      ? matchingSched.timeSlots
+                      : null;
+
+                  return (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-1">
+                          {isEn ? 'Select Available Date (dd-mm-yyyy)' : 'اختر الموعد / التاريخ (dd-mm-yyyy)'}
+                        </label>
+                        <div className="relative">
+                          <Calendar
+                            className={`w-3.5 h-3.5 text-slate-500 absolute ${
+                              isEn ? 'left-2.5' : 'right-2.5'
+                            } top-2.5 pointer-events-none`}
+                          />
+                          {hasConfiguredScheds ? (
+                            <select
+                              value={
+                                matchingSched
+                                  ? getBookingAvailabilityEntryKey(matchingSched)
+                                  : getBookingAvailabilityEntryKey(configuredScheds[0])
+                              }
+                              onChange={(e) => {
+                                const nextKey = e.target.value;
+                                setSelectedScheduleKey(nextKey);
+                                const nextSched = configuredScheds.find(
+                                  (av) => getBookingAvailabilityEntryKey(av) === nextKey
+                                );
+                                if (nextSched) {
+                                  setTripDate(nextSched.date);
+                                  if (nextSched.showTimeToClient === false) {
+                                    setSelectedSlot('طوال اليوم');
+                                  } else if (nextSched.timeSlots.length > 0) {
+                                    setSelectedSlot(nextSched.timeSlots[0]);
+                                  }
+                                }
+                              }}
+                              className={`w-full bg-slate-900 border border-slate-700 rounded-lg ${
+                                isEn ? 'pl-8 pr-2' : 'pr-8 pl-2'
+                              } py-1.5 text-xs text-white font-mono`}
+                            >
+                              {configuredScheds.map((av) => {
+                                const k = getBookingAvailabilityEntryKey(av);
+                                return (
+                                  <option key={k} value={k}>
+                                    {formatAvailabilitySlotDisplay(av, isEn)}
+                                  </option>
+                                );
+                              })}
+                            </select>
+                          ) : (
+                            <select
+                              value={selectableDates.includes(tripDate) ? tripDate : selectableDates[0]}
+                              onChange={(e) => setTripDate(e.target.value)}
+                              className={`w-full bg-slate-900 border border-slate-700 rounded-lg ${
+                                isEn ? 'pl-8 pr-2' : 'pr-8 pl-2'
+                              } py-1.5 text-xs text-white font-mono`}
+                            >
+                              {selectableDates.map((iso) => (
+                                <option key={iso} value={iso}>
+                                  {formatDateDDMMYYYY(iso)}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-1">
+                          {isEn ? 'Available Time (if applicable)' : 'الساعة المتاحة (إن وُجدت)'}
+                        </label>
+                        {hideHoursForModal ? (
+                          <div className="w-full bg-slate-900/70 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-cyan-300 font-semibold flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <span>
+                              {isEn ? 'By Date (No hourly slot)' : 'حجز بالموعد (بدون تحديد ساعة)'}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="relative">
+                            <Clock
+                              className={`w-3.5 h-3.5 text-slate-500 absolute ${
+                                isEn ? 'left-2.5' : 'right-2.5'
+                              } top-2.5 pointer-events-none`}
+                            />
+                            <select
+                              value={selectedSlot}
+                              onChange={(e) => setSelectedSlot(e.target.value)}
+                              className={`w-full bg-slate-900 border border-slate-700 rounded-lg ${
+                                isEn ? 'pl-8 pr-2' : 'pr-8 pl-2'
+                              } py-1.5 text-xs text-white`}
+                            >
+                              {availableHoursForSched
+                                ? availableHoursForSched.map((hr) => (
+                                    <option key={hr} value={hr}>
+                                      {hr}
+                                    </option>
+                                  ))
+                                : (selectedItem.slots?.length
+                                    ? selectedItem.slots
+                                    : [
+                                        {
+                                          id: 's1',
+                                          timeLabel: '09:00 ص',
+                                          availableCount: 10,
+                                          maxCapacity: 10,
+                                          bookedCount: 0,
+                                          operatingDays: []
+                                        }
+                                      ]
+                                  ).map((s) => {
+                                    const sStats = computeRemainingSeatsForItem(
+                                      selectedItem,
+                                      tripDate,
+                                      s,
+                                      s.timeLabel
+                                    );
+                                    return (
+                                      <option key={s.id} value={s.timeLabel}>
+                                        {s.timeLabel} ·{' '}
+                                        {sStats.blocked
+                                          ? isEn
+                                            ? 'Maintenance'
+                                            : 'صيانة'
+                                          : !sStats.opOk
+                                            ? isEn
+                                              ? 'Closed day'
+                                              : 'غير متاح بهذا اليوم'
+                                            : `${sStats.remaining} ${isEn ? 'left' : 'متاح'}`}
+                                      </option>
+                                    );
+                                  })}
+                            </select>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] text-slate-400 mb-1">
-                      {isEn ? 'Available Slot' : 'الموعد المتاح'}
-                    </label>
-                    <div className="relative">
-                      <Clock
-                        className={`w-3.5 h-3.5 text-slate-500 absolute ${
-                          isEn ? 'left-2.5' : 'right-2.5'
-                        } top-2.5 pointer-events-none`}
-                      />
-                      <select
-                        value={selectedSlot}
-                        onChange={(e) => setSelectedSlot(e.target.value)}
-                        className={`w-full bg-slate-900 border border-slate-700 rounded-lg ${
-                          isEn ? 'pl-8 pr-2' : 'pr-8 pl-2'
-                        } py-1.5 text-xs text-white`}
-                      >
-                        {(selectedItem.slots?.length
-                          ? selectedItem.slots
-                          : [{ id: 's1', timeLabel: '09:00 ص', availableCount: 10, maxCapacity: 10, bookedCount: 0, operatingDays: [] }]
-                        ).map((s) => {
-                          const sStats = computeRemainingSeatsForItem(
-                            selectedItem,
-                            tripDate,
-                            s,
-                            s.timeLabel
-                          );
-                          return (
-                            <option key={s.id} value={s.timeLabel}>
-                              {s.timeLabel} ·{' '}
-                              {sStats.blocked
-                                ? isEn
-                                  ? 'Maintenance'
-                                  : 'صيانة'
-                                : !sStats.opOk
-                                  ? isEn
-                                    ? 'Closed day'
-                                    : 'غير متاح بهذا اليوم'
-                                  : `${sStats.remaining} ${isEn ? 'left' : 'متاح'}`}
-                            </option>
-                          );
-                        })}
-                      </select>
-                    </div>
-                  </div>
-                </div>
+                  );
+                })()}
 
                 {/* Automatic Locked Pricing Tier by Registered Nationality */}
                 <div className="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-xs flex items-center justify-between gap-2">
@@ -4352,42 +5074,93 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
                   </span>
                 </div>
 
-                {/* Guests Counters with Hard Capacity Ceiling */}
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    {
-                      label: isEn ? 'Adults' : 'بالغين',
-                      val: adults,
-                      set: setAdults,
-                      min: Math.max(1, bookingMode === 'private_group' ? 1 : selectedItem.minPax || 1),
-                      canInc:
-                        bookingMode === 'private_group'
-                          ? totalPayingGuests < 20
-                          : totalPayingGuests < slotAvailability.remainingSeats
-                    },
-                    {
-                      label: isEn ? 'Children' : 'أطفال',
-                      val: childrenCount,
-                      set: setChildrenCount,
-                      min: 0,
-                      canInc:
-                        bookingMode === 'private_group'
-                          ? totalPayingGuests < 20
-                          : totalPayingGuests < slotAvailability.remainingSeats
-                    },
-                    {
-                      label: isEn ? 'Infants' : 'رضّع',
-                      val: infantsCount,
-                      set: setInfantsCount,
-                      min: 0,
-                      canInc: infantsCount < 4
-                    }
-                  ].map((g) => (
+                {/* Clickable scheduled dates & periods formatted as dd-mm-yyyy */}
+                {selectedItem.bookingAvailabilitySlots && selectedItem.bookingAvailabilitySlots.length > 0 && (
+                  <div className="bg-cyan-950/30 border border-cyan-800/40 rounded-lg px-3 py-2 text-[11px] text-cyan-200 space-y-1">
+                    <div className="font-semibold">
+                      {isEn ? 'Available Scheduled Dates (Click to pick):' : 'المواعيد المتاحة المحددة (اضغط للاختيار):'}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {selectedItem.bookingAvailabilitySlots.map((av) => {
+                        const k = getBookingAvailabilityEntryKey(av);
+                        const showHours = av.showTimeToClient !== false && av.timeSlots.length > 0;
+                        const isPicked = selectedScheduleKey
+                          ? selectedScheduleKey === k
+                          : tripDate === av.date;
+                        return (
+                          <button
+                            key={k}
+                            type="button"
+                            onClick={() => {
+                              setSelectedScheduleKey(k);
+                              setTripDate(av.date);
+                              if (av.showTimeToClient === false) {
+                                setSelectedSlot('طوال اليوم');
+                              } else if (av.timeSlots.length > 0) {
+                                setSelectedSlot(av.timeSlots[0]);
+                              }
+                            }}
+                            className={`px-2 py-1 rounded border font-mono text-[10px] transition-colors cursor-pointer ${
+                              isPicked
+                                ? 'bg-cyan-600 text-white border-cyan-400'
+                                : 'bg-slate-900 text-slate-300 border-slate-700 hover:border-cyan-500'
+                            }`}
+                          >
+                            {showHours
+                              ? `${formatAvailabilitySlotDisplay(av, isEn)} (${av.timeSlots.join('، ')})`
+                              : formatAvailabilitySlotDisplay(av, isEn)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Guests Counters with Hard Capacity Ceiling & Dynamic Per-Activity Age Ranges */}
+                {(() => {
+                  const modalAges = resolveActivityAgeTiers(selectedItem);
+                  return (
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        {
+                          label: isEn
+                            ? `Adult · Base (${modalAges.adultAge})`
+                            : `الفرد الأساسي (${modalAges.adultAge})`,
+                          val: adults,
+                          set: setAdults,
+                          min: Math.max(1, bookingMode === 'private_group' ? 1 : selectedItem.minPax || 1),
+                          canInc:
+                            bookingMode === 'private_group'
+                              ? totalPayingGuests < 20
+                              : totalPayingGuests < slotAvailability.remainingSeats
+                        },
+                        {
+                          label: isEn
+                            ? `Child (${modalAges.childAge})`
+                            : `الطفل (${modalAges.childAge})`,
+                          val: childrenCount,
+                          set: setChildrenCount,
+                          min: 0,
+                          canInc:
+                            bookingMode === 'private_group'
+                              ? totalPayingGuests < 20
+                              : totalPayingGuests < slotAvailability.remainingSeats
+                        },
+                        {
+                          label: isEn
+                            ? `Infant (${modalAges.infantAge})`
+                            : `الرضيع (${modalAges.infantAge})`,
+                          val: infantsCount,
+                          set: setInfantsCount,
+                          min: 0,
+                          canInc: infantsCount < 4
+                        }
+                      ].map((g) => (
                     <div
                       key={g.label}
                       className="bg-slate-900 border border-slate-800 rounded-lg p-2 text-center"
                     >
-                      <span className="block text-[10px] text-slate-400 mb-1">{g.label}</span>
+                      <span className="block text-[10px] text-slate-300 mb-1 leading-tight">{g.label}</span>
                       <div className="flex items-center justify-center gap-2">
                         <button
                           type="button"
@@ -4410,7 +5183,9 @@ export const CustomerStorefrontView: React.FC<CustomerStorefrontViewProps> = ({
                       </div>
                     </div>
                   ))}
-                </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Paid Optional Add-ons */}
                 {selectedItem.inclusions?.paidAddons &&

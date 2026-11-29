@@ -15,6 +15,7 @@ import {
   type BilateralLedgerSourceType,
   type PersonProfile,
   type PersonProfileRole,
+  type PersonSubscriptionStatus,
   normalizePhoneNumber
 } from '../types/personProfile';
 import {
@@ -48,6 +49,8 @@ export interface CreateOrUpdateProfileInput {
   tier?: string;
   roles: PersonProfileRole[];
   notes?: string;
+  linkedUserId?: string;
+  subscriptionStatus?: PersonSubscriptionStatus;
 }
 
 export interface PhoneSignupClaimInput {
@@ -397,20 +400,25 @@ export function usePersonProfilesStore(params: {
       email: input.email?.trim(),
       tier: input.tier?.trim() || 'شريك / مورد مسجل',
       roles: input.roles.length > 0 ? input.roles : ['activity_owner'],
-      subscriptionStatus: matchedUser ? 'claim_requested' : 'external_pending',
-      addedByUserId: currentUser.id,
-      addedByUserName: currentUser.name,
-      addedByCompanyName: currentUser.companyName,
-      pendingClaim: matchedUser
-        ? {
-            requestedUserId: matchedUser.id,
-            requestedUserName: matchedUser.name,
-            requestedCompany: matchedUser.companyName,
-            requestedPhone: matchedUser.phone,
-            requestedAt: new Date().toISOString(),
-            message: `تم رصد تطابق رقم الهاتف (${input.phone}) مع المشترك «${matchedUser.name}» بالمنصة.`
-          }
-        : undefined,
+      subscriptionStatus:
+        input.subscriptionStatus || (matchedUser ? 'claim_requested' : 'external_pending'),
+      linkedUserId: input.linkedUserId,
+      addedByUserId: input.linkedUserId || currentUser.id,
+      addedByUserName: input.linkedUserId ? input.name.trim() : currentUser.name,
+      addedByCompanyName: input.linkedUserId
+        ? input.companyName.trim() || 'حساب مشترك مسجل'
+        : currentUser.companyName,
+      pendingClaim:
+        !input.linkedUserId && matchedUser
+          ? {
+              requestedUserId: matchedUser.id,
+              requestedUserName: matchedUser.name,
+              requestedCompany: matchedUser.companyName,
+              requestedPhone: matchedUser.phone,
+              requestedAt: new Date().toISOString(),
+              message: `تم رصد تطابق رقم الهاتف (${input.phone}) مع المشترك «${matchedUser.name}» بالمنصة.`
+            }
+          : undefined,
       notes: input.notes?.trim(),
       createdAt: todayIso,
       updatedAt: todayIso
@@ -980,10 +988,11 @@ export function usePersonProfilesStore(params: {
   const syncOperationalCostItemsToLedger = async (input: {
     entityId: string;
     entityName: string;
+    date?: string;
     computedItems: Array<{ item: OperationalCostLineItem; impactEGP: number }>;
   }): Promise<number> => {
     const nowIso = new Date().toISOString();
-    const todayIso = nowIso.split('T')[0];
+    const todayIso = input.date?.trim().slice(0, 10) || nowIso.split('T')[0];
     let syncedCount = 0;
 
     let nextLedger = [...bilateralLedger];
@@ -1025,7 +1034,7 @@ export function usePersonProfilesStore(params: {
         amountEGP: Math.round(impactEGP),
         currency: item.currency,
         originalAmount: item.unitAmount * (item.quantity || 1),
-        date: existing?.date || todayIso,
+        date: input.date?.trim().slice(0, 10) || existing?.date || todayIso,
         notes: item.title || item.notes || 'مستحق تشغيلي محول من التكلفة التشغيلية',
         recordedByUserId: currentUser.id,
         recordedByUserName: currentUser.name,
@@ -1168,6 +1177,7 @@ export function usePersonProfilesStore(params: {
       const existing = nextLedger.find(
         (e) => e.sourceType === 'booking_payout' && e.sourceId === sourceId
       );
+      if (!existing && payout.status === 'pending_collection') continue;
 
       const entry: BilateralLedgerEntry = {
         id:

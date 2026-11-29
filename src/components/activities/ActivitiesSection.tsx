@@ -22,7 +22,11 @@ import type { LogisticsVehicle } from '../../types/logistics';
 import type { MasterAddonItem } from '../../types/addon';
 import type { NavigationItemKey } from '../layout/Sidebar';
 import type { PlatformPricingSettings } from '../pricing/PricingToolManager';
-import type { ActivityCostProfile, OperationalCostLineItem } from '../../types/operationalCost';
+import type {
+  ActivityCostProfile,
+  CostEntityType,
+  OperationalCostLineItem
+} from '../../types/operationalCost';
 import type { PersonProfile } from '../../types/personProfile';
 import { ActivityCreationHub } from './ActivityCreationHub';
 import { ActivityEditor, CategoryNode } from './ActivityEditor';
@@ -123,6 +127,7 @@ interface ActivitiesSectionProps {
     entityName: string;
     computedItems: Array<{ item: OperationalCostLineItem; impactEGP: number }>;
   }) => Promise<number>;
+  onOpenOperationalCosts?: (entityType: CostEntityType, entityId: string) => void;
 }
 
 export const ActivitiesSection: React.FC<ActivitiesSectionProps> = ({
@@ -181,7 +186,8 @@ export const ActivitiesSection: React.FC<ActivitiesSectionProps> = ({
   costProfiles = [],
   personProfiles = [],
   onSaveCostProfile,
-  onSyncCostItemsToLedger
+  onSyncCostItemsToLedger,
+  onOpenOperationalCosts
 }) => {
   return (
     <>
@@ -201,6 +207,7 @@ export const ActivitiesSection: React.FC<ActivitiesSectionProps> = ({
               setIsEditingActivity(false);
               onCancelActivityEdit?.();
             }}
+            onCreateNew={() => onNewActivity()}
             currentUser={currentUser}
             equipments={equipments}
             equipmentTypes={equipmentTypes}
@@ -240,6 +247,7 @@ export const ActivitiesSection: React.FC<ActivitiesSectionProps> = ({
             platformPricingSettings={platformPricingSettings}
             onSaveCostProfile={onSaveCostProfile}
             onSyncCostItemsToLedger={onSyncCostItemsToLedger}
+            onOpenOperationalCosts={onOpenOperationalCosts}
           />
         ) : (
           <ActivityCreationHub
@@ -297,6 +305,7 @@ export const ActivitiesSection: React.FC<ActivitiesSectionProps> = ({
           compareIds={selectedCompareIds}
           onToggleCompare={onToggleCompare}
           onClearCompare={onClearCompare}
+          onNavigate={onNavigate}
           onSelectActivity={(act) => {
             const isOwn = activityBelongsToOwner(act, currentUser);
             onPreviewActivity(act, !isOwn);
@@ -324,6 +333,9 @@ export const ActivitiesSection: React.FC<ActivitiesSectionProps> = ({
         <DiscountsManager
           activities={activities}
           onUpdateActivityPricing={onUpdateActivityPricing}
+          onSaveActivity={onSaveActivity}
+          onCancel={() => onNavigate('activity_manage')}
+          onBackToHome={() => onNavigate('dashboard')}
         />
       )}
 

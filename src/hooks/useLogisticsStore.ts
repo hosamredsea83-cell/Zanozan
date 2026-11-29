@@ -9,6 +9,7 @@ import {
 import type { LogAuditEventInput } from './useAuditLogStore';
 import { buildCreateAuditTrail, buildUpdateAuditTrail } from './useAuditLogStore';
 import { fetchDomainStore, saveDomainStore } from '../services/serverStoreSync';
+import { buildMergedJsonTranslationsOnSave } from '../utils/i18nJson';
 
 const LOGISTICS_VEHICLES_STORAGE_KEY = 'zanoza_logistics_vehicles_v1';
 
@@ -72,6 +73,19 @@ export function useLogisticsStore(
       ...audit
     };
     setLogisticsVehicles((prev) => [stamped, ...prev]);
+    void buildMergedJsonTranslationsOnSave({
+      name: stamped.name,
+      description: stamped.notes,
+      translations: stamped.translations
+    }).then((merged) => {
+      setLogisticsVehicles((prev) =>
+        prev.map((v) =>
+          v.id === stamped.id
+            ? { ...v, translations: merged as LogisticsVehicle['translations'] }
+            : v
+        )
+      );
+    });
     onAuditLog?.({
       actor: currentUser,
       action: 'create',
@@ -93,6 +107,19 @@ export function useLogisticsStore(
     setLogisticsVehicles((prev) =>
       prev.map((v) => (v.id === stamped.id ? stamped : v))
     );
+    void buildMergedJsonTranslationsOnSave({
+      name: stamped.name,
+      description: stamped.notes,
+      translations: stamped.translations
+    }).then((merged) => {
+      setLogisticsVehicles((prev) =>
+        prev.map((v) =>
+          v.id === stamped.id
+            ? { ...v, translations: merged as LogisticsVehicle['translations'] }
+            : v
+        )
+      );
+    });
     onAuditLog?.({
       actor: currentUser,
       action: 'update',

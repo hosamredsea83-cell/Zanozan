@@ -1,6 +1,11 @@
 import React, { useState, useMemo } from 'react';
 import { Activity } from '../../types/activity';
-import { EquipmentItem, EquipmentStatus, EquipmentTypeDefinition } from '../../types/equipment';
+import {
+  EquipmentItem,
+  EquipmentStatus,
+  EquipmentTypeDefinition,
+  isExternalEquipmentForOwner
+} from '../../types/equipment';
 import { Wrench, Search, Check, Eye, EyeOff, PlusCircle, Link2, CheckCircle2 } from 'lucide-react';
 import {
   ACTIVITY_TERMINOLOGY,
@@ -279,6 +284,22 @@ export const ActivityEquipmentSelector: React.FC<ActivityEquipmentSelectorProps>
                     <span className="text-slate-300 font-semibold">{typeDef?.name || 'معدة'}</span>
                     <span aria-hidden="true" className="text-slate-600">·</span>
                     <span className={`font-semibold ${st.color}`}>{st.label}</span>
+                  </div>
+
+                  <div className="text-[10px] flex flex-wrap items-center gap-1.5">
+                    {!isExternalEquipmentForOwner(eq, formData.owner?.id) ? (
+                      <span className="text-emerald-400 font-semibold">
+                        مملوكة لصاحب النشاط · 0 مصاريف
+                      </span>
+                    ) : (
+                      <span className="text-amber-300 font-semibold">
+                        معدة خارجية ({eq.partnerName || eq.ownerName})
+                        {eq.externalFeeTier &&
+                        (eq.externalFeeTier.adultEGP > 0 || eq.externalFeeTier.adultEUR > 0)
+                          ? ` · مصري ${eq.externalFeeTier.adultEGP}/${eq.externalFeeTier.childEGP}/${eq.externalFeeTier.infantEGP} ج.م · أجنبي €${eq.externalFeeTier.adultEUR}/${eq.externalFeeTier.childEUR}/${eq.externalFeeTier.infantEUR}`
+                          : ' · تحتاج تحديد رسوم التشغيل'}
+                      </span>
+                    )}
                   </div>
 
                   <div className="text-[10px] text-slate-400 flex items-center gap-1.5">

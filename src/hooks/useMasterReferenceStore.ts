@@ -3,6 +3,10 @@ import type { AppUser } from '../types/auth';
 import type {
   AssetCatalogScope,
   CityRecord,
+  CostCatalogBaseCategory,
+  CostCatalogCategoryOption,
+  CostCatalogRefItem,
+  CostCatalogRefScope,
   CountryRecord,
   EquipmentUnitKindItem,
   InclusionCatalogItem,
@@ -15,6 +19,8 @@ import type {
 } from '../types/masterReference';
 import {
   loadCitiesRefFromDb,
+  loadCostCatalogCategoriesFromDb,
+  loadCostCatalogRefFromDb,
   loadCountriesRefFromDb,
   loadEquipmentUnitKindsFromDb,
   loadInclusionsCatalogFromDb,
@@ -25,12 +31,16 @@ import {
   resetAndReseedInclusionsCatalogDb,
   resetAndReseedSpecGroupsDb,
   resetCitiesRefDb,
+  resetCostCatalogCategoriesDb,
+  resetCostCatalogRefDb,
   resetCountriesRefDb,
   resetEquipmentUnitKindsDb,
   resetManufacturerModelsDb,
   resetManufacturersDb,
   resetMeetingPointsRefDb,
   saveCitiesRefToDb,
+  saveCostCatalogCategoriesToDb,
+  saveCostCatalogRefToDb,
   saveCountriesRefToDb,
   saveEquipmentUnitKindsToDb,
   saveInclusionsCatalogToDb,
@@ -83,6 +93,8 @@ export function useMasterReferenceStore(
   const [countriesRef, setCountriesRef] = useState<CountryRecord[]>([]);
   const [citiesRef, setCitiesRef] = useState<CityRecord[]>([]);
   const [meetingPointsRef, setMeetingPointsRef] = useState<MeetingPointRecord[]>([]);
+  const [costCatalogRef, setCostCatalogRef] = useState<CostCatalogRefItem[]>([]);
+  const [costCatalogCategories, setCostCatalogCategories] = useState<CostCatalogCategoryOption[]>([]);
   const [hasLoadedMasterRef, setHasLoadedMasterRef] = useState(false);
 
   useEffect(() => {
@@ -95,9 +107,11 @@ export function useMasterReferenceStore(
       loadManufacturerModelsFromDb(),
       loadCountriesRefFromDb(),
       loadCitiesRefFromDb(),
-      loadMeetingPointsRefFromDb()
+      loadMeetingPointsRefFromDb(),
+      loadCostCatalogRefFromDb(),
+      loadCostCatalogCategoriesFromDb()
     ])
-      .then(([groups, inclusions, unitKinds, mfgs, mdls, cnts, cts, mps]) => {
+      .then(([groups, inclusions, unitKinds, mfgs, mdls, cnts, cts, mps, costCats, costCatOpts]) => {
         if (!active) return;
         setSpecGroups(groups);
         setInclusionsCatalog(inclusions);
@@ -107,6 +121,8 @@ export function useMasterReferenceStore(
         setCountriesRef(cnts);
         setCitiesRef(cts);
         setMeetingPointsRef(mps);
+        setCostCatalogRef(costCats);
+        setCostCatalogCategories(costCatOpts);
         setHasLoadedMasterRef(true);
       })
       .catch((err) => {
@@ -157,6 +173,16 @@ export function useMasterReferenceStore(
     if (!hasLoadedMasterRef) return;
     void saveMeetingPointsRefToDb(meetingPointsRef);
   }, [meetingPointsRef, hasLoadedMasterRef]);
+
+  useEffect(() => {
+    if (!hasLoadedMasterRef) return;
+    void saveCostCatalogRefToDb(costCatalogRef);
+  }, [costCatalogRef, hasLoadedMasterRef]);
+
+  useEffect(() => {
+    if (!hasLoadedMasterRef) return;
+    void saveCostCatalogCategoriesToDb(costCatalogCategories);
+  }, [costCatalogCategories, hasLoadedMasterRef]);
 
   const createSpecGroup = (input: {
     name: string;
@@ -747,17 +773,134 @@ export function useMasterReferenceStore(
     setMeetingPointsRef((prev) => prev.filter((mp) => mp.id !== id));
   };
 
+  // ============================================================================
+  // Operational Cost Reference Items & Partner Types (بنود صاحب النشاط وأنواع الشركاء)
+  // ============================================================================
+  const createCostCatalogCategory = (input: {
+    scope: CostCatalogRefScope;
+    label: string;
+    baseCategory?: CostCatalogBaseCategory;
+  }): CostCatalogCategoryOption => {
+    const trimmed = input.label.trim();
+    const existing = costCatalogCategories.find(
+      (opt) => opt.scope === input.scope && opt.label.trim().toLowerCase() === trimmed.toLowerCase()
+    );
+    if (existing) return existing;
+
+    const nowIso = new Date().toISOString();
+    const audit = buildCreateAuditTrail(currentUser);
+    const created: CostCatalogCategoryOption = {
+      id: `ccat-${input.scope === 'internal' ? 'int' : 'ext'}-${Date.now().toString(36)}`,
+      scope: input.scope,
+      baseCategory:
+        input.baseCategory ?? (input.scope === 'internal' ? 'other' : 'external_crew'),
+      label: trimmed,
+      isBuiltIn: false,
+      isActive: true,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      ...audit
+    };
+    setCostCatalogCategories((prev) => [...prev, created]);
+    onAuditLog({
+      actor: currentUser,
+      action: 'create',
+      domain: 'finance',
+      entityId: created.id,
+      entityName: created.label,
+      summary: `أضاف ${currentUser.name} تصنيفاً جديداً في قائمة ${
+        created.scope === 'internal' ? 'بنود صاحب النشاط' : 'أنواع الشركاء'
+      }: «${created.label}»`
+    });
+    return created;
+  };
+
+  const createCostCatalogRef = (input: {
+    scope: CostCatalogRefScope;
+    baseCategory: CostCatalogBaseCategory;
+    categoryOptionId?: string;
+    categoryLabel?: string;
+    name: string;
+    description?: string;
+  }): CostCatalogRefItem => {
+    const trimmed = input.name.trim();
+    const existing = costCatalogRef.find(
+      (c) => c.scope === input.scope && c.name.trim().toLowerCase() === trimmed.toLowerCase()
+    );
+    if (existing) return existing;
+
+    const nowIso = new Date().toISOString();
+    const audit = buildCreateAuditTrail(currentUser);
+    const created: CostCatalogRefItem = {
+      id: `cc-${input.scope === 'internal' ? 'int' : 'ext'}-${Date.now().toString(36)}`,
+      scope: input.scope,
+      baseCategory: input.baseCategory,
+      categoryOptionId: input.categoryOptionId,
+      categoryLabel: input.categoryLabel,
+      name: trimmed,
+      description: input.description?.trim() || '',
+      isActive: true,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      ...audit
+    };
+    setCostCatalogRef((prev) => [...prev, created]);
+    onAuditLog({
+      actor: currentUser,
+      action: 'create',
+      domain: 'finance',
+      entityId: created.id,
+      entityName: created.name,
+      summary: `أضاف ${currentUser.name} ${
+        created.scope === 'internal' ? 'بند تكلفة صاحب نشاط' : 'نوع شريك خارجي'
+      } «${created.name}» إلى المرجع الموحد`
+    });
+    return created;
+  };
+
+  const updateCostCatalogRef = (id: string, patch: Partial<CostCatalogRefItem>) => {
+    const existing = costCatalogRef.find((c) => c.id === id);
+    if (!existing) return;
+    const audit = buildUpdateAuditTrail(currentUser, existing);
+    const updated: CostCatalogRefItem = {
+      ...existing,
+      ...patch,
+      id: existing.id,
+      updatedAt: new Date().toISOString(),
+      ...audit
+    };
+    setCostCatalogRef((prev) => prev.map((c) => (c.id === id ? updated : c)));
+  };
+
+  const deleteCostCatalogRef = (id: string) => {
+    const target = costCatalogRef.find((c) => c.id === id);
+    setCostCatalogRef((prev) => prev.filter((c) => c.id !== id));
+    if (target) {
+      onAuditLog({
+        actor: currentUser,
+        action: 'delete',
+        domain: 'finance',
+        entityId: target.id,
+        entityName: target.name,
+        summary: `حذف ${currentUser.name} بند «${target.name}» من مرجع التكاليف والشركاء`
+      });
+    }
+  };
+
   const resetGroupsAndInclusionsCatalogs = async () => {
-    const [groups, inclusions, unitKinds, mfgs, mdls, cnts, cts, mps] = await Promise.all([
-      resetAndReseedSpecGroupsDb(),
-      resetAndReseedInclusionsCatalogDb(),
-      resetEquipmentUnitKindsDb(),
-      resetManufacturersDb(),
-      resetManufacturerModelsDb(),
-      resetCountriesRefDb(),
-      resetCitiesRefDb(),
-      resetMeetingPointsRefDb()
-    ]);
+    const [groups, inclusions, unitKinds, mfgs, mdls, cnts, cts, mps, costCats, costCatOpts] =
+      await Promise.all([
+        resetAndReseedSpecGroupsDb(),
+        resetAndReseedInclusionsCatalogDb(),
+        resetEquipmentUnitKindsDb(),
+        resetManufacturersDb(),
+        resetManufacturerModelsDb(),
+        resetCountriesRefDb(),
+        resetCitiesRefDb(),
+        resetMeetingPointsRefDb(),
+        resetCostCatalogRefDb(),
+        resetCostCatalogCategoriesDb()
+      ]);
     setSpecGroups(groups);
     setInclusionsCatalog(inclusions);
     setEquipmentUnitKinds(unitKinds);
@@ -766,6 +909,8 @@ export function useMasterReferenceStore(
     setCountriesRef(cnts);
     setCitiesRef(cts);
     setMeetingPointsRef(mps);
+    setCostCatalogRef(costCats);
+    setCostCatalogCategories(costCatOpts);
     onAuditLog({
       actor: currentUser,
       action: 'update',
@@ -787,6 +932,8 @@ export function useMasterReferenceStore(
     countriesRef,
     citiesRef,
     meetingPointsRef,
+    costCatalogRef,
+    costCatalogCategories,
     hasLoadedMasterRef,
     createSpecGroup,
     updateSpecGroup,
@@ -812,6 +959,10 @@ export function useMasterReferenceStore(
     createMeetingPointRef,
     updateMeetingPointRef,
     deleteMeetingPointRef,
+    createCostCatalogCategory,
+    createCostCatalogRef,
+    updateCostCatalogRef,
+    deleteCostCatalogRef,
     resetGroupsAndInclusionsCatalogs
   };
 }

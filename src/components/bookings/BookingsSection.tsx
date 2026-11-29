@@ -16,6 +16,7 @@ import type { NavigationItemKey } from '../layout/Sidebar';
 import type { BookingRequest } from '../trips/BookingQueueModal';
 import { BookingsManagerView, TripBooking } from './BookingsManagerView';
 import { InTripRequestsView } from './InTripRequestsView';
+import { BookingAvailabilityManager } from './BookingAvailabilityManager';
 
 interface BookingsSectionProps {
   currentNavKey: NavigationItemKey;
@@ -53,7 +54,19 @@ interface BookingsSectionProps {
     name: string;
     phone: string;
     nationality: string;
+    preferredLanguage?: string;
   }) => void;
+  onSaveActivity?: (act: Activity) => Promise<Activity> | void;
+  onSaveTrip?: (trip: TripRecord) => Promise<TripRecord> | void;
+  registeredCustomers?: Array<{
+    id: string;
+    name: string;
+    phone: string;
+    nationality?: string;
+    preferredLanguage?: string;
+    label?: string;
+  }>;
+  onNavigateToAddCustomer?: () => void;
 }
 
 export const BookingsSection: React.FC<BookingsSectionProps> = ({
@@ -82,14 +95,30 @@ export const BookingsSection: React.FC<BookingsSectionProps> = ({
   partnerOptions = [],
   currentUser,
   onAuditLog,
-  onRegisterCompanyCustomer
+  onRegisterCompanyCustomer,
+  onSaveActivity,
+  onSaveTrip,
+  registeredCustomers = [],
+  onNavigateToAddCustomer
 }) => {
   if (
+    currentNavKey !== 'booking_availability' &&
     currentNavKey !== 'bookings_activities' &&
     currentNavKey !== 'bookings_trips' &&
     currentNavKey !== 'bookings_in_trip_requests'
   ) {
     return null;
+  }
+
+  if (currentNavKey === 'booking_availability') {
+    return (
+      <BookingAvailabilityManager
+        activities={activities}
+        trips={trips}
+        onSaveActivity={async (a) => (onSaveActivity ? (await onSaveActivity(a)) || a : a)}
+        onSaveTrip={async (t) => (onSaveTrip ? (await onSaveTrip(t)) || t : t)}
+      />
+    );
   }
 
   const syncLinkedBookingWithRequests = (
@@ -260,6 +289,8 @@ export const BookingsSection: React.FC<BookingsSectionProps> = ({
       maintenanceBlocks={maintenanceBlocks}
       activityBookings={activityBookings}
       onRegisterCompanyCustomer={onRegisterCompanyCustomer}
+      registeredCustomers={registeredCustomers}
+      onNavigateToAddCustomer={onNavigateToAddCustomer}
       onApproveActivityBooking={onApproveBooking}
       onCompleteActivityBooking={onCompleteActivityBooking}
       onRejectActivityBooking={onRejectBooking}

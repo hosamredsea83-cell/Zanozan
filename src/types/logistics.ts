@@ -50,6 +50,12 @@ export interface LogisticsVehicle {
   hasAC: boolean;
   hasGPS: boolean;
   notes: string;
+  translations?: Record<string, { name?: string; description?: string }> & {
+    en?: {
+      name?: string;
+      description?: string;
+    };
+  };
   media: LogisticsMediaItem[];
   createdAt: string;
   updatedAt: string;

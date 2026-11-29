@@ -1,6 +1,10 @@
 import type { Activity } from '../types/activity';
 import type { AppUser } from '../types/auth';
-import type { EquipmentItem } from '../types/equipment';
+import {
+  computeExternalEquipmentFee,
+  isExternalEquipmentForOwner,
+  type EquipmentItem
+} from '../types/equipment';
 import type {
   BookingFinancialAllocation,
   BookingPartnerPayoutItem,
@@ -17,7 +21,7 @@ import type { PersonProfile } from '../types/personProfile';
 import type { PlatformPricingSettings } from '../components/pricing/PricingToolManager';
 import type { BookingRequest } from '../components/trips/BookingQueueModal';
 import type { TripBooking } from '../components/bookings/BookingsManagerView';
-import { calculateCustomerFeeAndTax } from './bookingPricing';
+import { extractFeeAndTaxFromCustomerTotal } from './bookingPricing';
 
 function mapUserRoleToWalletRole(user: AppUser): FinancialPartyRole {
   const rk = user.roleKey;
@@ -203,7 +207,6 @@ export function computeBookingPartnerAllocations(params: {
     booking.status === 'cancelled';
 
   if (isCancelledOrRejected) {
-    // Refunded or forfeited portion handled via retained revenue if partial/no refund
     const refEGP = isEgp ? booking.refundAmountEGP || 0 : (booking.refundAmountEUR || 0) * rate;
     const paidBaseEGP =
       booking.paymentStatus === 'pending'
@@ -230,8 +233,8 @@ export function computeBookingPartnerAllocations(params: {
   const paidNowEGP = roundMoney(grossTotalEGP * effectiveRatio);
   const paidNowEUR = roundMoney(grossTotalEUR * effectiveRatio);
 
-  // Platform Fee + VAT using central pricing calculator
-  const feeBreakdown = calculateCustomerFeeAndTax(
+  // Extract customer-added platform fee + VAT without cutting into owner's base price
+  const feeBreakdown = extractFeeAndTaxFromCustomerTotal(
     isEgp ? paidNowEGP : paidNowEUR,
     platformPricingSettings,
     currency
@@ -244,15 +247,39 @@ export function computeBookingPartnerAllocations(params: {
     ? roundMoney(totalFeePlusTaxNative / rate)
     : roundMoney(totalFeePlusTaxNative);
 
+  // Full base revenue before customer-added platform fee + VAT (used for %-based commissions)
+  const fullOrderFeeBreakdown = extractFeeAndTaxFromCustomerTotal(
+    isEgp ? grossTotalEGP : grossTotalEUR,
+    platformPricingSettings,
+    currency
+  );
+  const fullBaseRevenueEGP = isEgp
+    ? roundMoney(fullOrderFeeBreakdown.base)
+    : roundMoney(fullOrderFeeBreakdown.base * rate);
+
   const paxCount = Math.max(
     1,
     (booking.adultsCount || 0) + (booking.childrenCount || 0)
   );
+  const isPrivateBooking =
+    'bookingMode' in booking ? booking.bookingMode === 'private_group' : false;
+  const isDelegateBooking =
+    'delegateUserId' in booking && Boolean(booking.delegateUserId || booking.delegateName);
+  const requiresTransfer =
+    'requiresPickup' in booking
+      ? Boolean(booking.requiresPickup)
+      : Boolean(activity?.logistics?.requiresTransfer);
+  const holdPartnersForFullPayment =
+    !isCancelledOrRejected &&
+    booking.paymentStatus === 'deposit' &&
+    costProfile?.depositSettlementMode === 'on_full_payment';
+
   const ownerUserId = activity?.owner?.id || 'user-ahmed';
   const ownerName = activity?.owner?.name || 'صاحب النشاط';
 
   const payouts: BookingPartnerPayoutItem[] = [];
   const usedRoles = new Set<string>();
+  const allocatedEquipIds = new Set<string>();
 
   if (paidNowEGP > 0) {
     // Platform Wallet Payout
@@ -273,23 +300,68 @@ export function computeBookingPartnerAllocations(params: {
         partnerKey: 'platform',
         partnerRole: 'platform',
         partyUserId: 'platform_treasury',
-        partyName: 'عمولة منصة ZanoZa / Siyahia',
+        partyName: 'عمولة منصة ZanoZa / Siyahia والضريبة',
         walletId: platformWallet?.id || 'wlt-platform',
         amountEGP: platformFeeEGP,
         amountEUR: platformFeeEUR,
-        calculationNote: `رسوم المنصة والضريبة المعتمدة (${feeDesc})`,
+        calculationNote: `رسوم المنصة والضريبة المضافة على العميل (${feeDesc})`,
         status: 'credited'
       });
     }
 
-    // 1. Primary: Cost Profile Partner Items
+    // 1. Primary: Cost Profile External Partner Items (Internal expenses are never credited to external wallets)
     if (costProfile && costProfile.items.length > 0) {
       for (const item of costProfile.items) {
-        if (item.category === 'fuel' || item.category === 'other') continue;
+        if (item.scope === 'internal' || item.category === 'fuel' || item.category === 'other') {
+          continue;
+        }
 
-        const baseImpactEGP = computeLineItemCostEGP(item, paxCount, grossTotalEGP, rate);
-        const scaledEGP = roundMoney(baseImpactEGP * effectiveRatio);
-        if (scaledEGP <= 0) continue;
+        // Strict conditional eligibility checks:
+        if ((item.category === 'reps' || item.delegateBookingOnly) && !isDelegateBooking) {
+          continue; // Direct booking without delegate -> zero delegate commission
+        }
+        if ((item.category === 'transport' || item.requiresPickupOnly) && !requiresTransfer) {
+          continue; // Customer chose self-arrival without pickup -> zero driver transfer cost
+        }
+
+        // Strict external equipment ownership check: owner's own equipment = 0 expense
+        let baseImpactEGP = 0;
+        if (item.pricingRule === 'external_equipment_tiered' && item.tieredRates) {
+          const linkedEq = item.externalEquipmentId
+            ? equipments.find((e) => e.id === item.externalEquipmentId)
+            : undefined;
+          if (linkedEq && !isExternalEquipmentForOwner(linkedEq, ownerUserId)) {
+            continue;
+          }
+          if (item.externalEquipmentId) allocatedEquipIds.add(item.externalEquipmentId);
+          baseImpactEGP = computeLineItemCostEGP(item, paxCount, fullBaseRevenueEGP, rate, {
+            segment: isPrivateBooking
+              ? 'privateGroup'
+              : isEgp
+                ? 'egyptianB2C'
+                : 'foreignerB2C',
+            adultsCount: booking.adultsCount || 0,
+            childrenCount: booking.childrenCount || 0,
+            infantsCount: booking.infantsCount || 0,
+            isPrivate: isPrivateBooking
+          });
+        } else {
+          baseImpactEGP = computeLineItemCostEGP(item, paxCount, fullBaseRevenueEGP, rate, {
+            segment: isPrivateBooking
+              ? 'privateGroup'
+              : isEgp
+                ? 'egyptianB2C'
+                : 'foreignerB2C',
+            adultsCount: booking.adultsCount || 0,
+            childrenCount: booking.childrenCount || 0,
+            infantsCount: booking.infantsCount || 0,
+            isPrivate: isPrivateBooking
+          });
+        }
+
+        const scaledEGP = holdPartnersForFullPayment ? 0 : roundMoney(baseImpactEGP * effectiveRatio);
+        if (!holdPartnersForFullPayment && scaledEGP <= 0) continue;
+        if (holdPartnersForFullPayment && baseImpactEGP <= 0) continue;
 
         const profile = item.assignedProfileId
           ? personProfiles.find((p) => p.id === item.assignedProfileId)
@@ -301,7 +373,11 @@ export function computeBookingPartnerAllocations(params: {
         } else if (item.category === 'reps') {
           partnerRole = 'delegate';
         } else if (item.category === 'crew' || item.category === 'external_crew') {
-          if (profile?.roles.includes('equipment_owner') || profile?.roles.includes('quad_owner')) {
+          if (
+            item.externalEquipmentId ||
+            profile?.roles.includes('equipment_owner') ||
+            profile?.roles.includes('quad_owner')
+          ) {
             partnerRole = 'equipment_owner';
           } else if (
             item.title.includes('معدة') ||
@@ -318,6 +394,10 @@ export function computeBookingPartnerAllocations(params: {
         // Resolve matching user/profile
         let targetUserId = profile?.linkedUserId;
         let targetName = profile?.name || item.title;
+        if (partnerRole === 'delegate' && isDelegateBooking) {
+          targetUserId = ('delegateUserId' in booking ? booking.delegateUserId : undefined) || targetUserId;
+          targetName = ('delegateName' in booking ? booking.delegateName : undefined) || targetName;
+        }
         if (!targetUserId) {
           if (partnerRole === 'driver') {
             const drv = users.find((u) => u.roleKey === 'driver');
@@ -363,16 +443,15 @@ export function computeBookingPartnerAllocations(params: {
           walletId: matchedWallet?.id,
           amountEGP: scaledEGP,
           amountEUR: roundMoney(scaledEGP / rate),
-          calculationNote: `${item.title} (${Math.round(effectiveRatio * 100)}% محصل)`,
-          status: 'credited'
+          calculationNote: holdPartnersForFullPayment
+            ? `${item.title} — معلق لحين التحصيل الكامل (سياسة العربون)`
+            : `${item.title} (${Math.round(effectiveRatio * 100)}% محصل)`,
+          status: holdPartnersForFullPayment ? 'pending_collection' : 'credited'
         });
       }
     }
 
     // 2. Fallback: Driver Transfer Fee if transfer is required & no transport item allocated
-    const requiresTransfer =
-      ('requiresPickup' in booking ? booking.requiresPickup : false) ||
-      Boolean(activity?.logistics?.requiresTransfer);
     if (!usedRoles.has('driver') && requiresTransfer) {
       const assignedRef =
         ('assignedDriverName' in booking ? booking.assignedDriverName : undefined) ||
@@ -396,8 +475,11 @@ export function computeBookingPartnerAllocations(params: {
           : 0) ||
         linkedVeh?.pricePerTripEGP ||
         250;
-      const scaledDriverEGP = roundMoney(Math.min(paidNowEGP * 0.25, feeBaseEGP * effectiveRatio));
-      if (scaledDriverEGP > 0) {
+      const availableBasePoolEGP = Math.max(0, paidNowEGP - platformFeeEGP);
+      const scaledDriverEGP = holdPartnersForFullPayment
+        ? 0
+        : roundMoney(Math.min(availableBasePoolEGP * 0.25, feeBaseEGP * effectiveRatio));
+      if (scaledDriverEGP > 0 || holdPartnersForFullPayment) {
         const driverWallet = findWalletForParty(
           wallets,
           driverUser?.id || 'user-karim-driver',
@@ -415,77 +497,161 @@ export function computeBookingPartnerAllocations(params: {
           walletId: driverWallet?.id,
           amountEGP: scaledDriverEGP,
           amountEUR: roundMoney(scaledDriverEGP / rate),
-          calculationNote: 'بدل توصيل ونقل سياحي تلقائي للحجز',
-          status: 'credited'
+          calculationNote: holdPartnersForFullPayment
+            ? 'بدل توصيل ونقل — معلق لحين التحصيل الكامل'
+            : 'بدل توصيل ونقل سياحي تلقائي للحجز',
+          status: holdPartnersForFullPayment ? 'pending_collection' : 'credited'
         });
       }
     }
 
-    // 3. Fallback: External Equipment Owner Share
-    if (!usedRoles.has('equipment_owner') && activity?.equipmentIds?.length) {
-      const partnerEquip = equipments.find(
+    // 3. Fallback: External Equipment Owner Share (0 for owner-owned, tiered Adult/Child/Infant EGP/EUR for external)
+    if (activity?.equipmentIds?.length) {
+      const externalEquips = equipments.filter(
         (eq) =>
           activity.equipmentIds?.includes(eq.id) &&
-          eq.ownerId &&
-          eq.ownerId !== ownerUserId
+          !allocatedEquipIds.has(eq.id) &&
+          isExternalEquipmentForOwner(eq, ownerUserId)
       );
-      if (partnerEquip) {
-        const equipUser = users.find((u) => u.id === partnerEquip.ownerId);
-        const eqShareEGP = roundMoney(paidNowEGP * 0.15);
-        if (eqShareEGP > 0) {
-          const eqWallet = findWalletForParty(
-            wallets,
-            partnerEquip.ownerId,
-            partnerEquip.personCustody?.personProfileId,
-            partnerEquip.ownerName,
-            'operator'
-          );
-          payouts.push({
-            id: `po-${booking.id}-equip-auto`,
-            partnerKey: 'equipment_owner:auto',
-            partnerRole: 'equipment_owner',
-            partyUserId: partnerEquip.ownerId,
-            partyProfileId: partnerEquip.personCustody?.personProfileId || `prof-${partnerEquip.ownerId}`,
-            partyName: equipUser?.name || partnerEquip.ownerName || 'صاحب المعدة',
-            walletId: eqWallet?.id,
-            amountEGP: eqShareEGP,
-            amountEUR: roundMoney(eqShareEGP / rate),
-            calculationNote: `حصة تشغيل المعدة «${partnerEquip.name}» (15%)`,
-            status: 'credited'
-          });
-        }
+      for (const partnerEquip of externalEquips) {
+        if (usedRoles.has('equipment_owner') && !partnerEquip.externalFeeTier) continue;
+        const tieredNativeFee = computeExternalEquipmentFee({
+          equipment: partnerEquip,
+          activityOwnerId: ownerUserId,
+          audience: isEgp ? 'egyptian' : 'foreigner',
+          adultsCount: booking.adultsCount || 0,
+          childrenCount: booking.childrenCount || 0,
+          infantsCount: booking.infantsCount || 0,
+          isPrivate: isPrivateBooking
+        });
+        const hasConfiguredTier = Boolean(
+          partnerEquip.externalFeeTier &&
+            (partnerEquip.externalFeeTier.adultEGP > 0 ||
+              partnerEquip.externalFeeTier.childEGP > 0 ||
+              partnerEquip.externalFeeTier.infantEGP > 0 ||
+              partnerEquip.externalFeeTier.privateEGP ||
+              partnerEquip.externalFeeTier.adultEUR > 0 ||
+              partnerEquip.externalFeeTier.childEUR > 0 ||
+              partnerEquip.externalFeeTier.infantEUR > 0 ||
+              partnerEquip.externalFeeTier.privateEUR)
+        );
+        const rawShareEGP = hasConfiguredTier
+          ? tieredNativeFee * (isEgp ? 1 : rate) * effectiveRatio
+          : Math.max(0, paidNowEGP - platformFeeEGP) * 0.15;
+        const eqShareEGP = holdPartnersForFullPayment ? 0 : roundMoney(rawShareEGP);
+        if (!holdPartnersForFullPayment && eqShareEGP <= 0) continue;
+
+        const targetEquipUserId =
+          partnerEquip.personCustody?.claimedUserId || partnerEquip.ownerId;
+        const equipUser = users.find((u) => u.id === targetEquipUserId);
+        const eqOwnerName =
+          equipUser?.name ||
+          partnerEquip.partnerName ||
+          partnerEquip.personCustody?.personName ||
+          partnerEquip.ownerName ||
+          'صاحب المعدة';
+        const eqWallet = findWalletForParty(
+          wallets,
+          targetEquipUserId,
+          partnerEquip.personCustody?.personProfileId || partnerEquip.partnerId,
+          eqOwnerName,
+          'operator'
+        );
+        payouts.push({
+          id: `po-${booking.id}-equip-${partnerEquip.id}`,
+          partnerKey: `equipment_owner:${partnerEquip.id}`,
+          partnerRole: 'equipment_owner',
+          partyUserId: targetEquipUserId,
+          partyProfileId:
+            partnerEquip.personCustody?.personProfileId ||
+            partnerEquip.partnerId ||
+            `prof-${targetEquipUserId}`,
+          partyName: eqOwnerName,
+          walletId: eqWallet?.id,
+          amountEGP: eqShareEGP,
+          amountEUR: roundMoney(eqShareEGP / rate),
+          calculationNote: holdPartnersForFullPayment
+            ? `رسوم معدة خارجية «${partnerEquip.name}» — معلق لحين التحصيل الكامل`
+            : hasConfiguredTier
+              ? `رسوم تشغيل المعدة الخارجية «${partnerEquip.name}» (بالغ/طفل/رضيع)`
+              : `حصة تشغيل المعدة «${partnerEquip.name}» (15%)`,
+          status: holdPartnersForFullPayment ? 'pending_collection' : 'credited'
+        });
       }
     }
 
-    // 4. Fallback: Sales Delegate Commission if booking assigned to a delegate
-    if (
-      !usedRoles.has('delegate') &&
-      ('delegateUserId' in booking && (booking.delegateUserId || booking.delegateName))
-    ) {
-      const delUser = users.find(
-        (u) => u.id === booking.delegateUserId || u.roleKey === 'delegate'
-      );
-      const delShareEGP = roundMoney(paidNowEGP * 0.1);
-      if (delShareEGP > 0) {
+    // 4. Fallback: Sales Delegate Commission ONLY if booking came through a delegate
+    if (!usedRoles.has('delegate') && isDelegateBooking) {
+      const delUserId = 'delegateUserId' in booking ? booking.delegateUserId : undefined;
+      const delName = 'delegateName' in booking ? booking.delegateName : undefined;
+      const delUser = users.find((u) => u.id === delUserId || u.roleKey === 'delegate');
+      const availablePool = Math.max(0, paidNowEGP - platformFeeEGP);
+      const delShareEGP = holdPartnersForFullPayment ? 0 : roundMoney(availablePool * 0.1);
+      if (delShareEGP > 0 || holdPartnersForFullPayment) {
         const delWallet = findWalletForParty(
           wallets,
-          delUser?.id || booking.delegateUserId || 'user-youssef-delegate',
+          delUser?.id || delUserId || 'user-youssef-delegate',
           undefined,
-          delUser?.name || booking.delegateName,
+          delUser?.name || delName,
           'delegate'
         );
         payouts.push({
           id: `po-${booking.id}-delegate-auto`,
           partnerKey: 'delegate:auto',
           partnerRole: 'delegate',
-          partyUserId: delUser?.id || booking.delegateUserId || 'user-youssef-delegate',
-          partyProfileId: `prof-${delUser?.id || booking.delegateUserId || 'user-youssef-delegate'}`,
-          partyName: delUser?.name || booking.delegateName || 'يوسف المنصور (مندوب مبيعات)',
+          partyUserId: delUser?.id || delUserId || 'user-youssef-delegate',
+          partyProfileId: `prof-${delUser?.id || delUserId || 'user-youssef-delegate'}`,
+          partyName: delUser?.name || delName || 'يوسف المنصور (مندوب مبيعات)',
           walletId: delWallet?.id,
           amountEGP: delShareEGP,
           amountEUR: roundMoney(delShareEGP / rate),
-          calculationNote: 'عمولة مبيعات وحجز المندوب (10%)',
-          status: 'credited'
+          calculationNote: holdPartnersForFullPayment
+            ? 'عمولة المندوب (10%) — معلقة لحين التحصيل الكامل'
+            : 'عمولة مبيعات وحجز المندوب (10%)',
+          status: holdPartnersForFullPayment ? 'pending_collection' : 'credited'
+        });
+      }
+    }
+
+    // 5. Optional Supplier Costs on Selected Paid Add-ons
+    if (booking.selectedPaidAddons?.length && activity?.inclusions?.paidAddons?.length) {
+      for (const selAddon of booking.selectedPaidAddons) {
+        const qty = Math.max(0, Number(selAddon.quantity) || 0);
+        if (qty <= 0) continue;
+        const catalogAddon = activity.inclusions.paidAddons.find(
+          (a) => a.id === selAddon.id || (selAddon.addonId && a.addonId === selAddon.addonId)
+        );
+        const supplierProfId = selAddon.supplierProfileId || catalogAddon?.supplierProfileId;
+        const supplierName = selAddon.supplierName || catalogAddon?.supplierName;
+        if (!supplierProfId) continue;
+
+        const unitCostNative = isEgp
+          ? Number(selAddon.costEGP ?? catalogAddon?.costEGP ?? 0)
+          : Number(selAddon.costEUR ?? catalogAddon?.costEUR ?? 0);
+        if (unitCostNative <= 0) continue;
+
+        const addonCostEGP = holdPartnersForFullPayment
+          ? 0
+          : roundMoney(unitCostNative * qty * (isEgp ? 1 : rate) * effectiveRatio);
+        if (!holdPartnersForFullPayment && addonCostEGP <= 0) continue;
+
+        const prof = personProfiles.find((p) => p.id === supplierProfId);
+        const targetUid = prof?.linkedUserId;
+        const wallet = findWalletForParty(wallets, targetUid, supplierProfId, supplierName, 'operator');
+        payouts.push({
+          id: `po-${booking.id}-addon-${selAddon.id}`,
+          partnerKey: `addon_supplier:${selAddon.id}`,
+          partnerRole: 'equipment_owner',
+          partyUserId: targetUid,
+          partyProfileId: supplierProfId,
+          partyName: prof?.name || supplierName || selAddon.title,
+          walletId: wallet?.id,
+          amountEGP: addonCostEGP,
+          amountEUR: roundMoney(addonCostEGP / rate),
+          calculationNote: holdPartnersForFullPayment
+            ? `تكلفة إضافة «${selAddon.title}» (${qty}×) — معلق لحين التحصيل الكامل`
+            : `مستحق مورد الإضافة «${selAddon.title}» (${qty}×)`,
+          status: holdPartnersForFullPayment ? 'pending_collection' : 'credited'
         });
       }
     }
@@ -527,7 +693,9 @@ export function computeBookingPartnerAllocations(params: {
       walletId: ownerWallet?.id,
       amountEGP: ownerNetEGP,
       amountEUR: ownerNetEUR,
-      calculationNote: 'صافي عائد مالك النشاط بعد خصم عمولة المنصة وحصص الشركاء',
+      calculationNote: holdPartnersForFullPayment
+        ? 'محصل العربون لصاحب النشاط (حصص الشركاء معلقة لحين التحصيل الكامل)'
+        : 'صافي عائد مالك النشاط على السعر الأساسي بعد خصم حصص الشركاء',
       status: 'credited'
     });
   }
@@ -582,3 +750,4 @@ export function computeBookingPartnerAllocations(params: {
     updatedAt: new Date().toISOString()
   };
 }
+

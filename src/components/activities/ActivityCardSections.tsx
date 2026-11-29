@@ -7,6 +7,12 @@ import {
   type EntityTerminologyConfig
 } from '../reference/creation/entityCreationTerminology';
 import {
+  resolveActivityAgeTiers,
+  buildActivityInclusionsChecklist,
+  extractYouTubeEmbedUrl,
+  extractYouTubeThumbnailUrl
+} from '../../utils/activityDisplayHelpers';
+import {
   MapPin,
   Clock,
   Users,
@@ -165,22 +171,30 @@ export const ActivityCardMediaGallery: React.FC<ActivityCardMediaGalleryProps> =
               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
             />
           ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center bg-slate-950 text-slate-200 p-6 text-center gap-2">
-              <div className="w-12 h-12 rounded-2xl bg-cyan-500/20 border border-cyan-500/40 flex items-center justify-center text-cyan-400">
-                <Play className="w-6 h-6" />
-              </div>
-              <span className="text-xs font-bold text-white">{activeMedia.title || terms.cardMediaDefaultVideoTitle}</span>
-              {activeMedia.youtubeUrl && (
-                <a
-                  href={activeMedia.youtubeUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[11px] px-3 py-1 rounded-lg bg-rose-600/20 text-rose-300 border border-rose-500/30 hover:bg-rose-600/30 transition-colors"
-                >
-                  تشغيل الفيديو الخارجي (YouTube)
-                </a>
-              )}
-            </div>
+            (() => {
+              const ytEmbedUrl = extractYouTubeEmbedUrl(activeMedia.youtubeUrl || activeMedia.url);
+              if (ytEmbedUrl) {
+                return (
+                  <iframe
+                    src={ytEmbedUrl}
+                    title={activeMedia.title || activity.name}
+                    className="w-full h-full border-0"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    allowFullScreen
+                  />
+                );
+              }
+              return (
+                <div className="w-full h-full flex flex-col items-center justify-center bg-slate-950 text-slate-200 p-6 text-center gap-2">
+                  <div className="w-12 h-12 rounded-2xl bg-cyan-500/20 border border-cyan-500/40 flex items-center justify-center text-cyan-400">
+                    <Play className="w-6 h-6" />
+                  </div>
+                  <span className="text-xs font-bold text-white">
+                    {activeMedia.title || terms.cardMediaDefaultVideoTitle}
+                  </span>
+                </div>
+              );
+            })()
           )
         ) : (
           <div className="w-full h-full flex items-center justify-center text-slate-600 bg-slate-950 text-xs">
@@ -188,8 +202,10 @@ export const ActivityCardMediaGallery: React.FC<ActivityCardMediaGalleryProps> =
           </div>
         )}
 
-        {/* Scrim */}
-        <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/20 to-transparent pointer-events-none" />
+        {/* Scrim (only over images so embedded video controls remain clickable) */}
+        {activeMedia?.type === 'image' && (
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/20 to-transparent pointer-events-none" />
+        )}
 
         {/* Top Overlays */}
         {(topLeftOverlay || topRightOverlay) && (
@@ -285,10 +301,27 @@ export const ActivityCardMediaGallery: React.FC<ActivityCardMediaGalleryProps> =
                         className="w-full h-full object-cover group-hover/thumb:scale-105 transition-transform duration-300"
                       />
                     ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center bg-slate-900 text-rose-400 gap-0.5">
-                        <Video className="w-4 h-4" />
-                        <span className="text-[9px] font-bold">فيديو</span>
-                      </div>
+                      (() => {
+                        const ytThumb = extractYouTubeThumbnailUrl(item.youtubeUrl || item.url);
+                        return ytThumb ? (
+                          <div className="w-full h-full relative">
+                            <img
+                              src={ytThumb}
+                              alt={item.title || 'فيديو'}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover opacity-85"
+                            />
+                            <div className="absolute inset-0 flex items-center justify-center bg-slate-950/40">
+                              <Play className="w-5 h-5 text-white fill-current" />
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="w-full h-full flex flex-col items-center justify-center bg-slate-900 text-rose-400 gap-0.5">
+                            <Video className="w-4 h-4" />
+                            <span className="text-[9px] font-bold">فيديو</span>
+                          </div>
+                        );
+                      })()
                     )}
 
                     {/* Cover vs Sub-image tag */}
@@ -432,8 +465,14 @@ export const ActivityCardAllProperties: React.FC<ActivityCardAllPropertiesProps>
 
   const activeLanguages: string[] = ['العربية'];
   if (translations?.en?.name) activeLanguages.push('الإنجليزية');
-  if (translations?.ru?.name) activeLanguages.push('الروسية');
   if (translations?.de?.name) activeLanguages.push('الألمانية');
+  if (translations?.ru?.name) activeLanguages.push('الروسية');
+  if (translations?.fr?.name) activeLanguages.push('الفرنسية');
+  Object.keys(translations || {}).forEach((code) => {
+    if (!['ar', 'en', 'de', 'ru', 'fr'].includes(code) && translations?.[code]?.name) {
+      activeLanguages.push(code.toUpperCase());
+    }
+  });
 
   const enabledChannels = [
     channels?.ownerStorefront && 'واجهة المالك',
@@ -442,24 +481,28 @@ export const ActivityCardAllProperties: React.FC<ActivityCardAllPropertiesProps>
     channels?.b2cCustomers && 'الأفراد B2C'
   ].filter(Boolean) as string[];
 
-  const selectedProps = activity.selectedPricingProperties ?? [];
-  const ageTiersRule = activity.dynamicPricing?.activeRules?.find((r) => r.rule_type === 'age_tiers');
-  const selectedAdult = selectedProps.find((p) => p.category === 'adult');
-  const selectedChild = selectedProps.find((p) => p.category === 'child');
-  const selectedInfant = selectedProps.find((p) => p.category === 'infant');
+  const {
+    adultAge: resolvedAdultAge,
+    childAge: resolvedChildAge,
+    infantAge: resolvedInfantAge,
+    adultProp: selectedAdult,
+    childProp: selectedChild,
+    infantProp: selectedInfant
+  } = resolveActivityAgeTiers(activity);
 
-  const formatAgeYears = (n: number) => (n >= 3 && n <= 10 ? 'سنوات' : 'سنة');
-  const adultLabel = selectedAdult?.displayLabel || 'بالغ';
-  const childLabel =
-    selectedChild?.displayLabel ||
-    (ageTiersRule?.config?.childMaxAge
-      ? `طفل (${ageTiersRule.config.childMinAge ?? 4}–${ageTiersRule.config.childMaxAge} ${formatAgeYears(ageTiersRule.config.childMaxAge)})`
-      : 'طفل');
-  const infantLabel =
-    selectedInfant?.displayLabel ||
-    (ageTiersRule?.config?.infantMaxAge
-      ? `رضيع أقل من ${ageTiersRule.config.infantMaxAge} ${formatAgeYears(ageTiersRule.config.infantMaxAge)}`
-      : 'رضيع');
+  const {
+    includedItems,
+    excludedItems,
+    safetyItems
+  } = buildActivityInclusionsChecklist(activity);
+
+  const highlightsList = (activity.highlights || [])
+    .map((h) => h.trim())
+    .filter((h) => h.length > 0);
+
+  const adultLabel = selectedAdult?.displayLabel || `فرد (${resolvedAdultAge})`;
+  const childLabel = selectedChild?.displayLabel || `طفل (${resolvedChildAge})`;
+  const infantLabel = selectedInfant?.displayLabel || `رضيع (${resolvedInfantAge})`;
   const formatPriceOrFree = (amount: number, suffix = '', prefix = '') =>
     amount === 0 ? 'مجاني' : `${prefix}${amount.toLocaleString()}${suffix}`;
 
@@ -486,6 +529,23 @@ export const ActivityCardAllProperties: React.FC<ActivityCardAllPropertiesProps>
         <p className="text-xs text-slate-300 leading-relaxed whitespace-pre-line">
           {activity.description}
         </p>
+
+        {highlightsList.length > 0 && (
+          <div className="bg-amber-950/20 border border-amber-500/25 rounded-lg p-3 space-y-2">
+            <div className="flex items-center gap-1.5 text-amber-300 font-bold text-xs">
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>أبرز النقاط</span>
+            </div>
+            <ul className="space-y-1.5 text-[11px] text-slate-200">
+              {highlightsList.map((item, idx) => (
+                <li key={`card-hl-${idx}`} className="flex items-start gap-2">
+                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-800/60 text-[11px]">
           <div className="bg-slate-900/70 rounded-lg p-2 border border-slate-800/60">
@@ -614,6 +674,22 @@ export const ActivityCardAllProperties: React.FC<ActivityCardAllPropertiesProps>
                 </button>
               );
             })}
+          </div>
+        </div>
+
+        {/* الفئات العمرية المعتمدة (السن لكل فئة) */}
+        <div className="grid grid-cols-3 gap-2 text-[10px] bg-slate-900/70 border border-slate-800 rounded-lg p-2">
+          <div>
+            <span className="text-slate-400">سن الفرد (البالغ): </span>
+            <span className="text-white font-bold">{resolvedAdultAge}</span>
+          </div>
+          <div>
+            <span className="text-slate-400">سن الطفل: </span>
+            <span className="text-cyan-300 font-bold">{resolvedChildAge}</span>
+          </div>
+          <div>
+            <span className="text-slate-400">سن الرضيع: </span>
+            <span className="text-emerald-300 font-bold">{resolvedInfantAge}</span>
           </div>
         </div>
 
@@ -881,60 +957,63 @@ export const ActivityCardAllProperties: React.FC<ActivityCardAllPropertiesProps>
       </div>
 
       {/* 5. المشمولات وغير المشمولات والإضافات المدفوعة */}
-      <div className="bg-slate-950/60 border border-slate-800/80 rounded-xl p-3 space-y-2.5">
+      <div className="bg-slate-950/60 border border-slate-800/80 rounded-xl p-3 space-y-3">
         <span className="font-bold text-white text-xs flex items-center gap-1.5">
           <Check className="w-3.5 h-3.5 text-emerald-400" />
-          <span>تفاصيل المشمولات والخدمات والإضافات</span>
+          <span>يشمل السعر وغير المشمول</span>
         </span>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-          <div className="bg-slate-900/60 border border-slate-800/60 rounded-lg p-2 space-y-1">
-            <span className="text-emerald-300 font-semibold flex items-center gap-1 text-[10px]">
-              <Utensils className="w-3 h-3" /> الوجبات المشمولة:
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
+          {/* يشمل السعر (قائمة بعلامة صح) */}
+          <div className="bg-emerald-950/15 border border-emerald-900/35 rounded-lg p-2.5 space-y-2">
+            <span className="text-emerald-300 font-bold flex items-center gap-1.5 text-xs">
+              <Check className="w-3.5 h-3.5 text-emerald-400" /> يشمل السعر:
             </span>
-            <p className="text-slate-300">
-              {inclusions.meals.length > 0 ? inclusions.meals.join(' · ') : 'غير متضمن وجبات'}
-            </p>
+            {includedItems.length > 0 ? (
+              <ul className="space-y-1.5 text-slate-200">
+                {includedItems.map((incItem, idx) => (
+                  <li key={`inc-${idx}`} className="flex items-start gap-2">
+                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                    <span>{incItem}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <ul className="space-y-1.5 text-slate-300">
+                <li className="flex items-start gap-2">
+                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>البرنامج الكامل والمعدات الأساسية للنشاط</span>
+                </li>
+              </ul>
+            )}
           </div>
 
-          <div className="bg-slate-900/60 border border-slate-800/60 rounded-lg p-2 space-y-1">
-            <span className="text-cyan-300 font-semibold flex items-center gap-1 text-[10px]">
-              <Coffee className="w-3 h-3" /> المشروبات:
+          {/* غير مشمول في السعر (قائمة بعلامة X) */}
+          <div className="bg-rose-950/20 border border-rose-900/30 rounded-lg p-2.5 space-y-2">
+            <span className="text-rose-300 font-bold flex items-center gap-1.5 text-xs">
+              <X className="w-3.5 h-3.5 text-rose-400" /> غير مشمول في السعر:
             </span>
-            <p className="text-slate-300">
-              {inclusions.drinks.length > 0 ? inclusions.drinks.join(' · ') : 'غير محدد'}
-            </p>
-          </div>
-
-          <div className="bg-slate-900/60 border border-slate-800/60 rounded-lg p-2 space-y-1">
-            <span className="text-amber-300 font-semibold flex items-center gap-1 text-[10px]">
-              <Wrench className="w-3 h-3" /> المعدات والأدوات المقدمة:
-            </span>
-            <p className="text-slate-300">
-              {inclusions.equipmentProvided.length > 0 ? inclusions.equipmentProvided.join(' · ') : 'لا توجد معدات إضافية'}
-            </p>
-          </div>
-
-          <div className="bg-slate-900/60 border border-slate-800/60 rounded-lg p-2 space-y-1">
-            <span className="text-purple-300 font-semibold flex items-center gap-1 text-[10px]">
-              <Languages className="w-3 h-3" /> لغات الإرشاد والمرافقة:
-            </span>
-            <p className="text-slate-300">
-              {inclusions.guideLanguage.length > 0 ? inclusions.guideLanguage.join('، ') : 'العربية'}
-            </p>
+            {excludedItems.length > 0 ? (
+              <ul className="space-y-1.5 text-slate-200">
+                {excludedItems.map((excItem, idx) => (
+                  <li key={`exc-${idx}`} className="flex items-start gap-2">
+                    <X className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                    <span>{excItem}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <ul className="space-y-1.5 text-slate-400">
+                <li className="flex items-start gap-2">
+                  <X className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                  <span>{terms.notIncludedFallbackText}</span>
+                </li>
+              </ul>
+            )}
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-          <div className="bg-rose-950/20 border border-rose-900/30 rounded-lg p-2 space-y-1">
-            <span className="text-rose-300 font-semibold flex items-center gap-1 text-[10px]">
-              <AlertCircle className="w-3 h-3" /> غير مشمول في السعر:
-            </span>
-            <p className="text-slate-300">
-              {inclusions.notIncluded.length > 0 ? inclusions.notIncluded.join(' · ') : terms.notIncludedFallbackText}
-            </p>
-          </div>
-
+        <div className="grid grid-cols-1 gap-2 text-[11px]">
           <div className="bg-cyan-950/20 border border-cyan-900/30 rounded-lg p-2.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-cyan-300 font-semibold flex items-center gap-1 text-[10px]">
@@ -1121,37 +1200,27 @@ export const ActivityCardAllProperties: React.FC<ActivityCardAllPropertiesProps>
         </div>
 
         {/* Safety & Cancellation Policy */}
-        <div className="bg-slate-950/60 border border-slate-800/80 rounded-xl p-3 space-y-1.5">
+        <div className="bg-slate-950/60 border border-slate-800/80 rounded-xl p-3 space-y-2">
           <span className="font-bold text-white text-xs flex items-center gap-1.5 mb-1">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-            <span>السلامة والأمان وسياسة الإلغاء</span>
+            <span>شروط السلامة والأمان وسياسة الإلغاء</span>
           </span>
-          <div className="flex items-center justify-between">
-            <span className="text-slate-400">العمر الأدنى / الإشراف:</span>
-            <span className="text-slate-200 font-semibold">
-              {safetyRules.minAge > 0 ? `${safetyRules.minAge}+ سنة` : 'جميع الأعمار'} ·{' '}
-              {safetyRules.hasGuideSupervisor ? 'مرشد/مشرف مرافق' : 'بدون مشرف'}
-            </span>
-          </div>
-          {safetyRules.insuranceCoverage && (
-            <div className="text-emerald-300/90 text-[10px]">
-              التأمين: {safetyRules.insuranceCoverage}
-            </div>
-          )}
-          {safetyRules.attireGearNotes && (
-            <div className="text-slate-300 text-[10px]">
-              <span className="text-slate-400">الملابس المطلوبة:</span> {safetyRules.attireGearNotes}
-            </div>
-          )}
-          {safetyRules.safetyInstructions && (
-            <div className="text-slate-300 text-[10px]">
-              <span className="text-slate-400">تعليمات السلامة:</span> {safetyRules.safetyInstructions}
-            </div>
-          )}
-          {safetyRules.clientPrerequisites.length > 0 && (
-            <div className="text-amber-200/90 text-[10px]">
-              <span className="text-slate-400">اشتراطات مسبقة:</span> {safetyRules.clientPrerequisites.join(' · ')}
-            </div>
+          {safetyItems.length > 0 ? (
+            <ul className="space-y-1.5 text-[11px] text-slate-200">
+              {safetyItems.map((sItem, idx) => (
+                <li key={`saf-${idx}`} className="flex items-start gap-2">
+                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>{sItem}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <ul className="space-y-1.5 text-[11px] text-slate-300">
+              <li className="flex items-start gap-2">
+                <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                <span>الالتزام بإرشادات السلامة العامة وتوجيهات مشرف النشاط</span>
+              </li>
+            </ul>
           )}
           <div className="pt-1.5 mt-1 border-t border-slate-800/70 space-y-1">
             <div className="flex items-center justify-between gap-2">

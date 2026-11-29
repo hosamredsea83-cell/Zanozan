@@ -54,6 +54,10 @@ export interface SelectedPaidAddonItem {
   unitLabel?: string;
   unitPriceEGP: number;
   unitPriceEUR: number;
+  costEGP?: number;
+  costEUR?: number;
+  supplierProfileId?: string;
+  supplierName?: string;
   quantity: number;
   stage?: 'checkout' | 'collection' | 'during_trip';
 }
@@ -253,7 +257,7 @@ export interface BookingPartnerPayoutItem {
   amountEGP: number;
   amountEUR: number;
   calculationNote: string;
-  status: 'credited' | 'settled' | 'reversed';
+  status: 'credited' | 'settled' | 'reversed' | 'pending_collection';
 }
 
 export interface BookingFinancialAllocation {

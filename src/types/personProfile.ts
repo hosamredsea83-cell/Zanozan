@@ -79,7 +79,7 @@ export interface BilateralLedgerEntry {
   entityId?: string;
   entityName?: string;
   amountEGP: number;
-  currency: 'EGP' | 'EUR';
+  currency: 'EGP' | 'USD' | 'EUR';
   originalAmount: number;
   date: string;
   notes?: string;

@@ -12,7 +12,10 @@ export type ServerStoreDomain =
   | 'maintenance_blocks'
   | 'audit_logs'
   | 'master_reference'
-  | 'user_permissions';
+  | 'user_permissions'
+  | 'partner_documents'
+  | 'partner_request_decisions'
+  | 'trip_cost_records';
 
 let inMemoryBearerToken: string | null = null;
 

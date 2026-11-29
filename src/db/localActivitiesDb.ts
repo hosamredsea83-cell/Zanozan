@@ -259,6 +259,31 @@ export async function saveActivityToDb(activity: Activity): Promise<Activity> {
   return record;
 }
 
+export async function patchActivityTranslationsInDb(
+  activityId: string,
+  translations: Activity['translations']
+): Promise<void> {
+  try {
+    const existing = await readActivitiesFromLocalDb();
+    const target = existing.find((a) => a.id === activityId);
+    if (target) {
+      await putActivityInLocalDb({ ...target, translations });
+    }
+  } catch {
+    // ignore local DB read error
+  }
+
+  try {
+    await fetch(`/api/activities/${encodeURIComponent(activityId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ translations })
+    });
+  } catch {
+    // Local IndexedDB already updated
+  }
+}
+
 export async function deleteActivityFromDb(activityId: string): Promise<void> {
   await deleteActivityFromLocalDb(activityId);
   try {

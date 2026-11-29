@@ -263,6 +263,58 @@ export function calculateCustomerFeeAndTax(
   };
 }
 
+/**
+ * Inverse of `calculateCustomerFeeAndTax`: given the grand total charged to customer
+ * (`base + fee + tax`), extracts the base price belonging to owner+partners vs fee+tax
+ * belonging to the platform treasury without reducing owner base revenue.
+ */
+export function extractFeeAndTaxFromCustomerTotal(
+  grandTotal: number,
+  settings: PlatformFeeTaxConfig | null | undefined,
+  currency: 'EGP' | 'EUR'
+): { base: number; fee: number; tax: number; total: number } {
+  const total = Math.max(0, Number(grandTotal) || 0);
+  if (!settings || total <= 0) {
+    return { base: Number(total.toFixed(2)), fee: 0, tax: 0, total: Number(total.toFixed(2)) };
+  }
+  const sf = settings.serviceFee;
+  const taxEnabled = Boolean(settings.tax?.isEnabled);
+  const taxPct = taxEnabled ? Math.min(100, Math.max(0, Number(settings.tax?.centralRatePercent) || 0)) / 100 : 0;
+
+  if (sf?.isEnabled && sf.feeType === 'fixed') {
+    const perCurr = sf.fixedAmounts?.[currency];
+    const fixedAmt =
+      typeof perCurr === 'number'
+        ? Math.max(0, Number(perCurr) || 0)
+        : sf.currency === currency
+          ? Math.max(0, Number(sf.fixedAmount) || 0)
+          : 0;
+    const fee = Math.min(total, fixedAmt);
+    const base = Math.max(0, (total - fee) / (1 + taxPct));
+    const tax = Math.max(0, total - base - fee);
+    return {
+      base: Number(base.toFixed(2)),
+      fee: Number(fee.toFixed(2)),
+      tax: Number(tax.toFixed(2)),
+      total: Number(total.toFixed(2))
+    };
+  }
+
+  const sfPct = sf?.isEnabled
+    ? Math.min(100, Math.max(0, Number(sf.percentage) || 0)) / 100
+    : 0;
+  const divisor = 1 + sfPct + taxPct;
+  const base = divisor > 0 ? total / divisor : total;
+  const fee = base * sfPct;
+  const tax = base * taxPct;
+  return {
+    base: Number(base.toFixed(2)),
+    fee: Number(fee.toFixed(2)),
+    tax: Number(tax.toFixed(2)),
+    total: Number(total.toFixed(2))
+  };
+}
+
 export interface AuthoritativePricingBreakdown {
   currency: 'EGP' | 'EUR';
   audience: 'egyptian' | 'foreigner';

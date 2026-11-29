@@ -1,46 +1,62 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
+  Building2,
   Calendar,
   Check,
-  ChevronDown,
   Coins,
-  DollarSign,
   Edit3,
+  FolderTree,
   Fuel,
+  Link2,
   Plus,
   Search,
   Trash2,
-  TrendingUp,
   Truck,
+  UserCheck,
   Users,
   X
 } from 'lucide-react';
 import type { Activity } from '../../types/activity';
 import type { AppUser } from '../../types/auth';
+import type { EquipmentItem } from '../../types/equipment';
 import type { BookingFinancialAllocation } from '../../types/finance';
-import type { PersonProfile } from '../../types/personProfile';
+import {
+  PERSON_ROLE_LABELS,
+  type PersonProfile
+} from '../../types/personProfile';
 import type { TripRecord } from '../../types/trip';
 import type { PlatformPricingSettings } from '../pricing/PricingToolManager';
 import type { BookingRequest } from '../trips/BookingQueueModal';
 import type { TripBooking } from '../bookings/BookingsManagerView';
 import { activityBelongsToOwner } from '../../db/localActivitiesDb';
 import { tripBelongsToOwner } from '../../db/localTripsDb';
+import type { CostCatalogRefItem } from '../../types/masterReference';
+import { getTodayIsoDate } from '../../utils/bookingPricing';
+import { SharedCostCalculationBlock } from '../shared';
 import {
   type ActivityCostProfile,
-  type ActualRunCostRecord,
   type CostCalculationMethod,
   type CostCategory,
-  type CostCurrency,
   type CostEntityType,
+  type CostProfileEntityRef,
   type CostScope,
-  type EconomicsSegmentKey,
+  type CurrencyTotals,
+  type DepositSettlementMode,
   type OperationalCostLineItem,
   COST_CATEGORY_META,
-  COST_METHOD_LABELS,
-  ECONOMICS_SEGMENT_LABELS,
+  addCurrencyAmount,
   computeLineItemCostEGP,
-  computeProductEconomics
+  createEmptyCurrencyTotals,
+  createEmptyPerPersonBreakdown,
+  doesCostProfileMatchEntity,
+  formatCostProfileDateRange,
+  formatCurrencyAmount,
+  formatMultiCurrencyTotals,
+  getCostProfileEffectiveDate,
+  getCostProfileLinkedEntities,
+  getCostProfilesForEntity,
+  getPerPersonConfiguredRatesSummary,
+  mergeCurrencyTotals
 } from '../../types/operationalCost';
 
 interface ProductCandidate {
@@ -48,6 +64,8 @@ interface ProductCandidate {
   entityType: CostEntityType;
   name: string;
   city: string;
+  categoryPath: string[];
+  categoryLabel: string;
   minPax: number;
   maxPax: number;
   raw: Activity;
@@ -57,8 +75,10 @@ interface OperationalCostsManagerProps {
   currentUser: AppUser;
   activities: Activity[];
   trips: TripRecord[];
+  equipments?: EquipmentItem[];
+  costCatalogRef?: CostCatalogRefItem[];
   costProfiles: ActivityCostProfile[];
-  platformPricingSettings: PlatformPricingSettings;
+  platformPricingSettings?: PlatformPricingSettings;
   onSaveCostProfile: (
     draft: Omit<ActivityCostProfile, 'id' | 'ownerId' | 'createdAt' | 'updatedAt' | 'auditTrail'> & {
       id?: string;
@@ -75,70 +95,91 @@ interface OperationalCostsManagerProps {
     entityName: string;
     computedItems: Array<{ item: OperationalCostLineItem; impactEGP: number }>;
   }) => Promise<number>;
+  initialProductKey?: string | null;
+  onConsumeInitialProductKey?: () => void;
 }
 
 const INTERNAL_CATEGORIES: CostCategory[] = ['crew', 'fuel', 'other'];
-const EXTERNAL_CATEGORIES: CostCategory[] = ['transport', 'reps', 'external_crew'];
-const ALL_SEGMENTS: EconomicsSegmentKey[] = [
-  'egyptianB2C',
-  'foreignerB2C',
-  'egyptianB2B',
-  'foreignerB2B',
-  'privateGroup'
-];
+const EXTERNAL_CATEGORIES: CostCategory[] = ['reps', 'transport', 'external_crew'];
 
-function formatEgp(val: number): string {
-  return `${Math.round(val).toLocaleString('en-US')} ج.م`;
+const EXTERNAL_CATEGORY_PARTNER_LABELS: Record<'reps' | 'transport' | 'external_crew', string> = {
+  reps: 'مندوب مبيعات / وسيط',
+  transport: 'سائق / وسيلة نقل خارجية',
+  external_crew: 'صاحب معدة / باجي / طاقم متعاقد'
+};
+
+function resolveProductCategoryLabel(act: Activity): string {
+  const path = (act.categoryPath || []).map((s) => s.trim()).filter(Boolean);
+  if (path.length > 0) return path.join(' / ');
+  if (act.primaryCategory) return act.primaryCategory;
+  return 'عام / بدون فئة محددة';
 }
 
-function buildQuickItem(scope: CostScope, category: CostCategory): OperationalCostLineItem {
+function buildQuickItem(
+  scope: CostScope,
+  category: CostCategory,
+  method: CostCalculationMethod = 'fixed_per_run',
+  refItem?: CostCatalogRefItem
+): OperationalCostLineItem {
   const meta = COST_CATEGORY_META[category];
-  const defaultMethod: CostCalculationMethod =
-    category === 'reps' ? 'percent_of_price' : 'fixed_per_run';
   return {
     id: `oci-${Date.now().toString().slice(-5)}-${Math.random().toString(36).slice(2, 5)}`,
     scope,
-    category,
-    title: '',
-    calculationMethod: defaultMethod,
+    category: refItem ? refItem.baseCategory : category,
+    catalogRefId: refItem?.id,
+    catalogRefName: refItem?.name,
+    title: refItem?.name || '',
+    calculationMethod: method,
     currency: 'EGP',
     unitAmount: 0,
     quantity: 1,
-    unitLabel: meta.defaultUnitLabel,
+    unitLabel: method === 'per_person' ? 'فرد' : meta.defaultUnitLabel,
+    perPersonBreakdown:
+      method === 'per_person' ? createEmptyPerPersonBreakdown('EUR', 'EGP') : undefined,
     notes: ''
   };
+}
+
+function summarizeFixedTripTotals(list: OperationalCostLineItem[]): CurrencyTotals {
+  const totals = createEmptyCurrencyTotals();
+  for (const item of list) {
+    if (item.calculationMethod !== 'fixed_per_run') continue;
+    const amt = Math.max(0, item.unitAmount || 0);
+    if (amt > 0) {
+      addCurrencyAmount(totals, item.currency, amt);
+    }
+  }
+  return totals;
 }
 
 export const OperationalCostsManager: React.FC<OperationalCostsManagerProps> = ({
   currentUser,
   activities,
   trips,
+  equipments = [],
+  costCatalogRef = [],
   costProfiles,
-  platformPricingSettings,
   onSaveCostProfile,
   onDeleteCostProfile,
   onDeleteMultipleCostProfiles,
   personProfiles = [],
-  activityBookings = [],
-  tripBookings = [],
-  allocations = [],
-  onSyncCostItemsToLedger
+  onSyncCostItemsToLedger,
+  initialProductKey,
+  onConsumeInitialProductKey
 }) => {
-  // Merge Activities & Trips belonging to currentUser (fallback to all if none scoped yet)
+  // 1. STRICTLY subscriber-owned activities & trips registered in the system
   const productCandidates = useMemo<ProductCandidate[]>(() => {
-    const ownedActivities = activities.filter(
-      (a) => !a.owner?.id || activityBelongsToOwner(a, currentUser)
-    );
-    const ownedTrips = trips.filter(
-      (t) => !t.owner?.id || tripBelongsToOwner(t, currentUser)
-    );
+    const ownedActivities = activities.filter((a) => activityBelongsToOwner(a, currentUser));
+    const ownedTrips = trips.filter((t) => tripBelongsToOwner(t, currentUser));
 
-    const list: ProductCandidate[] = [
+    return [
       ...ownedActivities.map((a) => ({
         id: a.id,
         entityType: 'activity' as CostEntityType,
         name: a.name || 'نشاط بدون اسم',
         city: a.location?.city || '—',
+        categoryPath: a.categoryPath || [],
+        categoryLabel: resolveProductCategoryLabel(a),
         minPax: Math.max(1, a.minPax || 1),
         maxPax: Math.max(1, a.maxPax || 10),
         raw: a
@@ -148,19 +189,68 @@ export const OperationalCostsManager: React.FC<OperationalCostsManagerProps> = (
         entityType: 'trip' as CostEntityType,
         name: t.name || 'رحلة بدون اسم',
         city: t.location?.city || '—',
+        categoryPath: t.categoryPath || [],
+        categoryLabel: resolveProductCategoryLabel(t),
         minPax: Math.max(1, t.minPax || 1),
         maxPax: Math.max(1, t.maxPax || 10),
         raw: t
       }))
     ];
-    return list;
-  }, [activities, trips, currentUser.id]);
+  }, [activities, trips, currentUser]);
 
-  // Selection & Editor State
+  // Step 1: Filter by record kind ('all' | 'activity' | 'trip') + Activity/Trip Category
+  const [entityKindFilter, setEntityKindFilter] = useState<'all' | CostEntityType>('all');
+  const [selectedCategory, setSelectedCategory] = useState<string>('__all__');
+  const [productNameSearch, setProductNameSearch] = useState<string>('');
+
+  const kindFilteredCandidates = useMemo(() => {
+    return productCandidates.filter((c) =>
+      entityKindFilter === 'all' ? true : c.entityType === entityKindFilter
+    );
+  }, [productCandidates, entityKindFilter]);
+
+  const categoryOptions = useMemo(() => {
+    const map = new Map<string, { label: string; count: number }>();
+    for (const c of kindFilteredCandidates) {
+      const prev = map.get(c.categoryLabel) || { label: c.categoryLabel, count: 0 };
+      prev.count += 1;
+      map.set(c.categoryLabel, prev);
+    }
+    return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label, 'ar'));
+  }, [kindFilteredCandidates]);
+
+  useEffect(() => {
+    if (
+      selectedCategory !== '__all__' &&
+      !categoryOptions.some((opt) => opt.label === selectedCategory)
+    ) {
+      setSelectedCategory('__all__');
+    }
+  }, [categoryOptions, selectedCategory]);
+
+  const categoryFilteredCandidates = useMemo(() => {
+    const q = productNameSearch.trim().toLowerCase();
+    return kindFilteredCandidates.filter((c) => {
+      if (selectedCategory !== '__all__' && c.categoryLabel !== selectedCategory) return false;
+      if (!q) return true;
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.city.toLowerCase().includes(q) ||
+        c.categoryLabel.toLowerCase().includes(q)
+      );
+    });
+  }, [kindFilteredCandidates, selectedCategory, productNameSearch]);
+
   const [editingProfileId, setEditingProfileId] = useState<string | undefined>(undefined);
   const [selectedProductKey, setSelectedProductKey] = useState<string>(() => {
     if (costProfiles.length > 0) {
-      return `${costProfiles[0].entityType}:${costProfiles[0].entityId}`;
+      const linked = getCostProfileLinkedEntities(costProfiles[0]);
+      for (const ref of linked) {
+        const match = productCandidates.find(
+          (c) => c.entityType === ref.entityType && c.id === ref.entityId
+        );
+        if (match) return `${match.entityType}:${match.id}`;
+      }
     }
     if (productCandidates.length > 0) {
       return `${productCandidates[0].entityType}:${productCandidates[0].id}`;
@@ -168,152 +258,252 @@ export const OperationalCostsManager: React.FC<OperationalCostsManagerProps> = (
     return '';
   });
 
-  const selectedProduct = useMemo(() => {
-    if (!selectedProductKey) return productCandidates[0] || null;
-    const [type, id] = selectedProductKey.split(':');
-    return (
-      productCandidates.find((p) => p.entityType === type && p.id === id) ||
-      productCandidates[0] ||
-      null
-    );
-  }, [productCandidates, selectedProductKey]);
-
-  const [eurToEgpRate, setEurToEgpRate] = useState<number>(52);
-  const [defaultExpectedPax, setDefaultExpectedPax] = useState<number>(6);
+  // Pre-Trip Cost Profile Editor State (Date + Multi-Entity Links + Items)
+  const [profileName, setProfileName] = useState<string>('');
+  const [effectiveDate, setEffectiveDate] = useState<string>(() => getTodayIsoDate());
+  const [effectiveEndDate, setEffectiveEndDate] = useState<string>('');
+  const [linkedEntities, setLinkedEntities] = useState<CostProfileEntityRef[]>([]);
+  const [extraEntityToLink, setExtraEntityToLink] = useState<string>('');
+  const [depositSettlementMode, setDepositSettlementMode] =
+    useState<DepositSettlementMode>('proportional');
   const [items, setItems] = useState<OperationalCostLineItem[]>([]);
-  const [actualRuns, setActualRuns] = useState<ActualRunCostRecord[]>([]);
   const [profileNotes, setProfileNotes] = useState<string>('');
-
-  // Simulator controls
-  const [simSegment, setSimSegment] = useState<EconomicsSegmentKey>('egyptianB2C');
-  const [simPax, setSimPax] = useState<number>(6);
-  const [deductPlatformFees, setDeductPlatformFees] = useState<boolean>(true);
   const [feedbackMsg, setFeedbackMsg] = useState<string>('');
 
-  // Product Searchable Dropdown (with X close button + outside click dismiss)
-  const [isProductDropdownOpen, setIsProductDropdownOpen] = useState(false);
-  const [productSearchQuery, setProductSearchQuery] = useState('');
-  const [productTypeFilter, setProductTypeFilter] = useState<'all' | CostEntityType>('all');
-  const productDropdownRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handleMouseDown = (event: MouseEvent) => {
-      if (
-        productDropdownRef.current &&
-        !productDropdownRef.current.contains(event.target as Node)
-      ) {
-        setIsProductDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleMouseDown);
-    return () => document.removeEventListener('mousedown', handleMouseDown);
-  }, []);
-
-  // Load saved profile whenever selectedProduct changes (unless manually loading a specific profile)
-  useEffect(() => {
-    if (!selectedProduct) return;
-    const matched = costProfiles.find(
-      (p) => p.entityId === selectedProduct.id && p.entityType === selectedProduct.entityType
-    );
-    if (matched) {
-      setEditingProfileId(matched.id);
-      setEurToEgpRate(matched.eurToEgpRate || 52);
-      const pax = Math.max(1, matched.defaultExpectedPax || selectedProduct.maxPax || 6);
-      setDefaultExpectedPax(pax);
-      setSimPax(pax);
-      setItems(matched.items || []);
-      setActualRuns(matched.actualRuns || []);
-      setProfileNotes(matched.notes || '');
-    } else {
-      setEditingProfileId(undefined);
-      const pax = Math.max(1, Math.min(selectedProduct.maxPax || 6, 8));
-      setDefaultExpectedPax(pax);
-      setSimPax(pax);
-      setItems([]);
-      setActualRuns([]);
-      setProfileNotes('');
-    }
-  }, [selectedProduct?.id, selectedProduct?.entityType]);
-
-  // Actual Run inline logger state
-  const [showActualRunsPanel, setShowActualRunsPanel] = useState(false);
-  const [newRunDate, setNewRunDate] = useState(() => new Date().toISOString().split('T')[0]);
-  const [newRunSegment, setNewRunSegment] = useState<EconomicsSegmentKey>('egyptianB2C');
-  const [newRunPax, setNewRunPax] = useState<number>(6);
-  const [newRunNotes, setNewRunNotes] = useState<string>('');
-  const [selectedRunIds, setSelectedRunIds] = useState<string[]>([]);
-
-  // Saved profiles table filter & multi-select
+  // Saved profiles registry filter & bulk delete
   const [registrySearch, setRegistrySearch] = useState('');
   const [registryTypeFilter, setRegistryTypeFilter] = useState<'all' | CostEntityType>('all');
   const [selectedProfileIds, setSelectedProfileIds] = useState<string[]>([]);
 
-  const filteredCandidates = useMemo(() => {
-    const q = productSearchQuery.trim().toLowerCase();
-    return productCandidates.filter((c) => {
-      if (productTypeFilter !== 'all' && c.entityType !== productTypeFilter) return false;
-      if (!q) return true;
-      return (
-        c.name.toLowerCase().includes(q) ||
-        c.city.toLowerCase().includes(q) ||
-        c.id.toLowerCase().includes(q)
+  const loadProfileIntoEditor = (prof: ActivityCostProfile) => {
+    const rawLinked = getCostProfileLinkedEntities(prof);
+    const hydratedLinked = rawLinked.map((ref) => {
+      const liveCand = productCandidates.find(
+        (c) => c.entityType === ref.entityType && c.id === ref.entityId
       );
+      return liveCand ? { ...ref, entityName: liveCand.name } : ref;
     });
-  }, [productCandidates, productSearchQuery, productTypeFilter]);
+    setEditingProfileId(prof.id);
+    setProfileName(prof.profileName || '');
+    setEffectiveDate(getCostProfileEffectiveDate(prof) || getTodayIsoDate());
+    setEffectiveEndDate(prof.effectiveEndDate || '');
+    setLinkedEntities(hydratedLinked);
+    setExtraEntityToLink('');
+    setDepositSettlementMode(prof.depositSettlementMode || 'proportional');
+    setItems(prof.items || []);
+    setProfileNotes(prof.notes || '');
+  };
 
-  const economics = useMemo(
-    () =>
-      computeProductEconomics({
-        entity: selectedProduct?.raw || null,
-        items,
-        segment: simSegment,
-        paxCount: simPax,
-        eurToEgpRate,
-        platformPricingSettings,
-        deductPlatformFees
-      }),
-    [
-      selectedProduct,
-      items,
-      simSegment,
-      simPax,
-      eurToEgpRate,
-      platformPricingSettings,
-      deductPlatformFees
-    ]
+  const startNewProfileForProduct = (prod: ProductCandidate | null) => {
+    setEditingProfileId(undefined);
+    setProfileName('');
+    setEffectiveDate(getTodayIsoDate());
+    setEffectiveEndDate('');
+    setLinkedEntities(
+      prod
+        ? [{ entityId: prod.id, entityType: prod.entityType, entityName: prod.name }]
+        : []
+    );
+    setExtraEntityToLink('');
+    setDepositSettlementMode('proportional');
+    setItems([]);
+    setProfileNotes('');
+  };
+
+  const didInitEditorRef = useRef<string>('');
+
+  useEffect(() => {
+    if (!initialProductKey) return;
+    const matched = productCandidates.find(
+      (c) => `${c.entityType}:${c.id}` === initialProductKey
+    );
+    if (matched) {
+      setEntityKindFilter('all');
+      setSelectedCategory('__all__');
+      setProductNameSearch('');
+      setSelectedProductKey(initialProductKey);
+      const profilesForProd = getCostProfilesForEntity(
+        costProfiles,
+        matched.id,
+        matched.entityType
+      );
+      if (profilesForProd.length > 0) {
+        loadProfileIntoEditor(profilesForProd[0]);
+      } else {
+        startNewProfileForProduct(matched);
+      }
+      didInitEditorRef.current = `${currentUser.id}:${initialProductKey}`;
+      onConsumeInitialProductKey?.();
+    }
+  }, [initialProductKey, productCandidates, costProfiles, currentUser.id, onConsumeInitialProductKey]);
+
+  useEffect(() => {
+    if (categoryFilteredCandidates.length === 0) return;
+    const existsInFiltered = categoryFilteredCandidates.some(
+      (c) => `${c.entityType}:${c.id}` === selectedProductKey
+    );
+    if (!existsInFiltered) {
+      const first = categoryFilteredCandidates[0];
+      const nextKey = `${first.entityType}:${first.id}`;
+      setSelectedProductKey(nextKey);
+      const profilesForProd = getCostProfilesForEntity(costProfiles, first.id, first.entityType);
+      if (profilesForProd.length > 0) {
+        loadProfileIntoEditor(profilesForProd[0]);
+      } else {
+        startNewProfileForProduct(first);
+      }
+    }
+  }, [categoryFilteredCandidates, selectedProductKey]);
+
+  const selectedProduct = useMemo(() => {
+    if (!selectedProductKey) return categoryFilteredCandidates[0] || null;
+    const [type, id] = selectedProductKey.split(':');
+    return (
+      productCandidates.find((p) => p.entityType === type && p.id === id) ||
+      categoryFilteredCandidates[0] ||
+      null
+    );
+  }, [productCandidates, categoryFilteredCandidates, selectedProductKey]);
+
+  // Initialize editor once when productCandidates/user are ready
+  useEffect(() => {
+    if (!selectedProduct) return;
+    const initToken = `${currentUser.id}:${selectedProduct.entityType}:${selectedProduct.id}`;
+    if (didInitEditorRef.current.startsWith(`${currentUser.id}:`)) return;
+    didInitEditorRef.current = initToken;
+    const profilesForProd = getCostProfilesForEntity(
+      costProfiles,
+      selectedProduct.id,
+      selectedProduct.entityType
+    );
+    if (profilesForProd.length > 0) {
+      loadProfileIntoEditor(profilesForProd[0]);
+    } else {
+      startNewProfileForProduct(selectedProduct);
+    }
+  }, [selectedProduct?.id, selectedProduct?.entityType, currentUser.id]);
+
+  const handleSelectProductKey = (nextKey: string) => {
+    setSelectedProductKey(nextKey);
+    const [type, id] = nextKey.split(':');
+    const chosen = productCandidates.find((p) => p.entityType === type && p.id === id) || null;
+    if (!chosen) return;
+    // If currently editing a multi-entity file that already covers this product, keep editing it
+    if (
+      editingProfileId &&
+      linkedEntities.some((ref) => ref.entityId === chosen.id && ref.entityType === chosen.entityType)
+    ) {
+      return;
+    }
+    const profilesForProd = getCostProfilesForEntity(costProfiles, chosen.id, chosen.entityType);
+    if (profilesForProd.length > 0) {
+      loadProfileIntoEditor(profilesForProd[0]);
+    } else {
+      startNewProfileForProduct(chosen);
+    }
+  };
+
+  // All saved operational cost profiles linked to the currently selected activity/trip
+  const matchedProfilesForSelectedProduct = useMemo(() => {
+    if (!selectedProduct) return [];
+    return getCostProfilesForEntity(costProfiles, selectedProduct.id, selectedProduct.entityType);
+  }, [costProfiles, selectedProduct]);
+
+  // Active items from Unified Master Reference (المرجع الموحد)
+  const internalRefItems = useMemo(
+    () => costCatalogRef.filter((c) => c.scope === 'internal' && c.isActive),
+    [costCatalogRef]
+  );
+  const externalRefItems = useMemo(
+    () => costCatalogRef.filter((c) => c.scope === 'external' && c.isActive),
+    [costCatalogRef]
   );
 
-  // Check negative margin across all priced tiers at current simPax
-  const allTiersComparison = useMemo(() => {
-    if (!selectedProduct) return [];
-    return ALL_SEGMENTS.map((seg) => {
-      const summary = computeProductEconomics({
-        entity: selectedProduct.raw,
-        items,
-        segment: seg,
-        paxCount: simPax,
-        eurToEgpRate,
-        platformPricingSettings,
-        deductPlatformFees
-      });
-      return summary;
-    }).filter((s) => s.grossRevenueEGP > 0);
-  }, [selectedProduct, items, simPax, eurToEgpRate, platformPricingSettings, deductPlatformFees]);
+  const internalItems = useMemo(() => items.filter((i) => i.scope === 'internal'), [items]);
+  const externalItems = useMemo(() => items.filter((i) => i.scope === 'external'), [items]);
 
-  const losingTiers = allTiersComparison.filter((t) => t.netProfitEGP < 0 || t.hasNegativeMarginPerPax);
+  // Pre-trip fixed trip totals by currency (NO quantity multiplication, NO EGP conversion)
+  const preTripSummary = useMemo(() => {
+    const internalFixed = summarizeFixedTripTotals(internalItems);
+    const externalFixed = summarizeFixedTripTotals(externalItems);
+    const totalFixed = mergeCurrencyTotals(internalFixed, externalFixed);
+    const internalPerPersonItems = internalItems.filter(
+      (i) => i.calculationMethod === 'per_person'
+    );
+    const externalPerPersonItems = externalItems.filter(
+      (i) => i.calculationMethod === 'per_person'
+    );
+    return {
+      internalFixed,
+      externalFixed,
+      totalFixed,
+      internalPerPersonItems,
+      externalPerPersonItems,
+      allPerPersonItems: [...internalPerPersonItems, ...externalPerPersonItems]
+    };
+  }, [internalItems, externalItems]);
 
-  const internalItems = items.filter((i) => i.scope === 'internal');
-  const externalItems = items.filter((i) => i.scope === 'external');
+  // Linked equipments across all linked products in the current operational cost file
+  const linkedEquipmentsForProduct = useMemo(() => {
+    const linkedIds = new Set<string>();
+    const targetRefs =
+      linkedEntities.length > 0
+        ? linkedEntities
+        : selectedProduct
+          ? [{ entityId: selectedProduct.id, entityType: selectedProduct.entityType, entityName: selectedProduct.name }]
+          : [];
+    for (const ref of targetRefs) {
+      const cand = productCandidates.find(
+        (c) => c.id === ref.entityId && c.entityType === ref.entityType
+      );
+      (cand?.raw.equipmentIds || []).forEach((eqId) => linkedIds.add(eqId));
+    }
+    return equipments.filter((eq) => linkedIds.has(eq.id));
+  }, [linkedEntities, selectedProduct, productCandidates, equipments]);
+
+  // Candidates not yet linked to the current operational cost file
+  const unlinkedCandidateOptions = useMemo(() => {
+    const linkedSet = new Set(linkedEntities.map((ref) => `${ref.entityType}:${ref.entityId}`));
+    return productCandidates.filter((c) => !linkedSet.has(`${c.entityType}:${c.id}`));
+  }, [productCandidates, linkedEntities]);
+
+  const handleAddLinkedEntity = (candidateKey: string) => {
+    if (!candidateKey) return;
+    const [type, id] = candidateKey.split(':');
+    const cand = productCandidates.find((c) => c.entityType === type && c.id === id);
+    if (!cand) return;
+    setLinkedEntities((prev) => {
+      if (prev.some((r) => r.entityType === cand.entityType && r.entityId === cand.id)) {
+        return prev;
+      }
+      return [...prev, { entityId: cand.id, entityType: cand.entityType, entityName: cand.name }];
+    });
+    setExtraEntityToLink('');
+  };
+
+  const handleRemoveLinkedEntity = (refToRemove: CostProfileEntityRef) => {
+    setLinkedEntities((prev) => {
+      if (prev.length <= 1) return prev;
+      return prev.filter(
+        (r) => !(r.entityId === refToRemove.entityId && r.entityType === refToRemove.entityType)
+      );
+    });
+  };
 
   const notify = (msg: string) => {
     setFeedbackMsg(msg);
     window.setTimeout(() => {
       setFeedbackMsg((prev) => (prev === msg ? '' : prev));
-    }, 3500);
+    }, 3800);
   };
 
-  const handleAddLineItem = (scope: CostScope, category: CostCategory) => {
-    setItems((prev) => [...prev, buildQuickItem(scope, category)]);
+  const handleAddLineItem = (
+    scope: CostScope,
+    category: CostCategory,
+    method: CostCalculationMethod = 'fixed_per_run',
+    refItem?: CostCatalogRefItem
+  ) => {
+    setItems((prev) => [...prev, buildQuickItem(scope, category, method, refItem)]);
   };
 
   const handleUpdateLineItem = (id: string, patch: Partial<OperationalCostLineItem>) => {
@@ -323,6 +513,17 @@ export const OperationalCostsManager: React.FC<OperationalCostsManagerProps> = (
         const next = { ...item, ...patch };
         if (patch.category && COST_CATEGORY_META[patch.category]) {
           next.scope = COST_CATEGORY_META[patch.category].scope;
+        }
+        if (patch.calculationMethod) {
+          next.unitLabel =
+            patch.calculationMethod === 'per_person'
+              ? 'فرد'
+              : COST_CATEGORY_META[next.category].defaultUnitLabel;
+          if (patch.calculationMethod === 'fixed_per_run') {
+            next.quantity = 1;
+          } else if (patch.calculationMethod === 'per_person' && !next.perPersonBreakdown) {
+            next.perPersonBreakdown = createEmptyPerPersonBreakdown('EUR', 'EGP');
+          }
         }
         return next;
       })
@@ -339,7 +540,7 @@ export const OperationalCostsManager: React.FC<OperationalCostsManagerProps> = (
     const feeEgp = log?.separateTransferFeeEGP || 0;
     const feeEur = log?.separateTransferFeeEUR || 0;
     if (feeEgp <= 0 && feeEur <= 0 && !log?.requiresTransfer) {
-      notify('لا توجد رسوم نقل منفصلة مسجلة في بيانات هذا المنتج.');
+      notify('لا توجد رسوم نقل منفصلة مسجلة في بيانات هذا النشاط أو الرحلة.');
       return;
     }
 
@@ -350,8 +551,8 @@ export const OperationalCostsManager: React.FC<OperationalCostsManagerProps> = (
       scope: 'external',
       category: 'transport',
       title: log.pickupPoint
-        ? `نقل خارجي (${log.pickupPoint})`
-        : 'رسوم نقل من إعدادات اللوجستيات',
+        ? `نقل خارجي / سائق (${log.pickupPoint})`
+        : 'رسوم نقل خارجي (لوجستيات)',
       calculationMethod: 'fixed_per_run',
       currency: useEur ? 'EUR' : 'EGP',
       unitAmount: amount,
@@ -360,489 +561,529 @@ export const OperationalCostsManager: React.FC<OperationalCostsManagerProps> = (
       notes: log.assignedDriverOrVehicle || ''
     };
     setItems((prev) => [...prev, newItem]);
-    notify('تم استيراد بند النقل إلى التكلفة الخارجية.');
+    notify('تم استيراد بند النقل الخارجي إلى قسم الشركاء.');
+  };
+
+  const handleImportLinkedEquipmentCost = (eq: EquipmentItem) => {
+    if (items.some((it) => it.externalEquipmentId === eq.id)) {
+      notify(`المعدة «${eq.name}» مضافة بالفعل في بنود التكلفة.`);
+      return;
+    }
+    const matchedProf = personProfiles.find(
+      (p) =>
+        p.id === eq.personCustody?.personProfileId ||
+        p.id === eq.partnerId ||
+        (eq.ownerId && p.linkedUserId === eq.ownerId)
+    );
+    const adultRateEGP = eq.externalFeeTier?.adultEGP || eq.pricing?.egyptianB2C?.adultEGP || 0;
+    const adultRateEUR = eq.externalFeeTier?.adultEUR || eq.pricing?.foreignerB2C?.adultEUR || 0;
+    const privateRateEGP = eq.externalFeeTier?.privateEGP || eq.pricing?.egyptianB2C?.privateTotalEGP || 0;
+    const usePerPerson = adultRateEGP > 0 || adultRateEUR > 0;
+
+    const breakdown = createEmptyPerPersonBreakdown('EUR', 'EGP');
+    if (usePerPerson) {
+      breakdown.egyptian.adultPrice = adultRateEGP;
+      breakdown.egyptian.childPrice = eq.externalFeeTier?.childEGP || 0;
+      breakdown.egyptian.infantPrice = eq.externalFeeTier?.infantEGP || 0;
+      breakdown.foreigner.adultPrice = adultRateEUR;
+      breakdown.foreigner.childPrice = eq.externalFeeTier?.childEUR || 0;
+      breakdown.foreigner.infantPrice = eq.externalFeeTier?.infantEUR || 0;
+    }
+
+    const newItem: OperationalCostLineItem = {
+      id: `oci-eq-${eq.id}-${Date.now().toString().slice(-4)}`,
+      scope: 'external',
+      category: 'external_crew',
+      title: `صاحب معدة: ${eq.name}`,
+      calculationMethod: usePerPerson ? 'per_person' : 'fixed_per_run',
+      currency: 'EGP',
+      unitAmount: usePerPerson ? 0 : privateRateEGP,
+      quantity: 1,
+      unitLabel: usePerPerson ? 'فرد' : 'تشغيلة كاملة',
+      perPersonBreakdown: usePerPerson ? breakdown : undefined,
+      externalEquipmentId: eq.id,
+      assignedProfileId: matchedProf?.id,
+      assignedProfileName: matchedProf?.name || eq.partnerName || eq.ownerName
+    };
+    setItems((prev) => [...prev, newItem]);
+    notify(`تم إدراج تكلفة المعدة «${eq.name}» ضمن التكلفة الخارجية.`);
   };
 
   const handleSaveCurrentProfile = () => {
-    if (!selectedProduct) {
-      notify('يرجى اختيار نشاط أو رحلة أولاً.');
+    const finalLinked =
+      linkedEntities.length > 0
+        ? linkedEntities
+        : selectedProduct
+          ? [
+              {
+                entityId: selectedProduct.id,
+                entityType: selectedProduct.entityType,
+                entityName: selectedProduct.name
+              }
+            ]
+          : [];
+    if (finalLinked.length === 0) {
+      notify('يرجى اختيار نشاط أو رحلة واحدة على الأقل لربطها بملف التشغيل.');
       return;
     }
+    const cleanDate = effectiveDate.trim().slice(0, 10) || getTodayIsoDate();
+    if (!effectiveDate.trim()) {
+      setEffectiveDate(cleanDate);
+    }
+    const cleanEndDate =
+      effectiveEndDate.trim() && effectiveEndDate.trim() >= cleanDate
+        ? effectiveEndDate.trim().slice(0, 10)
+        : undefined;
+
     const cleanItems = items.map((it) => ({
       ...it,
       title: it.title.trim() || COST_CATEGORY_META[it.category].label
     }));
     setItems(cleanItems);
 
+    const primary = finalLinked[0];
+    const existingMatched = editingProfileId
+      ? costProfiles.find((p) => p.id === editingProfileId)
+      : undefined;
+
     const saved = onSaveCostProfile({
       id: editingProfileId,
-      entityId: selectedProduct.id,
-      entityType: selectedProduct.entityType,
-      entityName: selectedProduct.name,
-      eurToEgpRate: eurToEgpRate > 0 ? eurToEgpRate : 52,
-      defaultExpectedPax: Math.max(1, defaultExpectedPax || 1),
+      profileName: profileName.trim() || undefined,
+      effectiveDate: cleanDate,
+      effectiveEndDate: cleanEndDate,
+      linkedEntities: finalLinked,
+      entityId: primary.entityId,
+      entityType: primary.entityType,
+      entityName: primary.entityName,
+      eurToEgpRate: existingMatched?.eurToEgpRate || 52,
+      defaultExpectedPax:
+        existingMatched?.defaultExpectedPax || selectedProduct?.maxPax || 6,
+      depositSettlementMode,
       items: cleanItems,
-      actualRuns,
+      actualRuns: existingMatched?.actualRuns || [],
       notes: profileNotes.trim()
     });
     setEditingProfileId(saved.id);
+    setLinkedEntities(getCostProfileLinkedEntities(saved));
     if (onSyncCostItemsToLedger && cleanItems.some((it) => Boolean(it.assignedProfileId))) {
       const computedItems = cleanItems.map((it) => ({
         item: it,
-        impactEGP: computeLineItemCostEGP(
-          it,
-          Math.max(1, defaultExpectedPax || 1),
-          economics.grossRevenueEGP,
-          eurToEgpRate > 0 ? eurToEgpRate : 52
-        )
+        impactEGP:
+          it.calculationMethod === 'fixed_per_run'
+            ? computeLineItemCostEGP(it, 1, 0, existingMatched?.eurToEgpRate || 52)
+            : 0
       }));
       void onSyncCostItemsToLedger({
-        entityId: selectedProduct.id,
-        entityName: selectedProduct.name,
+        entityId: primary.entityId,
+        entityName: primary.entityName,
         computedItems
       });
     }
-    notify(`تم حفظ ملف التكلفة التشغيلية لـ «${selectedProduct.name}» ومزامنة مستحقات الموردين.`);
+    const labelText = saved.profileName || primary.entityName;
+    notify(
+      `تم حفظ ملف التشغيل «${labelText}» بتاريخ ${cleanDate} (${finalLinked.length} نشاط/رحلة) بنجاح.`
+    );
   };
 
-  const handleLogActualRun = () => {
-    if (!selectedProduct) return;
-    const runEcon = computeProductEconomics({
-      entity: selectedProduct.raw,
-      items,
-      segment: newRunSegment,
-      paxCount: Math.max(1, newRunPax),
-      eurToEgpRate,
-      platformPricingSettings,
-      deductPlatformFees
-    });
-
-    const record: ActualRunCostRecord = {
-      id: `run-${Date.now().toString().slice(-6)}`,
-      runDate: newRunDate || new Date().toISOString().split('T')[0],
-      segment: newRunSegment,
-      paxCount: Math.max(1, newRunPax),
-      revenueEGP: Math.round(runEcon.netOwnerRevenueEGP),
-      internalCostEGP: Math.round(runEcon.internalTotalEGP),
-      externalCostEGP: Math.round(runEcon.externalTotalEGP),
-      totalCostEGP: Math.round(runEcon.totalCostEGP),
-      netProfitEGP: Math.round(runEcon.netProfitEGP),
-      notes: newRunNotes.trim()
-    };
-    const nextRuns = [record, ...actualRuns];
-    setActualRuns(nextRuns);
-    setNewRunNotes('');
-
-    const saved = onSaveCostProfile({
-      id: editingProfileId,
-      entityId: selectedProduct.id,
-      entityType: selectedProduct.entityType,
-      entityName: selectedProduct.name,
-      eurToEgpRate: eurToEgpRate > 0 ? eurToEgpRate : 52,
-      defaultExpectedPax: Math.max(1, defaultExpectedPax || 1),
-      items,
-      actualRuns: nextRuns,
-      notes: profileNotes.trim()
-    });
-    setEditingProfileId(saved.id);
-    notify('تم تسجيل التشغيلة الفعلية وحفظها في السجل.');
-  };
-
-  const handleDeleteSingleRun = (runId: string) => {
-    const nextRuns = actualRuns.filter((r) => r.id !== runId);
-    setActualRuns(nextRuns);
-    setSelectedRunIds((prev) => prev.filter((id) => id !== runId));
-    if (selectedProduct && editingProfileId) {
-      onSaveCostProfile({
-        id: editingProfileId,
-        entityId: selectedProduct.id,
-        entityType: selectedProduct.entityType,
-        entityName: selectedProduct.name,
-        eurToEgpRate,
-        defaultExpectedPax,
-        items,
-        actualRuns: nextRuns,
-        notes: profileNotes.trim()
+  // Only show cost profiles where at least one linked entity belongs to current subscriber
+  const subscriberOwnedProfiles = useMemo(() => {
+    const ownedKeySet = new Set(productCandidates.map((p) => `${p.entityType}:${p.id}`));
+    return costProfiles
+      .filter((p) => {
+        if (p.ownerId !== currentUser.id) return false;
+        if (ownedKeySet.size === 0) return true;
+        return getCostProfileLinkedEntities(p).some((ref) =>
+          ownedKeySet.has(`${ref.entityType}:${ref.entityId}`)
+        );
+      })
+      .sort((a, b) => {
+        const dA = getCostProfileEffectiveDate(a);
+        const dB = getCostProfileEffectiveDate(b);
+        if (dA !== dB) return dB.localeCompare(dA);
+        return (b.updatedAt || '').localeCompare(a.updatedAt || '');
       });
-    }
-  };
-
-  const handleBulkDeleteRuns = () => {
-    if (selectedRunIds.length === 0) return;
-    const idSet = new Set(selectedRunIds);
-    const nextRuns = actualRuns.filter((r) => !idSet.has(r.id));
-    setActualRuns(nextRuns);
-    setSelectedRunIds([]);
-    if (selectedProduct && editingProfileId) {
-      onSaveCostProfile({
-        id: editingProfileId,
-        entityId: selectedProduct.id,
-        entityType: selectedProduct.entityType,
-        entityName: selectedProduct.name,
-        eurToEgpRate,
-        defaultExpectedPax,
-        items,
-        actualRuns: nextRuns,
-        notes: profileNotes.trim()
-      });
-    }
-  };
+  }, [costProfiles, productCandidates, currentUser.id]);
 
   const filteredProfiles = useMemo(() => {
     const q = registrySearch.trim().toLowerCase();
-    return costProfiles.filter((p) => {
-      if (registryTypeFilter !== 'all' && p.entityType !== registryTypeFilter) return false;
+    return subscriberOwnedProfiles.filter((p) => {
+      const refs = getCostProfileLinkedEntities(p);
+      if (
+        registryTypeFilter !== 'all' &&
+        !refs.some((ref) => ref.entityType === registryTypeFilter)
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
-        p.entityName.toLowerCase().includes(q) ||
-        p.entityId.toLowerCase().includes(q)
+        (p.profileName || '').toLowerCase().includes(q) ||
+        (p.effectiveDate || '').toLowerCase().includes(q) ||
+        (p.effectiveEndDate || '').toLowerCase().includes(q) ||
+        refs.some(
+          (ref) =>
+            ref.entityName.toLowerCase().includes(q) ||
+            ref.entityId.toLowerCase().includes(q)
+        )
       );
     });
-  }, [costProfiles, registrySearch, registryTypeFilter]);
+  }, [subscriberOwnedProfiles, registrySearch, registryTypeFilter]);
 
   const allRegistrySelected =
     filteredProfiles.length > 0 &&
     filteredProfiles.every((p) => selectedProfileIds.includes(p.id));
 
-  // Automated Realized Booking P&L derived from live bookings & allocations
-  const realizedBookingPnL = useMemo(() => {
-    const ownedEntityIds = new Set(productCandidates.map((p) => p.id));
-    const relevantAllocs = allocations.filter(
-      (a) =>
-        a.ownerUserId === currentUser.id ||
-        ownedEntityIds.has(a.entityId) ||
-        currentUser.roleKey === 'platform_admin'
-    );
+  // Helper: Render either Internal (owner) or External (partners) Pre-Trip Cost Block
+  const renderCostLayerBlock = (params: {
+    scope: CostScope;
+    title: string;
+    subtitle: string;
+    categories: CostCategory[];
+    sectionItems: OperationalCostLineItem[];
+    fixedTripTotals: CurrencyTotals;
+    perPersonCount: number;
+  }) => {
+    const {
+      scope,
+      title,
+      subtitle,
+      categories,
+      sectionItems,
+      fixedTripTotals,
+      perPersonCount
+    } = params;
+    const isInternal = scope === 'internal';
 
-    const promoDeductionsEGP = [...activityBookings, ...tripBookings].reduce((sum, bk) => {
-      const rate = eurToEgpRate > 0 ? eurToEgpRate : 52;
-      return (
-        sum +
-        (bk.promoDiscountEGP || 0) +
-        (bk.promoDiscountEUR ? bk.promoDiscountEUR * rate : 0)
-      );
-    }, 0);
+    return (
+      <section className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+        {/* Header — Pure Pre-Trip Rates Overview (No Equations) */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+          <div>
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              {isInternal ? (
+                <Fuel className="w-4 h-4 text-cyan-400 shrink-0" />
+              ) : (
+                <Truck className="w-4 h-4 text-amber-400 shrink-0" />
+              )}
+              <span>{title}</span>
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">{subtitle}</p>
+          </div>
 
-    const byEntity = new Map<
-      string,
-      {
-        entityId: string;
-        entityName: string;
-        bookingsCount: number;
-        collectedEGP: number;
-        platformFeesEGP: number;
-        partnerPayoutsEGP: number;
-        refundedEGP: number;
-        ownerNetEGP: number;
-      }
-    >();
-
-    for (const a of relevantAllocs) {
-      const prev = byEntity.get(a.entityId) || {
-        entityId: a.entityId,
-        entityName: a.entityName,
-        bookingsCount: 0,
-        collectedEGP: 0,
-        platformFeesEGP: 0,
-        partnerPayoutsEGP: 0,
-        refundedEGP: 0,
-        ownerNetEGP: 0
-      };
-      const partnerSum = a.payouts
-        .filter((p) => p.partnerRole !== 'platform' && p.partnerRole !== 'activity_owner')
-        .reduce((s, p) => s + p.amountEGP, 0);
-
-      prev.bookingsCount += 1;
-      prev.collectedEGP += a.paidNowEGP;
-      prev.platformFeesEGP += a.platformFeeEGP;
-      prev.partnerPayoutsEGP += partnerSum;
-      prev.refundedEGP += a.refundedEGP;
-      prev.ownerNetEGP += a.ownerNetEGP;
-      byEntity.set(a.entityId, prev);
-    }
-
-    const rows = Array.from(byEntity.values());
-    const totals = rows.reduce(
-      (acc, r) => ({
-        bookingsCount: acc.bookingsCount + r.bookingsCount,
-        collectedEGP: acc.collectedEGP + r.collectedEGP,
-        platformFeesEGP: acc.platformFeesEGP + r.platformFeesEGP,
-        partnerPayoutsEGP: acc.partnerPayoutsEGP + r.partnerPayoutsEGP,
-        refundedEGP: acc.refundedEGP + r.refundedEGP,
-        ownerNetEGP: acc.ownerNetEGP + r.ownerNetEGP
-      }),
-      {
-        bookingsCount: 0,
-        collectedEGP: 0,
-        platformFeesEGP: 0,
-        partnerPayoutsEGP: 0,
-        refundedEGP: 0,
-        ownerNetEGP: 0
-      }
-    );
-
-    return { rows, totals, promoDeductionsEGP: Math.round(promoDeductionsEGP) };
-  }, [allocations, activityBookings, tripBookings, currentUser.id, currentUser.roleKey, eurToEgpRate, productCandidates]);
-
-  const renderLineItemsSection = (
-    scope: CostScope,
-    sectionTitle: string,
-    sectionSubtitle: string,
-    categories: CostCategory[],
-    sectionItems: OperationalCostLineItem[],
-    subtotalEGP: number
-  ) => (
-    <section className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
-        <div>
-          <h3 className="text-base font-bold text-white flex items-center gap-2">
-            {scope === 'internal' ? (
-              <Fuel className="w-4 h-4 text-cyan-400" />
-            ) : (
-              <Truck className="w-4 h-4 text-amber-400" />
-            )}
-            <span>{sectionTitle}</span>
-          </h3>
-          <p className="text-xs text-slate-400 mt-0.5">{sectionSubtitle}</p>
-        </div>
-
-        <div className="flex items-center gap-4">
-          <div className="text-left">
-            <span className="text-[11px] text-slate-400 block">
-              الإجمالي عند {simPax} أفراد
-            </span>
-            <span className="text-sm font-bold font-mono tabular-nums text-white">
-              {formatEgp(subtotalEGP)}
-            </span>
+          <div className="flex flex-wrap items-center gap-4 text-xs">
+            <div>
+              <span className="text-[10px] text-slate-400 block">على مستوى الرحلة</span>
+              <span
+                className={`font-mono tabular-nums font-bold ${
+                  isInternal ? 'text-cyan-300' : 'text-amber-300'
+                }`}
+              >
+                {formatMultiCurrencyTotals(fixedTripTotals, '0')}
+              </span>
+            </div>
+            <span className="text-slate-700" aria-hidden="true">|</span>
+            <div>
+              <span className="text-[10px] text-slate-400 block">بنود بالفرد</span>
+              <span className="font-mono tabular-nums font-bold text-emerald-300">
+                {perPersonCount} {perPersonCount === 1 ? 'بند' : 'بنود'}
+              </span>
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* Quick Category Add Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          {categories.map((cat) => (
+        {/* Add Buttons Bar from Unified Master Reference (المرجع الموحد) */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {(isInternal ? internalRefItems : externalRefItems).length > 0
+              ? (isInternal ? internalRefItems : externalRefItems).map((refItem) => (
+                  <button
+                    key={refItem.id}
+                    type="button"
+                    onClick={() =>
+                      handleAddLineItem(scope, refItem.baseCategory, 'fixed_per_run', refItem)
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Plus
+                      className={`w-3.5 h-3.5 ${isInternal ? 'text-cyan-400' : 'text-amber-400'}`}
+                    />
+                    <span>{refItem.name}</span>
+                  </button>
+                ))
+              : categories.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => handleAddLineItem(scope, cat, 'fixed_per_run')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Plus
+                      className={`w-3.5 h-3.5 ${isInternal ? 'text-cyan-400' : 'text-amber-400'}`}
+                    />
+                    <span>
+                      {isInternal
+                        ? COST_CATEGORY_META[cat].label
+                        : EXTERNAL_CATEGORY_PARTNER_LABELS[
+                            cat as 'reps' | 'transport' | 'external_crew'
+                          ]}
+                    </span>
+                  </button>
+                ))}
+          </div>
+
+          {!isInternal && selectedProduct && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handlePullLogisticsCost}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-950 hover:bg-slate-800 border border-amber-700/50 text-amber-300 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Truck className="w-3.5 h-3.5" />
+                <span>استيراد النقل المسجل</span>
+              </button>
+
+              {linkedEquipmentsForProduct.map((eq) => (
+                <button
+                  key={eq.id}
+                  type="button"
+                  onClick={() => handleImportLinkedEquipmentCost(eq)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-950 hover:bg-slate-800 border border-cyan-700/50 text-cyan-300 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>معدة: {eq.name}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Items List */}
+        {sectionItems.length === 0 ? (
+          <div className="bg-slate-950/60 border border-dashed border-slate-800 rounded-xl p-5 text-center space-y-2.5">
+            <p className="text-xs text-slate-400">
+              {isInternal
+                ? 'لا توجد بنود تكلفة داخلية تخص صاحب النشاط مسجلة لهذا المنتج بعد.'
+                : 'لا توجد بنود تكلفة خارجية (مندوب، سائق، صاحب معدة) مسجلة لهذا المنتج بعد.'}
+            </p>
             <button
-              key={cat}
               type="button"
-              onClick={() => handleAddLineItem(scope, cat)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => {
+                const defaultRef = (isInternal ? internalRefItems : externalRefItems)[0];
+                handleAddLineItem(
+                  scope,
+                  defaultRef ? defaultRef.baseCategory : categories[0],
+                  'fixed_per_run',
+                  defaultRef
+                );
+              }}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold text-white transition-colors cursor-pointer ${
+                isInternal
+                  ? 'bg-cyan-600 hover:bg-cyan-500'
+                  : 'bg-amber-600 hover:bg-amber-500'
+              }`}
             >
-              <Plus className="w-3.5 h-3.5 text-cyan-400" />
-              <span>{COST_CATEGORY_META[cat].label}</span>
+              <Plus className="w-3.5 h-3.5" />
+              <span>{isInternal ? 'إضافة بند داخلي' : 'إضافة حصة شريك خارجي'}</span>
             </button>
-          ))}
-        </div>
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-800/80 border border-slate-800 rounded-xl overflow-hidden bg-slate-950/50">
+            {sectionItems.map((item) => {
+              const isPerPerson = item.calculationMethod === 'per_person';
+              const isTripLevel = item.calculationMethod === 'fixed_per_run';
+              const refPool = isInternal ? internalRefItems : externalRefItems;
 
-        {scope === 'external' && selectedProduct && (
-          <button
-            type="button"
-            onClick={handlePullLogisticsCost}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-950 hover:bg-slate-800 border border-amber-700/50 text-amber-300 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Truck className="w-3.5 h-3.5" />
-            <span>سحب رسوم النقل من اللوجستيات</span>
-          </button>
-        )}
-      </div>
+              return (
+                <div key={item.id} className="p-3.5 space-y-3 hover:bg-slate-900/40 transition-colors">
+                  {/* Top Row: Unified Master Reference Item/Partner Type + Partner Profile (if external) + Description + Two-Mode Switcher */}
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+                    <div className="md:col-span-3">
+                      <label className="text-[10px] text-slate-400 block mb-1">
+                        {isInternal
+                          ? 'بند صاحب النشاط (المرجع الموحد)'
+                          : 'نوع الشريك (المرجع الموحد)'}
+                      </label>
+                      {refPool.length > 0 ? (
+                        <select
+                          value={
+                            item.catalogRefId && refPool.some((r) => r.id === item.catalogRefId)
+                              ? item.catalogRefId
+                              : ''
+                          }
+                          onChange={(e) => {
+                            const chosen = refPool.find((r) => r.id === e.target.value);
+                            if (chosen) {
+                              const prevRef = refPool.find((r) => r.id === item.catalogRefId);
+                              const shouldSyncTitle = !item.title || item.title === prevRef?.name;
+                              handleUpdateLineItem(item.id, {
+                                catalogRefId: chosen.id,
+                                catalogRefName: chosen.name,
+                                category: chosen.baseCategory,
+                                ...(shouldSyncTitle ? { title: chosen.name } : {})
+                              });
+                            }
+                          }}
+                          className="w-full min-h-[38px] bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-cyan-500 cursor-pointer"
+                        >
+                          {!item.catalogRefId && (
+                            <option value="">
+                              {COST_CATEGORY_META[item.category].label} (اختر من المرجع)
+                            </option>
+                          )}
+                          {refPool.map((refItem) => (
+                            <option key={refItem.id} value={refItem.id}>
+                              {refItem.name}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <select
+                          value={item.category}
+                          onChange={(e) =>
+                            handleUpdateLineItem(item.id, {
+                              category: e.target.value as CostCategory
+                            })
+                          }
+                          className="w-full min-h-[38px] bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-cyan-500 cursor-pointer"
+                        >
+                          {categories.map((c) => (
+                            <option key={c} value={c}>
+                              {isInternal
+                                ? COST_CATEGORY_META[c].label
+                                : EXTERNAL_CATEGORY_PARTNER_LABELS[
+                                    c as 'reps' | 'transport' | 'external_crew'
+                                  ]}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
 
-      {/* Line Items Table / Rows */}
-      {sectionItems.length === 0 ? (
-        <div className="bg-slate-950/60 border border-dashed border-slate-800 rounded-xl p-5 text-center space-y-2">
-          <p className="text-xs text-slate-400">
-            لا توجد بنود مسجلة في {sectionTitle} لهذا المنتج بعد.
-          </p>
-          <button
-            type="button"
-            onClick={() => handleAddLineItem(scope, categories[0])}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>إضافة أول بند</span>
-          </button>
-        </div>
-      ) : (
-        <div className="divide-y divide-slate-800/80 border border-slate-800 rounded-xl overflow-hidden bg-slate-950/50">
-          {sectionItems.map((item) => {
-            const impactEGP = computeLineItemCostEGP(
-              item,
-              simPax,
-              economics.grossRevenueEGP,
-              eurToEgpRate
-            );
-            const meta = COST_CATEGORY_META[item.category];
-            return (
-              <div key={item.id} className="p-3.5 space-y-2.5 hover:bg-slate-900/40 transition-colors">
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
-                  {/* Category */}
-                  <div className="md:col-span-3">
-                    <label className="text-[10px] text-slate-400 block mb-1">الفئة</label>
-                    <select
-                      value={item.category}
-                      onChange={(e) =>
-                        handleUpdateLineItem(item.id, {
-                          category: e.target.value as CostCategory
-                        })
-                      }
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-cyan-500"
-                    >
-                      {categories.map((c) => (
-                        <option key={c} value={c}>
-                          {COST_CATEGORY_META[c].label}
-                        </option>
-                      ))}
-                    </select>
+                    {!isInternal && (
+                      <div className="md:col-span-3">
+                        <label className="text-[10px] text-slate-400 block mb-1">
+                          اسم الشريك ({item.catalogRefName || 'مندوب / سائق / صاحب معدة'})
+                        </label>
+                        <select
+                          value={item.assignedProfileId || ''}
+                          onChange={(e) => {
+                            const chosen = personProfiles.find((p) => p.id === e.target.value);
+                            handleUpdateLineItem(item.id, {
+                              assignedProfileId: chosen?.id || undefined,
+                              assignedProfileName: chosen?.name || undefined
+                            });
+                          }}
+                          className="w-full min-h-[38px] bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-cyan-500 cursor-pointer"
+                        >
+                          <option value="">-- شريك عام / غير محدد --</option>
+                          {personProfiles.map((prof) => (
+                            <option key={prof.id} value={prof.id}>
+                              {prof.name} (
+                              {prof.roles.map((r) => PERSON_ROLE_LABELS[r]).join(' · ')})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div className={isInternal ? 'md:col-span-5' : 'md:col-span-3'}>
+                      <label className="text-[10px] text-slate-400 block mb-1">بيان التكلفة</label>
+                      <input
+                        type="text"
+                        value={item.title}
+                        placeholder={
+                          item.catalogRefName || COST_CATEGORY_META[item.category].placeholder
+                        }
+                        onChange={(e) =>
+                          handleUpdateLineItem(item.id, { title: e.target.value })
+                        }
+                        className="w-full min-h-[38px] bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                      />
+                    </div>
+
+                    {/* Two-Mode Calculation Switcher: على مستوى الرحلة vs بالفرد */}
+                    <div className={isInternal ? 'md:col-span-4' : 'md:col-span-3'}>
+                      <label className="text-[10px] text-slate-400 block mb-1">
+                        احتساب التكلفة على بندين
+                      </label>
+                      <div className="grid grid-cols-2 gap-1 p-1 bg-slate-900 border border-slate-800 rounded-lg">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUpdateLineItem(item.id, { calculationMethod: 'fixed_per_run' })
+                          }
+                          className={`py-1.5 px-2 rounded-md text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                            isTripLevel
+                              ? 'bg-cyan-600 text-white'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          على مستوى الرحلة
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUpdateLineItem(item.id, { calculationMethod: 'per_person' })
+                          }
+                          className={`py-1.5 px-2 rounded-md text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                            isPerPerson
+                              ? 'bg-emerald-600 text-white'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          بالفرد
+                        </button>
+                      </div>
+                    </div>
                   </div>
 
-                  {/* Title */}
-                  <div className="md:col-span-4">
-                    <label className="text-[10px] text-slate-400 block mb-1">بيان البند</label>
+                  {/* Identical Pre-Trip Calculation Block for BOTH Internal & External */}
+                  <SharedCostCalculationBlock
+                    scope={scope}
+                    calculationMethod={item.calculationMethod}
+                    unitAmount={item.unitAmount}
+                    currency={item.currency}
+                    perPersonBreakdown={item.perPersonBreakdown}
+                    onChangeUnitAmount={(val) =>
+                      handleUpdateLineItem(item.id, { unitAmount: val, quantity: 1 })
+                    }
+                    onChangeCurrency={(curr) =>
+                      handleUpdateLineItem(item.id, { currency: curr })
+                    }
+                    onChangePerPersonBreakdown={(nextBd) =>
+                      handleUpdateLineItem(item.id, { perPersonBreakdown: nextBd })
+                    }
+                  />
+
+                  {/* Bottom Bar: Notes + Delete Only (No Equations) */}
+                  <div className="flex items-center gap-2.5">
                     <input
                       type="text"
-                      value={item.title}
-                      placeholder={meta.placeholder}
+                      value={item.notes || ''}
+                      placeholder="ملاحظات البند أو شروط الصرف..."
                       onChange={(e) =>
-                        handleUpdateLineItem(item.id, { title: e.target.value })
+                        handleUpdateLineItem(item.id, { notes: e.target.value })
                       }
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                      className="flex-1 min-h-[34px] bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1 text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500"
                     />
-                  </div>
 
-                  {/* Calculation Method */}
-                  <div className="md:col-span-3">
-                    <label className="text-[10px] text-slate-400 block mb-1">طريقة الاحتساب</label>
-                    <select
-                      value={item.calculationMethod}
-                      onChange={(e) =>
-                        handleUpdateLineItem(item.id, {
-                          calculationMethod: e.target.value as CostCalculationMethod
-                        })
-                      }
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-cyan-500"
-                    >
-                      <option value="fixed_per_run">{COST_METHOD_LABELS.fixed_per_run}</option>
-                      <option value="per_person">{COST_METHOD_LABELS.per_person}</option>
-                      <option value="percent_of_price">{COST_METHOD_LABELS.percent_of_price}</option>
-                    </select>
-                  </div>
-
-                  {/* Impact & Delete */}
-                  <div className="md:col-span-2 flex items-end justify-between gap-2 pt-3 md:pt-0">
-                    <div className="text-right">
-                      <span className="text-[10px] text-slate-500 block">الأثر المحسوب</span>
-                      <span className="text-xs font-bold font-mono tabular-nums text-cyan-300">
-                        {formatEgp(impactEGP)}
-                      </span>
-                    </div>
                     <button
                       type="button"
                       onClick={() => handleRemoveLineItem(item.id)}
                       title="حذف هذا البند"
-                      className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-950/40 transition-colors cursor-pointer shrink-0"
+                      className="inline-flex items-center gap-1 px-2.5 min-h-[34px] rounded-lg text-xs text-slate-400 hover:text-rose-400 hover:bg-rose-950/40 border border-slate-800 transition-colors cursor-pointer shrink-0"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>حذف</span>
                     </button>
                   </div>
                 </div>
-
-                {/* Numeric Row: Quantity, Unit Price, Currency, Notes */}
-                <div className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 items-center">
-                  <div className="col-span-1 sm:col-span-2">
-                    <label className="text-[10px] text-slate-500 block mb-0.5">الكمية / العدد</label>
-                    <input
-                      type="number"
-                      min={0}
-                      step="any"
-                      value={item.quantity || ''}
-                      onChange={(e) =>
-                        handleUpdateLineItem(item.id, {
-                          quantity: Math.max(0, parseFloat(e.target.value) || 0)
-                        })
-                      }
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs font-mono tabular-nums text-white focus:outline-none focus:border-cyan-500"
-                    />
-                  </div>
-
-                  <div className="col-span-1 sm:col-span-3">
-                    <label className="text-[10px] text-slate-500 block mb-0.5">
-                      {item.calculationMethod === 'percent_of_price'
-                        ? 'النسبة (%)'
-                        : 'قيمة الوحدة'}
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      step="any"
-                      value={item.unitAmount || ''}
-                      placeholder="0"
-                      onChange={(e) =>
-                        handleUpdateLineItem(item.id, {
-                          unitAmount: Math.max(0, parseFloat(e.target.value) || 0)
-                        })
-                      }
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs font-mono tabular-nums text-white focus:outline-none focus:border-cyan-500"
-                    />
-                  </div>
-
-                  <div className="col-span-1 sm:col-span-2">
-                    <label className="text-[10px] text-slate-500 block mb-0.5">العملة</label>
-                    <select
-                      disabled={item.calculationMethod === 'percent_of_price'}
-                      value={item.currency}
-                      onChange={(e) =>
-                        handleUpdateLineItem(item.id, {
-                          currency: e.target.value as CostCurrency
-                        })
-                      }
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1.5 text-xs font-mono text-slate-200 disabled:opacity-50 focus:outline-none focus:border-cyan-500"
-                    >
-                      <option value="EGP">ج.م (EGP)</option>
-                      <option value="EUR">يورو (EUR)</option>
-                    </select>
-                  </div>
-
-                  <div className="col-span-1 sm:col-span-3">
-                    <label className="text-[10px] text-slate-500 block mb-0.5">المستفيد (سائق / مورد / باجي)</label>
-                    <select
-                      value={item.assignedProfileId || ''}
-                      onChange={(e) => {
-                        const chosen = personProfiles.find((p) => p.id === e.target.value);
-                        handleUpdateLineItem(item.id, {
-                          assignedProfileId: chosen?.id || undefined,
-                          assignedProfileName: chosen?.name || undefined
-                        });
-                      }}
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-cyan-500"
-                    >
-                      <option value="">-- تكلفة عامة / بدون تحديد شخص --</option>
-                      {personProfiles.map((prof) => (
-                        <option key={prof.id} value={prof.id}>
-                          {prof.name} ({prof.companyName})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="col-span-1 sm:col-span-2">
-                    <label className="text-[10px] text-slate-500 block mb-0.5">ملاحظات تشغيلية</label>
-                    <input
-                      type="text"
-                      value={item.notes || ''}
-                      placeholder="تفاصيل..."
-                      onChange={(e) =>
-                        handleUpdateLineItem(item.id, { notes: e.target.value })
-                      }
-                      className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500"
-                    />
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </section>
-  );
+              );
+            })}
+          </div>
+        )}
+      </section>
+    );
+  };
 
   return (
     <div className="space-y-6">
@@ -851,813 +1092,632 @@ export const OperationalCostsManager: React.FC<OperationalCostsManagerProps> = (
         <div>
           <h1 className="text-xl font-bold text-white flex items-center gap-2.5">
             <Coins className="w-5 h-5 text-amber-400" />
-            <span>التكلفة التشغيلية واقتصاديات المنتج</span>
+            <span>التكلفة التشغيلية (إعداد ما قبل الرحلة)</span>
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            تحليل التكاليف الداخلية والخارجية لكل نشاط أو رحلة، ومطابقتها مع الأسعار لحساب صافي الربح ونقطة التعادل.
+            حدد تكلفة النشاط أو الرحلة الخاصة بحساب «{currentUser.name}» قبل التنفيذ (على مستوى الرحلة أو سعر الفرد بعملته)، ليتم احتساب الكميات والأرباح تلقائياً بعد انتهاء الرحلة.
           </p>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0">
           {feedbackMsg && (
             <span className="text-xs text-emerald-300 font-medium">{feedbackMsg}</span>
+          )}
+          {selectedProduct && (
+            <button
+              type="button"
+              onClick={() => startNewProfileForProduct(selectedProduct)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 text-amber-400" />
+              <span>ملف تشغيل جديد</span>
+            </button>
           )}
           <button
             type="button"
             onClick={handleSaveCurrentProfile}
-            disabled={!selectedProduct}
+            disabled={!selectedProduct && linkedEntities.length === 0}
             className="inline-flex items-center gap-2 px-4 py-2 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Check className="w-4 h-4" />
-            <span>{editingProfileId ? 'تحديث ملف التكلفة' : 'حفظ ملف التكلفة'}</span>
+            <span>{editingProfileId ? 'تحديث ملف التشغيل' : 'حفظ ملف التشغيل الجديد'}</span>
           </button>
         </div>
       </div>
 
-      {/* Empty Products Guard */}
+      {/* Empty Guard when subscriber has no owned activities or trips */}
       {productCandidates.length === 0 ? (
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center space-y-2">
-          <p className="text-sm font-bold text-white">لا توجد أنشطة أو رحلات مسجلة لحسابك الحالي</p>
+          <Building2 className="w-8 h-8 text-slate-500 mx-auto" />
+          <p className="text-sm font-bold text-white">
+            لا توجد أنشطة أو رحلات مسجلة لحساب «{currentUser.name}» حالياً
+          </p>
           <p className="text-xs text-slate-400">
-            أضف نشاطاً من قسم «إدارة نشاط» أو رحلة من «إدارة الرحلات» أولاً لتتمكن من تسعير وتكليف تشغيلها هنا.
+            تظهر هنا الأنشطة والرحلات المسجلة في النظام والتي تخص المشترك الحالي فقط. أضف نشاطاً أو رحلة أولاً ثم عد لإعداد تكلفتها التشغيلية.
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* =====================================================
-              MAIN COLUMN (8 columns): Selector + Cost Layers + Logs
+              MAIN COLUMN (8 cols): Category -> Activity/Trip -> Date & Multi-Link -> Cost Blocks
           ===================================================== */}
           <div className="lg:col-span-8 space-y-6">
-            {/* 1. Product Selector & Currency / Capacity Settings */}
-            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
-                <h2 className="text-base font-bold text-white flex items-center gap-2">
-                  <TrendingUp className="w-4 h-4 text-cyan-400" />
-                  <span>1. اختيار المنتج (نشاط أو رحلة) ومعايير التشغيل</span>
-                </h2>
-                {selectedProduct && (
-                  <div className="flex items-center gap-2 text-xs text-slate-400">
-                    <span>{selectedProduct.entityType === 'trip' ? 'رحلة' : 'نشاط'}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{selectedProduct.city}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums">
-                      السعة {selectedProduct.minPax}–{selectedProduct.maxPax} فرد
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-                {/* Searchable Product Dropdown */}
-                <div className="md:col-span-7 relative" ref={productDropdownRef}>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1.5">
-                    النشاط أو الرحلة المستهدفة
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setIsProductDropdownOpen((prev) => !prev)}
-                    className="w-full bg-slate-950 border border-slate-700 hover:border-cyan-500/70 rounded-xl px-3.5 py-2.5 text-xs text-white flex items-center justify-between gap-2 transition-colors cursor-pointer"
-                  >
-                    <span className="truncate font-semibold">
-                      {selectedProduct
-                        ? `${selectedProduct.entityType === 'trip' ? 'رحلة:' : 'نشاط:'} ${selectedProduct.name}`
-                        : 'اختر النشاط أو الرحلة...'}
-                    </span>
-                    <ChevronDown
-                      className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
-                        isProductDropdownOpen ? 'rotate-180' : ''
-                      }`}
-                    />
-                  </button>
-
-                  {isProductDropdownOpen && (
-                    <div className="absolute right-0 left-0 mt-2 z-40 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl p-3 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
-                        <div className="flex items-center gap-1 p-0.5 bg-slate-950 rounded-lg border border-slate-800 text-[11px]">
-                          {(
-                            [
-                              { id: 'all', label: 'الكل' },
-                              { id: 'activity', label: 'الأنشطة' },
-                              { id: 'trip', label: 'الرحلات' }
-                            ] as const
-                          ).map((tab) => (
-                            <button
-                              key={tab.id}
-                              type="button"
-                              onClick={() => setProductTypeFilter(tab.id)}
-                              className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
-                                productTypeFilter === tab.id
-                                  ? 'bg-cyan-600 text-white'
-                                  : 'text-slate-400 hover:text-white'
-                              }`}
-                            >
-                              {tab.label}
-                            </button>
-                          ))}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setIsProductDropdownOpen(false)}
-                          aria-label="إغلاق القائمة"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-
-                      <div className="relative">
-                        <Search className="w-3.5 h-3.5 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          value={productSearchQuery}
-                          onChange={(e) => setProductSearchQuery(e.target.value)}
-                          placeholder="ابحث باسم النشاط أو الرحلة أو المدينة..."
-                          className="w-full bg-slate-950 border border-slate-800 rounded-lg pr-9 pl-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
-                        />
-                      </div>
-
-                      <div className="max-h-56 overflow-y-auto divide-y divide-slate-800/70">
-                        {filteredCandidates.length === 0 ? (
-                          <div className="py-4 text-center text-xs text-slate-500">
-                            لا توجد نتائج مطابقة للبحث.
-                          </div>
-                        ) : (
-                          filteredCandidates.map((cand) => {
-                            const key = `${cand.entityType}:${cand.id}`;
-                            const isSelected =
-                              selectedProduct?.id === cand.id &&
-                              selectedProduct?.entityType === cand.entityType;
-                            const hasSavedCost = costProfiles.some(
-                              (p) => p.entityId === cand.id && p.entityType === cand.entityType
-                            );
-                            return (
-                              <button
-                                key={key}
-                                type="button"
-                                onClick={() => {
-                                  setSelectedProductKey(key);
-                                  setIsProductDropdownOpen(false);
-                                }}
-                                className={`w-full px-3 py-2.5 text-right flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
-                                  isSelected
-                                    ? 'bg-cyan-950/60 text-cyan-200 font-bold'
-                                    : 'text-slate-200 hover:bg-slate-800/70'
-                                }`}
-                              >
-                                <div className="min-w-0">
-                                  <div className="truncate">{cand.name}</div>
-                                  <div className="text-[11px] text-slate-400">
-                                    {cand.entityType === 'trip' ? 'رحلة' : 'نشاط'} · {cand.city}
-                                  </div>
-                                </div>
-                                <div className="flex items-center gap-2 shrink-0 text-[11px]">
-                                  {hasSavedCost && (
-                                    <span className="text-emerald-400 font-medium">له ملف تكلفة</span>
-                                  )}
-                                  {isSelected && <Check className="w-3.5 h-3.5 text-cyan-400" />}
-                                </div>
-                              </button>
-                            );
-                          })
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* EUR Exchange Rate */}
-                <div className="md:col-span-2">
-                  <label className="text-xs font-semibold text-slate-300 block mb-1.5">
-                    سعر صرف اليورو (ج.م)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    step="0.5"
-                    value={eurToEgpRate || ''}
-                    onChange={(e) =>
-                      setEurToEgpRate(Math.max(1, parseFloat(e.target.value) || 52))
-                    }
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs font-mono tabular-nums text-white focus:outline-none focus:border-cyan-500"
-                  />
-                </div>
-
-                {/* Default Expected Pax */}
-                <div className="md:col-span-3">
-                  <label className="text-xs font-semibold text-slate-300 block mb-1.5">
-                    متوسط الأفراد للتشغيلة
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={defaultExpectedPax || ''}
-                    onChange={(e) => {
-                      const val = Math.max(1, parseInt(e.target.value, 10) || 1);
-                      setDefaultExpectedPax(val);
-                      setSimPax(val);
-                    }}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs font-mono tabular-nums text-white focus:outline-none focus:border-cyan-500"
-                  />
-                </div>
-              </div>
-
-              {/* Linked Pricing Snapshot (clean horizontal strip) */}
-              {selectedProduct && (
-                <div className="pt-3 border-t border-slate-800 grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
-                  <div>
-                    <span className="text-[10px] text-slate-400 block">مصري B2C</span>
-                    <span className="font-mono tabular-nums font-bold text-white">
-                      {selectedProduct.raw.pricing.egyptianB2C.adultEGP.toLocaleString()} ج.م
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-400 block">أجنبي B2C</span>
-                    <span className="font-mono tabular-nums font-bold text-cyan-300">
-                      €{selectedProduct.raw.pricing.foreignerB2C.adultEUR.toLocaleString()}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-400 block">شركات مصري B2B</span>
-                    <span className="font-mono tabular-nums font-bold text-emerald-300">
-                      {(selectedProduct.raw.pricing.egyptianB2B?.adultEGP || 0).toLocaleString()} ج.م
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-400 block">شركات أجنبي B2B</span>
-                    <span className="font-mono tabular-nums font-bold text-amber-300">
-                      €{(selectedProduct.raw.pricing.foreignerB2B?.adultEUR || 0).toLocaleString()}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-slate-400 block">رسوم نقل اللوجستيات</span>
-                    <span className="font-mono tabular-nums font-semibold text-slate-200">
-                      {selectedProduct.raw.logistics.separateTransferFeeEGP || 0} ج.م
-                    </span>
-                  </div>
-                </div>
-              )}
-            </section>
-
-            {/* 2. Internal Operational Costs */}
-            {renderLineItemsSection(
-              'internal',
-              '2. التكلفة التشغيلية الداخلية',
-              'طاقم العمل الداخلي، المواد البترولية والوقود، وأي مصروفات تشغيلية مباشرة للنشاط أو الرحلة.',
-              INTERNAL_CATEGORIES,
-              internalItems,
-              economics.internalTotalEGP
-            )}
-
-            {/* 3. External Costs */}
-            {renderLineItemsSection(
-              'external',
-              '3. التكلفة الخارجية (النقل والمندوبون والطاقم المتعاقد)',
-              'رسوم النقل الخارجي، عمولات المندوبين والوكلاء (نسبة أو ثابتة)، وطاقم العمل المتعاقد من الخارج.',
-              EXTERNAL_CATEGORIES,
-              externalItems,
-              economics.externalTotalEGP
-            )}
-
-            {/* 4. Notes & Actual Runs Inline Log */}
+            {/* Step 1: Category + Activity/Trip + Multiple Dated Profiles + Multi-Product Linking */}
             <section className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
                 <div>
-                  <h3 className="text-base font-bold text-white flex items-center gap-2">
-                    <Calendar className="w-4 h-4 text-cyan-400" />
-                    <span>4. ملاحظات التكلفة وسجل التشغيلات الفعلية بالتاريخ</span>
-                  </h3>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    اعتماد لقطة تكلفة وربحية فعلية لتاريخ تنفيذ محدد ({actualRuns.length} تشغيلة مسجلة)
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowActualRunsPanel((prev) => !prev)}
-                  className="px-3 py-1.5 bg-slate-950 hover:bg-slate-800 border border-slate-700 text-cyan-300 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {showActualRunsPanel ? 'إخفاء سجل التشغيلات' : 'فتح سجل التشغيلات بالتاريخ'}
-                </button>
-              </div>
-
-              <div>
-                <label className="text-xs font-semibold text-slate-300 block mb-1.5">
-                  ملاحظات هيكل التكلفة للمنتج
-                </label>
-                <textarea
-                  rows={2}
-                  value={profileNotes}
-                  onChange={(e) => setProfileNotes(e.target.value)}
-                  placeholder="أضف ملاحظات عن اتفاقيات الموردين أو شروط احتساب العمولات والوقود..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
-                />
-              </div>
-
-              {showActualRunsPanel && (
-                <div className="space-y-4 pt-3 border-t border-slate-800">
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end bg-slate-950/70 border border-slate-800 rounded-xl p-3.5">
-                    <div className="sm:col-span-3">
-                      <label className="text-[10px] text-slate-400 block mb-1">تاريخ التشغيلة</label>
-                      <input
-                        type="date"
-                        value={newRunDate}
-                        onChange={(e) => setNewRunDate(e.target.value)}
-                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-cyan-500"
-                      />
-                    </div>
-                    <div className="sm:col-span-3">
-                      <label className="text-[10px] text-slate-400 block mb-1">شريحة الحجز</label>
-                      <select
-                        value={newRunSegment}
-                        onChange={(e) => setNewRunSegment(e.target.value as EconomicsSegmentKey)}
-                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none focus:border-cyan-500"
-                      >
-                        {ALL_SEGMENTS.map((seg) => (
-                          <option key={seg} value={seg}>
-                            {ECONOMICS_SEGMENT_LABELS[seg]}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="text-[10px] text-slate-400 block mb-1">عدد العملاء</label>
-                      <input
-                        type="number"
-                        min={1}
-                        value={newRunPax || ''}
-                        onChange={(e) => setNewRunPax(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs font-mono tabular-nums text-white focus:outline-none focus:border-cyan-500"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="text-[10px] text-slate-400 block mb-1">ملاحظة</label>
-                      <input
-                        type="text"
-                        value={newRunNotes}
-                        onChange={(e) => setNewRunNotes(e.target.value)}
-                        placeholder="رقم الرحلة..."
-                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-cyan-500"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <button
-                        type="button"
-                        onClick={handleLogActualRun}
-                        className="w-full px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer"
-                      >
-                        + تسجيل تشغيلة
-                      </button>
-                    </div>
-                  </div>
-
-                  {actualRuns.length > 0 && (
-                    <div className="space-y-2">
-                      {selectedRunIds.length > 0 && (
-                        <div className="flex items-center justify-between bg-rose-950/30 border border-rose-800/40 rounded-lg px-3 py-2 text-xs">
-                          <span className="text-rose-200">
-                            تم تحديد {selectedRunIds.length} تشغيلات
-                          </span>
-                          <button
-                            type="button"
-                            onClick={handleBulkDeleteRuns}
-                            className="inline-flex items-center gap-1.5 px-3 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>حذف المحدد</span>
-                          </button>
-                        </div>
-                      )}
-
-                      <div className="overflow-x-auto border border-slate-800 rounded-xl">
-                        <table className="w-full text-right text-xs">
-                          <thead className="bg-slate-950 text-slate-400 border-b border-slate-800">
-                            <tr>
-                              <th className="p-2.5 w-9">
-                                <input
-                                  type="checkbox"
-                                  checked={
-                                    actualRuns.length > 0 &&
-                                    actualRuns.every((r) => selectedRunIds.includes(r.id))
-                                  }
-                                  onChange={(e) =>
-                                    setSelectedRunIds(
-                                      e.target.checked ? actualRuns.map((r) => r.id) : []
-                                    )
-                                  }
-                                  className="rounded border-slate-600 bg-slate-900 accent-cyan-500 cursor-pointer"
-                                />
-                              </th>
-                              <th className="p-2.5">التاريخ</th>
-                              <th className="p-2.5">الشريحة</th>
-                              <th className="p-2.5">الأفراد</th>
-                              <th className="p-2.5">الإيراد</th>
-                              <th className="p-2.5">إجمالي التكلفة</th>
-                              <th className="p-2.5">صافي الربح</th>
-                              <th className="p-2.5 text-center">حذف</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-800/70 bg-slate-950/40">
-                            {actualRuns.map((run) => (
-                              <tr key={run.id} className="hover:bg-slate-900/50">
-                                <td className="p-2.5">
-                                  <input
-                                    type="checkbox"
-                                    checked={selectedRunIds.includes(run.id)}
-                                    onChange={(e) =>
-                                      setSelectedRunIds((prev) =>
-                                        e.target.checked
-                                          ? [...prev, run.id]
-                                          : prev.filter((id) => id !== run.id)
-                                      )
-                                    }
-                                    className="rounded border-slate-600 bg-slate-900 accent-cyan-500 cursor-pointer"
-                                  />
-                                </td>
-                                <td className="p-2.5 font-mono tabular-nums text-slate-200">
-                                  {run.runDate}
-                                </td>
-                                <td className="p-2.5 text-slate-300">
-                                  {ECONOMICS_SEGMENT_LABELS[run.segment]}
-                                </td>
-                                <td className="p-2.5 font-mono tabular-nums text-white">
-                                  {run.paxCount}
-                                </td>
-                                <td className="p-2.5 font-mono tabular-nums text-cyan-300">
-                                  {formatEgp(run.revenueEGP)}
-                                </td>
-                                <td className="p-2.5 font-mono tabular-nums text-amber-300">
-                                  {formatEgp(run.totalCostEGP)}
-                                </td>
-                                <td
-                                  className={`p-2.5 font-mono tabular-nums font-bold ${
-                                    run.netProfitEGP >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                                  }`}
-                                >
-                                  {formatEgp(run.netProfitEGP)}
-                                </td>
-                                <td className="p-2.5 text-center">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteSingleRun(run.id)}
-                                    title="حذف السجل"
-                                    className="p-1.5 text-slate-400 hover:text-rose-400 rounded-lg hover:bg-rose-950/40 cursor-pointer"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </section>
-          </div>
-
-          {/* =====================================================
-              SIDEBAR COLUMN (4 columns, sticky): Profit Simulator
-          ===================================================== */}
-          <aside className="lg:col-span-4 lg:sticky lg:top-4 space-y-5">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-              <div className="border-b border-slate-800 pb-3 flex items-center justify-between">
-                <div>
-                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                    <DollarSign className="w-4 h-4 text-emerald-400" />
-                    <span>محاكاة السعر والأرباح</span>
-                  </h3>
+                  <h2 className="text-base font-bold text-white flex items-center gap-2">
+                    <FolderTree className="w-4 h-4 text-cyan-400" />
+                    <span>1. الفئة والنشاط / الرحلة وتاريخ ملف التشغيل</span>
+                  </h2>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    التكلفة ↔ السعر ↔ صافي الربح ونقطة التعادل
+                    يمكن إنشاء أكثر من ملف تشغيل لنفس النشاط/الرحلة بتواريخ مختلفة، أو ربط ملف التشغيل الواحد بأكثر من نشاط أو رحلة.
                   </p>
                 </div>
-              </div>
 
-              {/* Segment Selector */}
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-semibold text-slate-300 block">
-                  شريحة البيع للمحاكاة
-                </label>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {ALL_SEGMENTS.map((seg) => (
+                {/* Record Kind Segmented Filter */}
+                <div className="flex items-center gap-1 p-1 bg-slate-950 border border-slate-800 rounded-lg text-xs">
+                  {(
+                    [
+                      { id: 'all', label: 'الكل' },
+                      { id: 'activity', label: 'الأنشطة' },
+                      { id: 'trip', label: 'الرحلات' }
+                    ] as const
+                  ).map((tab) => (
                     <button
-                      key={seg}
+                      key={tab.id}
                       type="button"
-                      onClick={() => setSimSegment(seg)}
-                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border text-center transition-colors cursor-pointer ${
-                        simSegment === seg
-                          ? 'bg-cyan-600/25 border-cyan-500 text-cyan-200'
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
-                      } ${seg === 'privateGroup' ? 'col-span-2' : ''}`}
+                      onClick={() => setEntityKindFilter(tab.id)}
+                      className={`px-3 py-1 rounded-md font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                        entityKindFilter === tab.id
+                          ? 'bg-cyan-600 text-white'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
                     >
-                      {ECONOMICS_SEGMENT_LABELS[seg]}
+                      {tab.label}
                     </button>
                   ))}
                 </div>
               </div>
 
-              {/* Pax Simulator */}
-              <div className="space-y-2 pt-2 border-t border-slate-800/80">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-300 font-semibold flex items-center gap-1.5">
-                    <Users className="w-3.5 h-3.5 text-cyan-400" />
-                    <span>عدد العملاء بالمحاكاة:</span>
-                  </span>
-                  <span className="font-mono tabular-nums font-bold text-cyan-300">
-                    {simPax} فرد
-                  </span>
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+                {/* 1A. فئة النشاط أو الرحلة */}
+                <div className="md:col-span-5 space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-300 block">
+                    1) فئة النشاط أو الرحلة
+                  </label>
+                  <select
+                    value={selectedCategory}
+                    onChange={(e) => setSelectedCategory(e.target.value)}
+                    className="w-full min-h-[42px] bg-slate-950 border border-slate-700 hover:border-cyan-500/70 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500 cursor-pointer"
+                  >
+                    <option value="__all__">
+                      جميع الفئات المسجلة ({kindFilteredCandidates.length})
+                    </option>
+                    {categoryOptions.map((opt) => (
+                      <option key={opt.label} value={opt.label}>
+                        {opt.label} ({opt.count})
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
-                <input
-                  type="range"
-                  min={1}
-                  max={Math.max(20, selectedProduct?.maxPax || 20)}
-                  value={simPax}
-                  onChange={(e) => setSimPax(parseInt(e.target.value, 10) || 1)}
-                  className="w-full accent-cyan-500 cursor-pointer"
-                />
-
-                <div className="flex items-center gap-1.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setSimPax(1)}
-                    className="flex-1 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-mono cursor-pointer"
-                  >
-                    1 فرد
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSimPax(Math.max(1, Math.ceil((selectedProduct?.maxPax || 10) / 2)))
+                {/* 1B. اسم النشاط / الرحلة المسجلة بالنظام للمشترك فقط */}
+                <div className="md:col-span-7 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-slate-300">
+                      2) اسم النشاط / الرحلة المسجلة ({categoryFilteredCandidates.length})
+                    </label>
+                    {kindFilteredCandidates.length > 5 && (
+                      <div className="relative w-40">
+                        <Search className="w-3 h-3 text-slate-500 absolute right-2 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={productNameSearch}
+                          onChange={(e) => setProductNameSearch(e.target.value)}
+                          placeholder="تصفية بالاسم..."
+                          className="w-full bg-slate-950 border border-slate-800 rounded-md pr-6 pl-2 py-0.5 text-[11px] text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                        />
+                      </div>
+                    )}
+                  </div>
+                  <select
+                    value={
+                      selectedProduct
+                        ? `${selectedProduct.entityType}:${selectedProduct.id}`
+                        : ''
                     }
-                    className="flex-1 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-mono cursor-pointer"
+                    onChange={(e) => handleSelectProductKey(e.target.value)}
+                    className="w-full min-h-[42px] bg-slate-950 border border-slate-700 hover:border-cyan-500/70 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:outline-none focus:border-cyan-500 cursor-pointer"
                   >
-                    نصف ({Math.max(1, Math.ceil((selectedProduct?.maxPax || 10) / 2))})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSimPax(Math.max(1, selectedProduct?.maxPax || 10))}
-                    className="flex-1 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 font-mono cursor-pointer"
-                  >
-                    السعة ({Math.max(1, selectedProduct?.maxPax || 10)})
-                  </button>
+                    {categoryFilteredCandidates.length === 0 ? (
+                      <option value="">لا توجد نتائج مطابقة ضمن هذه الفئة</option>
+                    ) : (
+                      categoryFilteredCandidates.map((cand) => {
+                        const profilesCount = subscriberOwnedProfiles.filter((p) =>
+                          doesCostProfileMatchEntity(p, cand.id, cand.entityType)
+                        ).length;
+                        return (
+                          <option
+                            key={`${cand.entityType}:${cand.id}`}
+                            value={`${cand.entityType}:${cand.id}`}
+                          >
+                            {cand.entityType === 'trip' ? 'رحلة' : 'نشاط'}: {cand.name} ·{' '}
+                            {cand.city}
+                            {profilesCount > 0 ? ` (${profilesCount} ملف تشغيل)` : ''}
+                          </option>
+                        );
+                      })
+                    )}
+                  </select>
                 </div>
               </div>
 
-              {/* Platform Fees Toggle */}
-              <label className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-xs text-slate-300 cursor-pointer">
-                <span>خصم رسوم المنصة والضرائب</span>
-                <input
-                  type="checkbox"
-                  checked={deductPlatformFees}
-                  onChange={(e) => setDeductPlatformFees(e.target.checked)}
-                  className="w-4 h-4 accent-cyan-500 rounded cursor-pointer"
-                />
-              </label>
+              {/* 1C. ملفات التشغيل الخاصة بهذا النشاط / الرحلة (اختيار ملف أو إنشاء ملف بتاريخ جديد) */}
+              {selectedProduct && (
+                <div className="pt-3 border-t border-slate-800 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-amber-400" />
+                      <span>
+                        ملفات التشغيل المسجلة لـ «{selectedProduct.name}» ({matchedProfilesForSelectedProduct.length})
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => startNewProfileForProduct(selectedProduct)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-200 text-[11px] font-bold transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>إضافة ملف تشغيل جديد بتاريخ جديد</span>
+                    </button>
+                  </div>
 
-              {/* Financial Breakdown */}
-              <div className="space-y-2 pt-3 border-t border-slate-800 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400">سعر بيع الفرد الأساسي</span>
-                  <span className="font-mono tabular-nums text-white font-semibold">
-                    {formatEgp(economics.baseUnitRevenueEGP)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400">إجمالي الإيراد ({simPax} أفراد)</span>
-                  <span className="font-mono tabular-nums text-white font-bold">
-                    {formatEgp(economics.grossRevenueEGP)}
-                  </span>
-                </div>
-                {deductPlatformFees && economics.platformDeductionEGP > 0 && (
-                  <div className="flex items-center justify-between text-slate-400">
-                    <span>رسوم وضرائب المنصة</span>
-                    <span className="font-mono tabular-nums text-rose-300">
-                      -{formatEgp(economics.platformDeductionEGP)}
-                    </span>
-                  </div>
-                )}
-
-                <div className="pt-2 border-t border-slate-800/70 space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-300">التكلفة الداخلية</span>
-                    <span className="font-mono tabular-nums text-cyan-300 font-semibold">
-                      {formatEgp(economics.internalTotalEGP)}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-slate-300">التكلفة الخارجية والعمولات</span>
-                    <span className="font-mono tabular-nums text-amber-300 font-semibold">
-                      {formatEgp(economics.externalTotalEGP)}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] text-slate-400">
-                    <span>ثابت للتشغيلة / متغير للأفراد</span>
-                    <span className="font-mono tabular-nums">
-                      {formatEgp(economics.totalFixedEGP)} /{' '}
-                      {formatEgp(economics.totalCostEGP - economics.totalFixedEGP)}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between font-bold text-white pt-1">
-                    <span>إجمالي التكلفة التشغيلية</span>
-                    <span className="font-mono tabular-nums text-rose-300">
-                      {formatEgp(economics.totalCostEGP)}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] text-slate-400">
-                    <span>متوسط تكلفة الفرد الفعلي</span>
-                    <span className="font-mono tabular-nums">
-                      {formatEgp(economics.costPerPersonEGP)} / فرد
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Net Profit Hero Metric */}
-              <div
-                className={`rounded-xl p-4 border space-y-1.5 ${
-                  economics.netProfitEGP >= 0
-                    ? 'bg-emerald-950/30 border-emerald-700/50'
-                    : 'bg-rose-950/30 border-rose-700/50'
-                }`}
-              >
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-200 font-semibold">صافي الربح المتوقع</span>
-                  <span
-                    className={`font-mono tabular-nums font-bold ${
-                      economics.netProfitEGP >= 0 ? 'text-emerald-300' : 'text-rose-300'
-                    }`}
-                  >
-                    {economics.profitMarginPercent.toFixed(1)}% هامش
-                  </span>
-                </div>
-                <div
-                  className={`text-2xl font-bold font-mono tabular-nums ${
-                    economics.netProfitEGP >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                  }`}
-                >
-                  {formatEgp(economics.netProfitEGP)}
-                </div>
-                <div className="text-[11px] text-slate-300 pt-1 border-t border-slate-800/60 flex items-center justify-between">
-                  <span>نقطة التعادل (Break-even):</span>
-                  <span className="font-mono tabular-nums font-bold text-white">
-                    {economics.hasNegativeMarginPerPax
-                      ? 'خسارة على كل فرد!'
-                      : economics.breakEvenPax !== null
-                      ? `${economics.breakEvenPax} فرد فأكثر`
-                      : 'السعر غير محدد'}
-                  </span>
-                </div>
-              </div>
-
-              {/* Negative Margin Pricing Alert */}
-              {losingTiers.length > 0 && (
-                <div className="bg-rose-950/40 border border-rose-700/50 rounded-xl p-3 text-xs space-y-1">
-                  <div className="font-bold text-rose-300 flex items-center gap-1.5">
-                    <AlertTriangle className="w-4 h-4 shrink-0" />
-                    <span>تنبيه ربحية سالبة في بعض الفئات</span>
-                  </div>
-                  <p className="text-[11px] text-rose-200/90 leading-relaxed">
-                    الشرائح التالية تحقق خسارة عند {simPax} أفراد:{' '}
-                    {losingTiers.map((t) => ECONOMICS_SEGMENT_LABELS[t.segment]).join('، ')}.
-                  </p>
+                  {matchedProfilesForSelectedProduct.length > 0 ? (
+                    <div className="flex flex-wrap gap-2">
+                      {matchedProfilesForSelectedProduct.map((prof) => {
+                        const isActive = editingProfileId === prof.id;
+                        const refsCount = getCostProfileLinkedEntities(prof).length;
+                        return (
+                          <button
+                            key={prof.id}
+                            type="button"
+                            onClick={() => loadProfileIntoEditor(prof)}
+                            className={`text-right px-3 py-2 rounded-xl border text-[11px] transition-colors cursor-pointer space-y-0.5 ${
+                              isActive
+                                ? 'bg-cyan-950/60 border-cyan-500 text-white'
+                                : 'bg-slate-950/80 border-slate-800 text-slate-300 hover:border-slate-600'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 font-bold">
+                              <Calendar className="w-3 h-3 text-amber-400 shrink-0" />
+                              <span className="font-mono">{formatCostProfileDateRange(prof)}</span>
+                              {prof.profileName && (
+                                <span className="text-cyan-300">· {prof.profileName}</span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-slate-400 flex items-center gap-2">
+                              <span>{prof.items.length} بنود</span>
+                              {refsCount > 1 && (
+                                <span className="text-emerald-300 font-semibold">
+                                  · مرتبط بـ {refsCount} رحلات/أنشطة
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                      {!editingProfileId && (
+                        <div className="px-3 py-2 rounded-xl border border-dashed border-amber-500/60 bg-amber-950/20 text-[11px] text-amber-200 flex items-center gap-1.5 font-semibold">
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>وضع إنشاء ملف تشغيل جديد</span>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-slate-400 bg-slate-950/60 border border-dashed border-slate-800 rounded-xl px-3 py-2">
+                      لا توجد ملفات تشغيل محفوظة لهذا النشاط/الرحلة بعد — سيتم إنشاء أول ملف تشغيل عند الحفظ.
+                    </div>
+                  )}
                 </div>
               )}
 
-              {/* Quick All-Tiers Profitability Table */}
-              {allTiersComparison.length > 0 && (
-                <div className="pt-2 border-t border-slate-800 space-y-2">
-                  <span className="text-[11px] font-bold text-slate-300 block">
-                    مقارنة صافي الربح لكل شرائح السعر ({simPax} أفراد):
-                  </span>
-                  <div className="divide-y divide-slate-800/70 border border-slate-800 rounded-xl bg-slate-950/60 text-[11px]">
-                    {allTiersComparison.map((row) => (
-                      <div
-                        key={row.segment}
-                        className="px-3 py-2 flex items-center justify-between gap-2"
+              {/* 1D. تاريخ ملف التشغيل + ربط أكثر من رحلة/نشاط بهذا الملف */}
+              <div className="pt-3 border-t border-slate-800 space-y-3 bg-slate-950/50 rounded-xl p-3.5 border border-slate-800/80">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                  <div className="md:col-span-3 space-y-1">
+                    <label className="text-[11px] font-semibold text-amber-300 flex items-center gap-1">
+                      <Calendar className="w-3 h-3" />
+                      <span>تاريخ التشغيل (من)</span>
+                    </label>
+                    <input
+                      type="date"
+                      value={effectiveDate}
+                      onChange={(e) => setEffectiveDate(e.target.value)}
+                      className="w-full min-h-[38px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-cyan-500"
+                    />
+                  </div>
+
+                  <div className="md:col-span-3 space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-400 block">
+                      إلى تاريخ (اختياري)
+                    </label>
+                    <input
+                      type="date"
+                      value={effectiveEndDate}
+                      min={effectiveDate || undefined}
+                      onChange={(e) => setEffectiveEndDate(e.target.value)}
+                      className="w-full min-h-[38px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-cyan-500"
+                    />
+                  </div>
+
+                  <div className="md:col-span-6 space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-300 block">
+                      اسم / عنوان ملف التشغيل (اختياري)
+                    </label>
+                    <input
+                      type="text"
+                      value={profileName}
+                      onChange={(e) => setProfileName(e.target.value)}
+                      placeholder="مثال: تشغيل موسم الشتاء · تسعيرة نوفمبر · تشغيل الويك إند..."
+                      className="w-full min-h-[38px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                    />
+                  </div>
+                </div>
+
+                {/* الأنشطة والرحلات المرتبطة بهذا الملف (علاقة متعدد لمتعدد) */}
+                <div className="pt-2.5 border-t border-slate-800/80 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-emerald-300 flex items-center gap-1.5">
+                      <Link2 className="w-3.5 h-3.5" />
+                      <span>
+                        الأنشطة والرحلات المرتبطة بملف التشغيل هذا ({linkedEntities.length})
+                      </span>
+                    </span>
+                    <span className="text-[10px] text-slate-400">
+                      يمكنك ربط نفس ملف التشغيل بأكثر من نشاط أو رحلة
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {linkedEntities.map((ref) => (
+                      <span
+                        key={`${ref.entityType}:${ref.entityId}`}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+                          ref.entityType === 'trip'
+                            ? 'bg-amber-950/40 border-amber-500/40 text-amber-200'
+                            : 'bg-cyan-950/40 border-cyan-500/40 text-cyan-200'
+                        }`}
                       >
-                        <span className="text-slate-300">{ECONOMICS_SEGMENT_LABELS[row.segment]}</span>
-                        <div className="flex items-center gap-2 font-mono tabular-nums">
-                          <span
-                            className={`font-bold ${
-                              row.netProfitEGP >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                            }`}
+                        <span className="text-[10px] opacity-80">
+                          {ref.entityType === 'trip' ? 'رحلة:' : 'نشاط:'}
+                        </span>
+                        <span>{ref.entityName}</span>
+                        {linkedEntities.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveLinkedEntity(ref)}
+                            title="إزالة الارتباط من هذا الملف"
+                            className="text-slate-400 hover:text-rose-400 cursor-pointer"
                           >
-                            {formatEgp(row.netProfitEGP)}
-                          </span>
-                          <span className="text-slate-500">
-                            ({row.profitMarginPercent.toFixed(0)}%)
-                          </span>
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+
+                  {unlinkedCandidateOptions.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <select
+                        value={extraEntityToLink}
+                        onChange={(e) => setExtraEntityToLink(e.target.value)}
+                        className="flex-1 min-w-[220px] min-h-[36px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-slate-200 focus:outline-none focus:border-emerald-500 cursor-pointer"
+                      >
+                        <option value="">-- اختر نشاطاً أو رحلة إضافية لربطها بهذا الملف --</option>
+                        {unlinkedCandidateOptions.map((cand) => (
+                          <option
+                            key={`${cand.entityType}:${cand.id}`}
+                            value={`${cand.entityType}:${cand.id}`}
+                          >
+                            {cand.entityType === 'trip' ? 'رحلة' : 'نشاط'}: {cand.name} · {cand.city} ({cand.categoryLabel})
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => handleAddLinkedEntity(extraEntityToLink)}
+                        disabled={!extraEntityToLink}
+                        className="inline-flex items-center gap-1 px-3 min-h-[36px] rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-bold transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>ربط بالملف</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Product Metadata & Reference Selling Prices */}
+              {selectedProduct && (
+                <div className="pt-3 border-t border-slate-800 space-y-3">
+                  <div className="text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-slate-400">الفئة المختارة: </span>
+                      <span className="font-semibold text-white">
+                        {selectedProduct.categoryLabel}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {selectedProduct.entityType === 'trip' ? 'رحلة' : 'نشاط'} ·{' '}
+                      {selectedProduct.city} · السعة {selectedProduct.minPax}–{selectedProduct.maxPax} فرد
+                    </div>
+                  </div>
+
+                  {/* Selling Price Snapshot */}
+                  <div className="pt-3 border-t border-slate-800/70 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <div>
+                      <span className="text-[10px] text-slate-400 block">سعر بيع مصري B2C</span>
+                      <span className="font-mono tabular-nums font-bold text-white">
+                        {selectedProduct.raw.pricing.egyptianB2C.adultEGP.toLocaleString()} ج.م
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block">سعر بيع أجنبي B2C</span>
+                      <span className="font-mono tabular-nums font-bold text-cyan-300">
+                        €{selectedProduct.raw.pricing.foreignerB2C.adultEUR.toLocaleString()}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block">سعر شركات مصري B2B</span>
+                      <span className="font-mono tabular-nums font-bold text-emerald-300">
+                        {(selectedProduct.raw.pricing.egyptianB2B?.adultEGP || 0).toLocaleString()} ج.م
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block">سعر شركات أجنبي B2B</span>
+                      <span className="font-mono tabular-nums font-bold text-amber-300">
+                        €{(selectedProduct.raw.pricing.foreignerB2B?.adultEUR || 0).toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </section>
+
+            {/* Step 2A: Internal Cost Block (Owner) */}
+            {renderCostLayerBlock({
+              scope: 'internal',
+              title: '2. بلوك التكلفة الداخلية (تخص صاحب النشاط)',
+              subtitle:
+                'مصروفات التشغيل الخاصة بصاحب النشاط: طاقم العمل الداخلي، الوقود والمواد البترولية، ومصروفات التصاريح والمارينا.',
+              categories: INTERNAL_CATEGORIES,
+              sectionItems: internalItems,
+              fixedTripTotals: preTripSummary.internalFixed,
+              perPersonCount: preTripSummary.internalPerPersonItems.length
+            })}
+
+            {/* Step 2B: External Cost Block (Partners: Rep, Driver, Equipment Owner, etc.) */}
+            {renderCostLayerBlock({
+              scope: 'external',
+              title: '3. بلوك التكلفة الخارجية (الشركاء: مندوب · سائق · صاحب معدة · إلخ)',
+              subtitle:
+                'مستحقات وتكاليف الشركاء الخارجيين: عمولات المندوبين، أجور السائقين والنقل، ومعدات أو باجي مؤجرين.',
+              categories: EXTERNAL_CATEGORIES,
+              sectionItems: externalItems,
+              fixedTripTotals: preTripSummary.externalFixed,
+              perPersonCount: preTripSummary.externalPerPersonItems.length
+            })}
+
+            {/* Step 4: Notes */}
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+              <h3 className="text-base font-bold text-white">4. ملاحظات هيكل التكلفة</h3>
+              <textarea
+                rows={2}
+                value={profileNotes}
+                onChange={(e) => setProfileNotes(e.target.value)}
+                placeholder="أضف ملاحظات عن شروط التشغيل أو التزامات الشركاء..."
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+              />
+            </section>
+          </div>
+
+          {/* =====================================================
+              SIDEBAR COLUMN (4 cols, sticky): Pure Pre-Trip Cost Reference Summary (No Equations)
+          ===================================================== */}
+          <aside className="lg:col-span-4 lg:sticky lg:top-4 space-y-5">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+              <div className="border-b border-slate-800 pb-3 space-y-1">
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Coins className="w-4 h-4 text-emerald-400" />
+                  <span>ملخص ملف التشغيل قبل الرحلة</span>
+                </h3>
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <span className="text-amber-300 font-mono flex items-center gap-1">
+                    <Calendar className="w-3 h-3" />
+                    <span>
+                      {effectiveEndDate && effectiveEndDate !== effectiveDate
+                        ? `من ${effectiveDate || '—'} إلى ${effectiveEndDate}`
+                        : effectiveDate || 'بدون تاريخ'}
+                    </span>
+                  </span>
+                  {profileName.trim() && (
+                    <span className="text-cyan-300 font-semibold">· {profileName.trim()}</span>
+                  )}
+                  <span className="text-slate-400">
+                    · {linkedEntities.length} {linkedEntities.length === 1 ? 'نشاط/رحلة' : 'أنشطة ورحلات'}
+                  </span>
+                </div>
+              </div>
+
+              {/* 1. Fixed Trip-Level Costs by Currency (No Conversion) */}
+              <div className="space-y-2 text-xs">
+                <span className="text-[11px] font-bold text-emerald-300 block">
+                  التكلفة الثابتة على مستوى الرحلة (لكل عملة على حدة)
+                </span>
+                <div className="border border-slate-800 rounded-xl overflow-hidden bg-slate-950/70">
+                  <table className="w-full text-right text-[11px]">
+                    <thead className="bg-slate-950 text-slate-400 border-b border-slate-800">
+                      <tr>
+                        <th className="p-2">العملة</th>
+                        <th className="p-2">داخلية</th>
+                        <th className="p-2">خارجية</th>
+                        <th className="p-2">الإجمالي</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70 font-mono tabular-nums">
+                      {(['EGP', 'USD', 'EUR'] as const).map((curr) => {
+                        const internalAmt = preTripSummary.internalFixed[curr] || 0;
+                        const externalAmt = preTripSummary.externalFixed[curr] || 0;
+                        const grandAmt = preTripSummary.totalFixed[curr] || 0;
+                        const label =
+                          curr === 'EGP'
+                            ? 'جنيه مصري (ج.م)'
+                            : curr === 'USD'
+                            ? 'دولار ($)'
+                            : 'يورو (€)';
+                        return (
+                          <tr key={curr} className={grandAmt > 0 ? 'bg-slate-900/40' : 'opacity-60'}>
+                            <td className="p-2 font-sans font-semibold text-slate-200">{label}</td>
+                            <td className="p-2 text-cyan-300">
+                              {formatCurrencyAmount(internalAmt, curr)}
+                            </td>
+                            <td className="p-2 text-amber-300">
+                              {formatCurrencyAmount(externalAmt, curr)}
+                            </td>
+                            <td className="p-2 font-bold text-white">
+                              {formatCurrencyAmount(grandAmt, curr)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* 2. Per-Person Unit Rates Configured (No Quantity, No Equations) */}
+              <div className="pt-2 border-t border-slate-800 space-y-2 text-xs">
+                <div className="text-[11px] font-bold text-cyan-300 flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5" />
+                  <span>
+                    تكلفة الفرد المحددة قبل الرحلة ({preTripSummary.allPerPersonItems.length})
+                  </span>
+                </div>
+
+                {preTripSummary.allPerPersonItems.length === 0 ? (
+                  <p className="text-[11px] text-slate-500 bg-slate-950/60 border border-slate-800 rounded-xl p-3">
+                    لم تُسجل بنود احتساب بالفرد بعد.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-800/70 border border-slate-800 rounded-xl bg-slate-950/60 text-[11px]">
+                    {preTripSummary.allPerPersonItems.map((it) => {
+                      const rates = getPerPersonConfiguredRatesSummary(it.perPersonBreakdown);
+                      const isInt = it.scope === 'internal';
+                      return (
+                        <div key={it.id} className="p-2.5 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-white truncate">
+                              {it.title || COST_CATEGORY_META[it.category].label}
+                            </span>
+                            <span
+                              className={`text-[10px] font-semibold shrink-0 ${
+                                isInt ? 'text-cyan-300' : 'text-amber-300'
+                              }`}
+                            >
+                              {isInt ? 'داخلية' : 'خارجية'}
+                            </span>
+                          </div>
+                          {rates.egyptianParts.length > 0 && (
+                            <div className="text-[10px] text-emerald-300 font-mono tabular-nums">
+                              مصري: {rates.egyptianParts.join(' · ')}
+                            </div>
+                          )}
+                          {rates.foreignerParts.length > 0 && (
+                            <div className="text-[10px] text-cyan-300 font-mono tabular-nums">
+                              أجنبي: {rates.foreignerParts.join(' · ')}
+                            </div>
+                          )}
+                          {rates.egyptianParts.length === 0 && rates.foreignerParts.length === 0 && (
+                            <div className="text-[10px] text-slate-500">لم يتم تحديد سعر الفرد بعد</div>
+                          )}
                         </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* 3. External Partners Linked */}
+              {externalItems.length > 0 && (
+                <div className="pt-2 border-t border-slate-800 space-y-2 text-xs">
+                  <div className="text-[11px] font-bold text-amber-300 flex items-center gap-1.5">
+                    <UserCheck className="w-3.5 h-3.5" />
+                    <span>بنود الشركاء الخارجيين ({externalItems.length})</span>
+                  </div>
+                  <div className="divide-y divide-slate-800/70 border border-slate-800 rounded-xl bg-slate-950/60 text-[11px]">
+                    {externalItems.map((it) => (
+                      <div key={it.id} className="px-3 py-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-white truncate">
+                            {it.assignedProfileName ||
+                              it.catalogRefName ||
+                              it.title ||
+                              COST_CATEGORY_META[it.category].label}
+                          </div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            {it.calculationMethod === 'fixed_per_run'
+                              ? 'على مستوى الرحلة'
+                              : 'بالفرد'}
+                          </div>
+                        </div>
+                        <span className="font-mono tabular-nums font-bold text-amber-300 shrink-0">
+                          {it.calculationMethod === 'fixed_per_run'
+                            ? formatCurrencyAmount(it.unitAmount || 0, it.currency)
+                            : 'بسعر الفرد'}
+                        </span>
                       </div>
                     ))}
                   </div>
                 </div>
               )}
+
+              {/* Deposit Settlement Mode */}
+              <div className="space-y-1 pt-2 border-t border-slate-800/80 text-xs">
+                <label className="text-[11px] text-slate-300 font-semibold block">
+                  سياسة صرف حصص الشركاء عند العربون
+                </label>
+                <select
+                  value={depositSettlementMode}
+                  onChange={(e) =>
+                    setDepositSettlementMode(e.target.value as DepositSettlementMode)
+                  }
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-[11px] text-cyan-200 focus:outline-none focus:border-cyan-500"
+                >
+                  <option value="proportional">صرف نسبي مع كل دفعة / عربون</option>
+                  <option value="on_full_payment">تعليق صرف الشركاء حتى التحصيل الكامل</option>
+                </select>
+              </div>
+
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-[11px] text-slate-300 leading-relaxed">
+                يتم احتساب الكميات الفعلية وإجمالي التكلفة وصافي الأرباح تلقائياً بعد انتهاء وتنفيذ الرحلة أو النشاط.
+              </div>
             </div>
           </aside>
         </div>
       )}
 
       {/* =====================================================
-          AUTOMATED REALIZED BOOKING P&L (Live from Bookings & Wallets)
-      ===================================================== */}
-      <section className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
-          <div>
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-emerald-400" />
-              <span>الربحية الفعلية الآلية من الحجوزات والمدفوعات ({realizedBookingPnL.totals.bookingsCount} حجز)</span>
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              احتساب لحظي للإيراد المحصل، خصومات العروض، عمولة المنصة، وحصص الشركاء المنفذين بعد خصم المستردات.
-            </p>
-          </div>
-          {realizedBookingPnL.promoDeductionsEGP > 0 && (
-            <span className="text-xs font-mono text-amber-300">
-              إجمالي خصومات الكوبونات: {formatEgp(realizedBookingPnL.promoDeductionsEGP)}
-            </span>
-          )}
-        </div>
-
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
-          <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-            <span className="text-slate-400 block text-[11px]">الإيراد المحصّل</span>
-            <span className="text-base font-bold font-mono tabular-nums text-white">
-              {formatEgp(realizedBookingPnL.totals.collectedEGP)}
-            </span>
-          </div>
-          <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-            <span className="text-slate-400 block text-[11px]">عمولة المنصة</span>
-            <span className="text-base font-bold font-mono tabular-nums text-cyan-300">
-              {formatEgp(realizedBookingPnL.totals.platformFeesEGP)}
-            </span>
-          </div>
-          <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-            <span className="text-slate-400 block text-[11px]">مستحقات الشركاء</span>
-            <span className="text-base font-bold font-mono tabular-nums text-amber-300">
-              {formatEgp(realizedBookingPnL.totals.partnerPayoutsEGP)}
-            </span>
-          </div>
-          <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-            <span className="text-slate-400 block text-[11px]">مبالغ مستردة</span>
-            <span className="text-base font-bold font-mono tabular-nums text-rose-400">
-              {formatEgp(realizedBookingPnL.totals.refundedEGP)}
-            </span>
-          </div>
-          <div className="bg-emerald-950/30 border border-emerald-700/40 rounded-xl p-3">
-            <span className="text-emerald-300 block text-[11px]">صافي ربح المالك</span>
-            <span className="text-base font-bold font-mono tabular-nums text-emerald-400">
-              {formatEgp(realizedBookingPnL.totals.ownerNetEGP)}
-            </span>
-          </div>
-        </div>
-
-        {realizedBookingPnL.rows.length > 0 && (
-          <div className="overflow-x-auto border border-slate-800 rounded-xl">
-            <table className="w-full text-right text-xs">
-              <thead className="bg-slate-950 text-slate-400 border-b border-slate-800">
-                <tr>
-                  <th className="p-3">النشاط / الرحلة</th>
-                  <th className="p-3">الحجوزات</th>
-                  <th className="p-3">المحصّل الفعلي</th>
-                  <th className="p-3">عمولة المنصة</th>
-                  <th className="p-3">حصص الشركاء</th>
-                  <th className="p-3">المسترد</th>
-                  <th className="p-3">صافي الربح</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/80 bg-slate-950/30">
-                {realizedBookingPnL.rows.map((r) => (
-                  <tr key={r.entityId} className="hover:bg-slate-900/50">
-                    <td className="p-3 font-bold text-white">{r.entityName}</td>
-                    <td className="p-3 font-mono tabular-nums text-slate-300">{r.bookingsCount}</td>
-                    <td className="p-3 font-mono tabular-nums text-white">{formatEgp(r.collectedEGP)}</td>
-                    <td className="p-3 font-mono tabular-nums text-cyan-300">{formatEgp(r.platformFeesEGP)}</td>
-                    <td className="p-3 font-mono tabular-nums text-amber-300">{formatEgp(r.partnerPayoutsEGP)}</td>
-                    <td className="p-3 font-mono tabular-nums text-rose-400">{formatEgp(r.refundedEGP)}</td>
-                    <td className="p-3 font-mono tabular-nums font-bold text-emerald-400">{formatEgp(r.ownerNetEGP)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      {/* =====================================================
-          SAVED PROFILES REGISTRY TABLE (Bottom full-width)
+          SAVED COST PROFILES REGISTRY (Subscriber-Owned Only — Pre-Trip Overview)
       ===================================================== */}
       <section className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
           <div>
             <h2 className="text-base font-bold text-white">
-              سجل ملفات التكلفة التشغيلية المحفوظة ({costProfiles.length})
+              سجل ملفات التكلفة التشغيلية المحفوظة ({subscriberOwnedProfiles.length})
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              استعرض ملفات التكلفة المحفوظة لأنشطتك ورحلاتك، عدّل بنودها، أو احذف السجلات غير المطلوبة.
+              ملفات التكلفة المحفوظة للأنشطة والرحلات الخاصة بحساب «{currentUser.name}» فقط.
             </p>
           </div>
 
@@ -1698,7 +1758,6 @@ export const OperationalCostsManager: React.FC<OperationalCostsManagerProps> = (
           </div>
         </div>
 
-        {/* Bulk Delete Bar */}
         {selectedProfileIds.length > 0 && (
           <div className="flex items-center justify-between bg-rose-950/30 border border-rose-800/40 rounded-xl px-4 py-2.5 text-xs">
             <span className="text-rose-200 font-semibold">
@@ -1723,7 +1782,7 @@ export const OperationalCostsManager: React.FC<OperationalCostsManagerProps> = (
 
         {filteredProfiles.length === 0 ? (
           <div className="py-8 text-center text-xs text-slate-500 border border-dashed border-slate-800 rounded-xl">
-            لا توجد ملفات تكلفة تشغيلية محفوظة حتى الآن. أضف بنود التكلفة بالأعلى ثم اضغط «حفظ ملف التكلفة».
+            لا توجد ملفات تكلفة تشغيلية محفوظة حتى الآن. اختر الفئة والنشاط بالأعلى وأضف بنود التكلفة ثم اضغط «حفظ ملف التكلفة».
           </div>
         ) : (
           <div className="overflow-x-auto border border-slate-800 rounded-xl">
@@ -1743,37 +1802,31 @@ export const OperationalCostsManager: React.FC<OperationalCostsManagerProps> = (
                       className="rounded border-slate-600 bg-slate-900 accent-cyan-500 cursor-pointer"
                     />
                   </th>
-                  <th className="p-3">النشاط / الرحلة</th>
-                  <th className="p-3">النوع</th>
-                  <th className="p-3">البنود</th>
-                  <th className="p-3">التكلفة الداخلية</th>
-                  <th className="p-3">التكلفة الخارجية</th>
-                  <th className="p-3">الإجمالي عند السعة المتوقعة</th>
-                  <th className="p-3">آخر تحديث</th>
+                  <th className="p-3">تاريخ الملف / الاسم</th>
+                  <th className="p-3">الأنشطة والرحلات المرتبطة</th>
+                  <th className="p-3">تكلفة على مستوى الرحلة</th>
+                  <th className="p-3">بنود بالفرد</th>
+                  <th className="p-3">داخلية</th>
+                  <th className="p-3">خارجية</th>
                   <th className="p-3 text-center">إجراءات</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/80 bg-slate-950/30">
                 {filteredProfiles.map((prof) => {
-                  const matchedCand =
-                    productCandidates.find(
-                      (c) => c.id === prof.entityId && c.entityType === prof.entityType
-                    ) || null;
-                  const summary = computeProductEconomics({
-                    entity: matchedCand?.raw || null,
-                    items: prof.items,
-                    segment: 'egyptianB2C',
-                    paxCount: Math.max(1, prof.defaultExpectedPax || 1),
-                    eurToEgpRate: prof.eurToEgpRate || 52,
-                    platformPricingSettings,
-                    deductPlatformFees
-                  });
+                  const refs = getCostProfileLinkedEntities(prof);
+                  const primaryRef = refs[0];
+                  const fixedTotals = summarizeFixedTripTotals(prof.items);
+                  const perPersonCount = prof.items.filter(
+                    (it) => it.calculationMethod === 'per_person'
+                  ).length;
+                  const intCount = prof.items.filter((it) => it.scope === 'internal').length;
+                  const extCount = prof.items.filter((it) => it.scope === 'external').length;
                   const isChecked = selectedProfileIds.includes(prof.id);
 
                   return (
                     <tr
                       key={prof.id}
-                      className={`hover:bg-slate-900/50 transition-colors ${
+                      className={`hover:bg-slate-900/50 transition-colors align-top ${
                         editingProfileId === prof.id ? 'bg-cyan-950/20' : ''
                       }`}
                     >
@@ -1788,48 +1841,75 @@ export const OperationalCostsManager: React.FC<OperationalCostsManagerProps> = (
                                 : prev.filter((id) => id !== prof.id)
                             )
                           }
-                          aria-label={`تحديد ${prof.entityName}`}
                           className="rounded border-slate-600 bg-slate-900 accent-cyan-500 cursor-pointer"
                         />
                       </td>
-                      <td className="p-3 font-bold text-white">{prof.entityName}</td>
-                      <td className="p-3 text-slate-300">
-                        {prof.entityType === 'trip' ? 'رحلة' : 'نشاط'}
-                      </td>
-                      <td className="p-3 font-mono tabular-nums text-slate-300">
-                        {prof.items.length} بنود
-                      </td>
-                      <td className="p-3 font-mono tabular-nums text-cyan-300">
-                        {formatEgp(summary.internalTotalEGP)}
-                      </td>
-                      <td className="p-3 font-mono tabular-nums text-amber-300">
-                        {formatEgp(summary.externalTotalEGP)}
-                      </td>
-                      <td className="p-3 font-mono tabular-nums font-bold text-white">
-                        {formatEgp(summary.totalCostEGP)}{' '}
-                        <span className="text-[10px] font-normal text-slate-400">
-                          ({prof.defaultExpectedPax} أفراد)
-                        </span>
-                      </td>
-                      <td className="p-3 font-mono tabular-nums text-slate-400">
-                        {prof.updatedAt ? prof.updatedAt.split('T')[0] : '—'}
+                      <td className="p-3">
+                        <div className="font-mono font-bold text-amber-300 flex items-center gap-1">
+                          <Calendar className="w-3 h-3 shrink-0" />
+                          <span>{formatCostProfileDateRange(prof)}</span>
+                        </div>
+                        {prof.profileName && (
+                          <div className="text-[11px] font-semibold text-white mt-0.5">
+                            {prof.profileName}
+                          </div>
+                        )}
+                        <div className="text-[10px] text-slate-400 mt-0.5">
+                          {prof.items.length} بنود
+                        </div>
                       </td>
                       <td className="p-3">
-                        <div className="flex items-center justify-center gap-1">
+                        <div className="flex flex-wrap gap-1">
+                          {refs.map((ref) => {
+                            const matchedCand = productCandidates.find(
+                              (c) => c.id === ref.entityId && c.entityType === ref.entityType
+                            );
+                            return (
+                              <span
+                                key={`${ref.entityType}:${ref.entityId}`}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
+                                  ref.entityType === 'trip'
+                                    ? 'bg-amber-950/40 border-amber-500/30 text-amber-200'
+                                    : 'bg-cyan-950/40 border-cyan-500/30 text-cyan-200'
+                                }`}
+                              >
+                                <span className="opacity-75">
+                                  {ref.entityType === 'trip' ? 'رحلة' : 'نشاط'}:
+                                </span>
+                                <span>{matchedCand?.name || ref.entityName}</span>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      </td>
+                      <td className="p-3 font-mono tabular-nums text-slate-200">
+                        {formatMultiCurrencyTotals(fixedTotals, '0')}
+                      </td>
+                      <td className="p-3 font-mono tabular-nums text-emerald-300">
+                        {perPersonCount} {perPersonCount === 1 ? 'بند' : 'بنود'}
+                      </td>
+                      <td className="p-3 font-mono tabular-nums text-cyan-300">
+                        {intCount} {intCount === 1 ? 'بند' : 'بنود'}
+                      </td>
+                      <td className="p-3 font-mono tabular-nums text-amber-300">
+                        {extCount} {extCount === 1 ? 'بند' : 'بنود'}
+                      </td>
+                      <td className="p-3">
+                        <div className="flex items-center justify-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => {
-                              setSelectedProductKey(`${prof.entityType}:${prof.entityId}`);
-                              setEditingProfileId(prof.id);
-                              setEurToEgpRate(prof.eurToEgpRate || 52);
-                              setDefaultExpectedPax(prof.defaultExpectedPax || 6);
-                              setSimPax(prof.defaultExpectedPax || 6);
-                              setItems(prof.items || []);
-                              setActualRuns(prof.actualRuns || []);
-                              setProfileNotes(prof.notes || '');
+                              setEntityKindFilter('all');
+                              setSelectedCategory('__all__');
+                              setProductNameSearch('');
+                              if (primaryRef) {
+                                setSelectedProductKey(`${primaryRef.entityType}:${primaryRef.entityId}`);
+                              }
+                              loadProfileIntoEditor(prof);
+                              window.scrollTo({ top: 0, behavior: 'smooth' });
                             }}
                             title="تعديل ملف التكلفة"
-                            className="p-1.5 text-slate-300 hover:text-cyan-300 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                            className="p-1.5 rounded-lg text-slate-300 hover:text-cyan-300 hover:bg-slate-800 transition-colors cursor-pointer"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                           </button>
@@ -1837,13 +1917,12 @@ export const OperationalCostsManager: React.FC<OperationalCostsManagerProps> = (
                             type="button"
                             onClick={() => {
                               onDeleteCostProfile(prof.id);
-                              setSelectedProfileIds((prev) => prev.filter((id) => id !== prof.id));
-                              if (editingProfileId === prof.id) {
-                                setEditingProfileId(undefined);
-                              }
+                              setSelectedProfileIds((prev) =>
+                                prev.filter((id) => id !== prof.id)
+                              );
                             }}
                             title="حذف ملف التكلفة"
-                            className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-950/40 rounded-lg transition-colors cursor-pointer"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-950/40 transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
