@@ -9,23 +9,27 @@ import {
   Building2,
   Car,
   CheckCircle2,
+  Clock,
   Compass,
   Eye,
   EyeOff,
+  FileText,
   Globe,
   KeyRound,
+  ListChecks,
   Lock,
   LogIn,
   LogOut,
   MapPin,
   ShieldCheck,
   Sparkles,
+  Store,
   UserCheck,
   UserPlus,
   Wrench,
   X
 } from 'lucide-react';
-import type { AppUser, UserRoleKey } from '../../types/auth';
+import type { AppUser, PartnerPayoutDetails, UserRoleKey } from '../../types/auth';
 import { USER_ROLE_LABELS, resolveUserRoleKey } from '../../types/auth';
 import type { Activity, CategoryRecord, PricingPropertyItem } from '../../types/activity';
 import type {
@@ -42,12 +46,17 @@ import type {
   ManufacturerModelRecord,
   ManufacturerRecord,
   MeetingPointRecord,
+  PartnerOnboardingDocDef,
+  PartnerOnboardingFieldDef,
+  PartnerRoleTypeDefinition,
   SpecGroupRecord
 } from '../../types/masterReference';
+import type { PartnerDocumentItem } from '../../types/partnerPortal';
 import type { PartnerRecord } from '../../types/partner';
 import type { PersonProfile, PersonProfileRole } from '../../types/personProfile';
 import { buildDynamicSpecsFromType } from '../equipment/equipmentHelpers';
 import {
+  DeviceFilePickerButton,
   SharedAssetForm,
   SharedVehicleOperationalBlock,
   buildInitialAssetDraft,
@@ -74,18 +83,16 @@ export interface AuthCompanyOption {
   id: string;
   companyName: string;
   ownerName: string;
+  siteName?: string;
+  siteTagline?: string;
+  domain?: string;
+  logoUrl?: string;
+  coverImageUrl?: string;
+  sitePolicy?: string;
 }
 
 export interface SubscriberTypeBlock {
-  id:
-    | 'driver'
-    | 'delegate'
-    | 'activity_owner'
-    | 'executor'
-    | 'equipment_owner'
-    | 'company_owner'
-    | 'tour_guide'
-    | 'customer';
+  id: string;
   title: string;
   subtitle: string;
   roleKey: UserRoleKey;
@@ -100,6 +107,9 @@ export interface SubscriberTypeBlock {
   step3Heading: string;
   step3Subheading: string;
   accentClass: string;
+  partnerRoleTypeId?: string;
+  onboardingFields?: PartnerOnboardingFieldDef[];
+  requiredDocuments?: PartnerOnboardingDocDef[];
 }
 
 export const SUBSCRIBER_TYPE_BLOCKS: SubscriberTypeBlock[] = [
@@ -223,6 +233,40 @@ export const SUBSCRIBER_TYPE_BLOCKS: SubscriberTypeBlock[] = [
     accentClass: 'border-violet-500/40 bg-violet-950/25 text-violet-300'
   },
   {
+    id: 'trip_coordinator',
+    title: 'منسق رحلات / أنشطة',
+    subtitle: 'تنسيق وتجهيز طاقم الرحلات (سائقين، مرشدين، معدات) وإرسال عروض الأسعار واعتماد الاتفاقات',
+    roleKey: 'trip_coordinator',
+    roleLabel: 'منسق الرحلات والأنشطة',
+    defaultAssetKind: 'none',
+    allowsSkipAsset: true,
+    personRoles: ['platform_member', 'crew_rep'],
+    companyFieldLabel: 'اسم الشركة / الجهة المشغلة *',
+    companyFieldPlaceholder: 'مثال: شركة سياحية الغردقة VIP',
+    licenseFieldLabel: 'الكود الوظيفي أو المرجعي',
+    licenseFieldPlaceholder: 'مثال: CRD-2026',
+    step3Heading: 'مستندات اعتماد منسق الرحلات والأنشطة',
+    step3Subheading: 'ارفع بطاقة التعريف أو التوثيق المرتبطة بدور منسق الرحلات.',
+    accentClass: 'border-cyan-500/40 bg-cyan-950/25 text-cyan-300'
+  },
+  {
+    id: 'bazaar_owner',
+    title: 'صاحب بازار / متجر سياحي',
+    subtitle: 'شريك عرض وترويج الرحلات والأنشطة داخل البازار أو الفندق بكود إحالة وعمولة متفق عليها',
+    roleKey: 'bazaar_owner',
+    roleLabel: 'صاحب بازار سياحي',
+    defaultAssetKind: 'none',
+    allowsSkipAsset: true,
+    personRoles: ['platform_member', 'crew_rep'],
+    companyFieldLabel: 'اسم البازار أو المتجر السياحي *',
+    companyFieldPlaceholder: 'مثال: بازار الملكة بالمارينا',
+    licenseFieldLabel: 'رقم السجل التجاري للبازار',
+    licenseFieldPlaceholder: 'مثال: BAZ-904',
+    step3Heading: 'مستندات توثيق البازار السياحي',
+    step3Subheading: 'ارفع صورة السجل أو الهوية ليتم تفعيل كود الإحالة الخاص بالبازار.',
+    accentClass: 'border-amber-500/40 bg-amber-950/25 text-amber-300'
+  },
+  {
     id: 'customer',
     title: 'عميل / سائح',
     subtitle: 'استعراض الأنشطة والرحلات المتاحة والحجز المباشر ومتابعة التذاكر',
@@ -241,7 +285,7 @@ export const SUBSCRIBER_TYPE_BLOCKS: SubscriberTypeBlock[] = [
   }
 ];
 
-function getBlockIcon(blockId: SubscriberTypeBlock['id']) {
+function getBlockIcon(blockId: string, roleKey?: UserRoleKey) {
   switch (blockId) {
     case 'driver':
       return Car;
@@ -257,8 +301,21 @@ function getBlockIcon(blockId: SubscriberTypeBlock['id']) {
       return Building2;
     case 'tour_guide':
       return BadgeCheck;
+    case 'trip_coordinator':
+      return ListChecks;
+    case 'bazaar_owner':
+      return Store;
     case 'customer':
       return Globe;
+    default:
+      if (roleKey === 'driver') return Car;
+      if (roleKey === 'equipment_owner') return Wrench;
+      if (roleKey === 'delegate') return Briefcase;
+      if (roleKey === 'tour_guide') return BadgeCheck;
+      if (roleKey === 'trip_coordinator') return ListChecks;
+      if (roleKey === 'bazaar_owner') return Store;
+      if (roleKey === 'customer') return Globe;
+      return Building2;
   }
 }
 
@@ -266,9 +323,17 @@ export interface OnboardingRegistrationPayload {
   token: string;
   user: AppUser;
   selectedBlock: SubscriberTypeBlock;
+  country?: string;
   city: string;
   licenseId: string;
   bioNotes: string;
+  partnerRoleTypeId?: string;
+  partnerOnboardingFields?: Record<string, string>;
+  payoutDetails?: PartnerPayoutDetails;
+  defaultServicePriceEGP?: number;
+  uploadedDocuments?: Array<
+    Omit<PartnerDocumentItem, 'id' | 'ownerUserId' | 'createdAt' | 'updatedAt' | 'status'>
+  >;
   createdVehicle?: LogisticsVehicle;
   createdEquipment?: EquipmentItem;
 }
@@ -280,6 +345,7 @@ export interface LoginOnboardingPageProps {
   isAuthenticatedSession: boolean;
   authStatus: ServerAuthStatus;
   companies?: AuthCompanyOption[];
+  partnerRoleTypes?: PartnerRoleTypeDefinition[];
   activities?: Activity[];
   equipmentTypes?: EquipmentTypeDefinition[];
   equipmentProperties?: EquipmentPropertyItem[];
@@ -333,6 +399,7 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
   isAuthenticatedSession,
   authStatus,
   companies = [],
+  partnerRoleTypes = [],
   activities = [],
   equipmentTypes = [],
   equipmentProperties = [],
@@ -362,7 +429,7 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
     !authStatus.adminConfigured ? 'bootstrap' : 'login'
   );
   const [regStep, setRegStep] = useState<'select_block' | 'profile' | 'asset'>('select_block');
-  const [selectedBlockId, setSelectedBlockId] = useState<SubscriberTypeBlock['id'] | null>(null);
+  const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
 
   // Login form state
   const [identifier, setIdentifier] = useState('');
@@ -374,16 +441,38 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
   const [regPhone, setRegPhone] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regCompany, setRegCompany] = useState('');
-  const [regCity, setRegCity] = useState('الغردقة');
+  const [regCountry, setRegCountry] = useState(() => countriesRef[0]?.name || 'مصر');
+  const [regCity, setRegCity] = useState(() => citiesRef[0]?.name || 'الغردقة');
   const [regLicenseId, setRegLicenseId] = useState('');
   const [regBioNotes, setRegBioNotes] = useState('');
   const [regPassword, setRegPassword] = useState('');
+  const [regConfirmPassword, setRegConfirmPassword] = useState('');
   const [showRegPassword, setShowRegPassword] = useState(false);
+  const [regPayoutMethod, setRegPayoutMethod] =
+    useState<PartnerPayoutDetails['method']>('vodafone_cash');
+  const [regPayoutAccount, setRegPayoutAccount] = useState('');
+  const [deferDocuments, setDeferDocuments] = useState(false);
+  const [defaultServicePriceEGP, setDefaultServicePriceEGP] = useState('350');
+
+  // Dynamic persona onboarding fields & document uploads
+  const [dynamicFieldValues, setDynamicFieldValues] = useState<Record<string, string>>({});
+  const [docDrafts, setDocDrafts] = useState<
+    Record<
+      string,
+      {
+        fileName: string;
+        fileDataUrl: string;
+        documentNumber: string;
+        expiryDate: string;
+        notes: string;
+      }
+    >
+  >({});
 
   // Customer-specific fields in Step 2
   const [regNationality, setRegNationality] = useState<string>('مصر');
   const [regCustomNationality, setRegCustomNationality] = useState<string>('');
-  const [regPreferredLanguage, setRegPreferredLanguage] = useState<CustomerLanguageCode>('en');
+  const [regPreferredLanguage, setRegPreferredLanguage] = useState<CustomerLanguageCode>('ar');
   const [regCustomerScope, setRegCustomerScope] = useState<'platform' | 'company'>('platform');
   const [regCompanyId, setRegCompanyId] = useState<string>(() => companies[0]?.id || 'user-ahmed');
 
@@ -424,11 +513,92 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
     }
   }, [authStatus.adminConfigured, tab]);
 
+  const effectiveBlocks = React.useMemo<SubscriberTypeBlock[]>(() => {
+    const activePersonas = partnerRoleTypes.filter((r) => r.isActive);
+    const customerBlock =
+      SUBSCRIBER_TYPE_BLOCKS.find((b) => b.id === 'customer') || SUBSCRIBER_TYPE_BLOCKS[7];
+
+    if (activePersonas.length === 0) {
+      return SUBSCRIBER_TYPE_BLOCKS;
+    }
+
+    const ACCENT_PALETTE = [
+      'border-cyan-500/40 bg-cyan-950/25 text-cyan-300',
+      'border-amber-500/40 bg-amber-950/25 text-amber-300',
+      'border-emerald-500/40 bg-emerald-950/25 text-emerald-300',
+      'border-teal-500/40 bg-teal-950/25 text-teal-300',
+      'border-sky-500/40 bg-sky-950/25 text-sky-300',
+      'border-violet-500/40 bg-violet-950/25 text-violet-300'
+    ];
+
+    const dynamicPartnerBlocks: SubscriberTypeBlock[] = activePersonas.map((role, idx) => {
+      const reqAsset = role.requiresAssetCreation || 'none';
+      return {
+        id: role.id,
+        title: role.name,
+        subtitle: role.description,
+        roleKey: role.authRoleKey,
+        roleLabel: role.name,
+        defaultAssetKind: reqAsset,
+        allowsSkipAsset: reqAsset === 'none',
+        personRoles: role.personProfileRoles,
+        companyFieldLabel:
+          role.authRoleKey === 'subscriber_owner'
+            ? 'الاسم التجاري / اسم النشاط أو المنشأة *'
+            : 'اسم الجهة / النشاط أو المنشأة',
+        companyFieldPlaceholder: 'مثال: الاسم التجاري أو المكتب أو البازار...',
+        licenseFieldLabel: 'رقم الترخيص / الكود المرجعي (اختياري)',
+        licenseFieldPlaceholder: 'مثال: LIC-2026-01',
+        step3Heading:
+          reqAsset === 'vehicle'
+            ? `بيانات السيارة والمستندات المطلوبة (${role.name})`
+            : reqAsset === 'equipment'
+              ? `بيانات المعدة والمستندات المطلوبة (${role.name})`
+              : `صور ومستندات توثيق شخصية «${role.name}»`,
+        step3Subheading:
+          role.requiredDocuments.length > 0
+            ? `يرجى إرفاق ${role.requiredDocuments.length} مستنداً محدداً في إدارة المرجع لهذه الشخصية.`
+            : 'أكمل الخطوة لتفعيل الحساب مباشرة.',
+        accentClass: ACCENT_PALETTE[idx % ACCENT_PALETTE.length],
+        partnerRoleTypeId: role.id,
+        onboardingFields: role.onboardingFields,
+        requiredDocuments: role.requiredDocuments
+      };
+    });
+
+    return [...dynamicPartnerBlocks, customerBlock];
+  }, [partnerRoleTypes]);
+
+  const activeCountries = React.useMemo(
+    () => countriesRef.filter((c) => c.isActive),
+    [countriesRef]
+  );
+
+  const selectedCountryRecord = React.useMemo(
+    () =>
+      activeCountries.find((c) => c.name === regCountry) ||
+      activeCountries[0] ||
+      null,
+    [activeCountries, regCountry]
+  );
+
+  const activeCitiesForCountry = React.useMemo(() => {
+    const active = citiesRef.filter((c) => c.isActive);
+    if (!selectedCountryRecord) return active;
+    const filtered = active.filter((c) => c.countryId === selectedCountryRecord.id);
+    return filtered.length > 0 ? filtered : active;
+  }, [citiesRef, selectedCountryRecord]);
+
+  const activeMeetingPoints = React.useMemo(
+    () => meetingPointsRef.filter((m) => m.isActive),
+    [meetingPointsRef]
+  );
+
   if (!isOpen) return null;
 
   const currentRoleKey = resolveUserRoleKey(currentUser);
   const selectedBlock =
-    SUBSCRIBER_TYPE_BLOCKS.find((b) => b.id === selectedBlockId) || SUBSCRIBER_TYPE_BLOCKS[0];
+    effectiveBlocks.find((b) => b.id === selectedBlockId) || effectiveBlocks[0];
 
   const resolvedRegNationality =
     regNationality === 'أخرى' ? regCustomNationality.trim() : regNationality;
@@ -438,8 +608,33 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
     setSelectedBlockId(block.id);
     setTab('register');
     setAssetKind(block.defaultAssetKind);
+    setDynamicFieldValues({});
+    setDocDrafts({});
     setMessage(null);
     setRegStep('profile');
+  };
+
+  const updateDocDraft = (
+    key: string,
+    patch: Partial<{
+      fileName: string;
+      fileDataUrl: string;
+      documentNumber: string;
+      expiryDate: string;
+      notes: string;
+    }>
+  ) => {
+    setDocDrafts((prev) => ({
+      ...prev,
+      [key]: {
+        fileName: prev[key]?.fileName || '',
+        fileDataUrl: prev[key]?.fileDataUrl || '',
+        documentNumber: prev[key]?.documentNumber || '',
+        expiryDate: prev[key]?.expiryDate || '',
+        notes: prev[key]?.notes || '',
+        ...patch
+      }
+    }));
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -480,8 +675,8 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
         body: JSON.stringify({
           name: regName || 'أحمد الشناوي',
           phone: regPhone || '+201099234812',
-          email: regEmail || 'admin@zanoza.com',
-          companyName: regCompany || 'إدارة منصة زانوزا',
+          email: regEmail || 'admin@sanosa.com',
+          companyName: regCompany || 'إدارة منصة SanoSa',
           password: regPassword
         })
       });
@@ -516,12 +711,26 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
       setMessage({ type: 'error', text: 'كلمة المرور يجب أن تكون 6 أحرف على الأقل.' });
       return false;
     }
+    if (regPassword !== regConfirmPassword) {
+      setMessage({ type: 'error', text: 'تأكيد كلمة المرور غير مطابق لكلمة المرور.' });
+      return false;
+    }
     if (
-      (selectedBlock.id === 'company_owner' || selectedBlock.id === 'activity_owner') &&
+      (selectedBlock.id === 'company_owner' ||
+        selectedBlock.id === 'activity_owner' ||
+        selectedBlock.roleKey === 'subscriber_owner') &&
       !regCompany.trim()
     ) {
       setMessage({ type: 'error', text: `يرجى إدخال ${selectedBlock.companyFieldLabel.replace('*', '').trim()}.` });
       return false;
+    }
+    if (selectedBlock.roleKey !== 'customer' && selectedBlock.onboardingFields) {
+      for (const field of selectedBlock.onboardingFields) {
+        if (field.required && !(dynamicFieldValues[field.key] || '').trim()) {
+          setMessage({ type: 'error', text: `يرجى استيفاء الحقل المطلوب: ${field.label}` });
+          return false;
+        }
+      }
     }
     if (selectedBlock.roleKey === 'customer' && !resolvedRegNationality) {
       setMessage({ type: 'error', text: 'يرجى تحديد الجنسية لحساب العميل.' });
@@ -659,6 +868,20 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
       }
     }
 
+    if (selectedBlock.roleKey !== 'customer' && selectedBlock.requiredDocuments?.length) {
+      for (const doc of selectedBlock.requiredDocuments) {
+        const docKey = (doc.dedupKey || doc.docType || doc.id).trim().toLowerCase();
+        const draft = docDrafts[docKey];
+        if (!deferDocuments && doc.required && !draft?.fileDataUrl) {
+          setMessage({
+            type: 'error',
+            text: `يرجى رفع صورة المستند المطلوب: «${doc.label}» أو تفعيل خيار الإرفاق لاحقاً.`
+          });
+          return;
+        }
+      }
+    }
+
     setLoading(true);
     setMessage(null);
     try {
@@ -668,6 +891,18 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
             ? selectedRegCompany?.companyName || 'حساب عميل شركة'
             : 'حساب عميل منصة'
           : regCompany.trim() || `${selectedBlock.title} · ${regName.trim()}`;
+
+      const payoutPayload: PartnerPayoutDetails | undefined =
+        selectedBlock.roleKey !== 'customer'
+          ? {
+              method: regPayoutMethod,
+              accountRef: regPayoutAccount.trim()
+            }
+          : undefined;
+      const parsedDefaultPrice =
+        selectedBlock.roleKey !== 'customer' && assetKind !== 'none'
+          ? Math.max(0, Number(defaultServicePriceEGP) || 0)
+          : undefined;
 
       const res = await fetch('/api/auth/register', {
         method: 'POST',
@@ -679,10 +914,21 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
           companyName: resolvedCompanyName,
           roleKey: selectedBlock.roleKey,
           roleLabel: selectedBlock.roleLabel,
+          ...(selectedBlock.roleKey !== 'customer'
+            ? {
+                partnerVerificationStatus: 'pending_review',
+                payoutDetails: payoutPayload,
+                defaultServicePriceEGP: parsedDefaultPrice
+              }
+            : {}),
           ...(selectedBlock.roleKey === 'customer'
             ? {
                 nationality: resolvedRegNationality,
-                preferredLanguage: regPreferredLanguage,
+                preferredLanguage: isEgyptianNationality(resolvedRegNationality)
+                  ? 'ar'
+                  : regPreferredLanguage === 'ar'
+                    ? 'en'
+                    : regPreferredLanguage,
                 customerScope: regCustomerScope,
                 registeredCompanyId:
                   regCustomerScope === 'company' ? selectedRegCompany?.id : undefined,
@@ -723,6 +969,13 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
           hasGPS: vehHasGPS,
           fallbackCity: regCity.trim() || 'الغردقة'
         });
+        if (parsedDefaultPrice && createdVehicle.pricePerTripEGP <= 0) {
+          createdVehicle = {
+            ...createdVehicle,
+            pricePerTripEGP: parsedDefaultPrice,
+            pricePerTripEUR: Math.round(parsedDefaultPrice / 52)
+          };
+        }
       } else if (selectedBlock.roleKey !== 'customer' && assetKind === 'equipment') {
         const draftToSave =
           eqDraft || buildInitialAssetDraft('equipment', json.user.name, json.user.companyName);
@@ -739,14 +992,39 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
         };
       }
 
+      const uploadedDocuments: OnboardingRegistrationPayload['uploadedDocuments'] = [];
+      if (selectedBlock.roleKey !== 'customer' && selectedBlock.requiredDocuments?.length) {
+        for (const doc of selectedBlock.requiredDocuments) {
+          const docKey = (doc.dedupKey || doc.docType || doc.id).trim().toLowerCase();
+          const draft = docDrafts[docKey];
+          if (draft?.fileDataUrl) {
+            uploadedDocuments.push({
+              docType: doc.docType,
+              title: doc.label,
+              documentNumber: draft.documentNumber.trim() || '',
+              expiryDate: draft.expiryDate || undefined,
+              fileName: draft.fileName,
+              fileDataUrl: draft.fileDataUrl,
+              notes: draft.notes.trim() || undefined
+            });
+          }
+        }
+      }
+
       if (onCompleteOnboarding) {
         await onCompleteOnboarding({
           token: json.token,
           user: json.user,
           selectedBlock,
+          country: regCountry.trim(),
           city: regCity.trim() || 'الغردقة',
           licenseId: regLicenseId.trim(),
           bioNotes: regBioNotes.trim(),
+          partnerRoleTypeId: selectedBlock.partnerRoleTypeId,
+          partnerOnboardingFields: dynamicFieldValues,
+          payoutDetails: payoutPayload,
+          defaultServicePriceEGP: parsedDefaultPrice,
+          uploadedDocuments,
           createdVehicle,
           createdEquipment
         });
@@ -755,6 +1033,7 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
       }
 
       setRegPassword('');
+      setRegConfirmPassword('');
       onRefreshStatus();
       onClose();
     } catch {
@@ -781,7 +1060,7 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
                 بوابة تسجيل الدخول واشتراك التخصصات
               </h1>
               <p className="text-[11px] text-slate-400 truncate">
-                ZanoZa · Siyahia — دخول آمن وتسجيل موجه للملف الشخصي ووسيلة التشغيل
+                SanoSa · Siyahia — دخول آمن وتسجيل موجه للملف الشخصي ووسيلة التشغيل
               </p>
             </div>
           </div>
@@ -985,8 +1264,8 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {SUBSCRIBER_TYPE_BLOCKS.map((block) => {
-                  const Icon = getBlockIcon(block.id);
+                {effectiveBlocks.map((block) => {
+                  const Icon = getBlockIcon(block.id, block.roleKey);
                   return (
                     <button
                       key={block.id}
@@ -1185,13 +1464,13 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
                     </p>
                   </div>
                   <div className="text-xs font-mono text-cyan-300">
-                    {SUBSCRIBER_TYPE_BLOCKS.length} تخصصات متاحة
+                    {effectiveBlocks.length} تخصصات متاحة
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                  {SUBSCRIBER_TYPE_BLOCKS.map((block) => {
-                    const Icon = getBlockIcon(block.id);
+                  {effectiveBlocks.map((block) => {
+                    const Icon = getBlockIcon(block.id, block.roleKey);
                     const isSelected = selectedBlockId === block.id;
                     const nextFlowLabel =
                       block.roleKey === 'customer'
@@ -1256,7 +1535,7 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-950 border border-slate-800 rounded-xl p-4">
                   <div className="flex items-center gap-3">
                     {(() => {
-                      const SelectedIcon = getBlockIcon(selectedBlock.id);
+                      const SelectedIcon = getBlockIcon(selectedBlock.id, selectedBlock.roleKey);
                       return (
                         <div
                           className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 ${selectedBlock.accentClass}`}
@@ -1356,6 +1635,21 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
                       </button>
                     </div>
                   </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      تأكيد كلمة المرور *
+                    </label>
+                    <input
+                      type={showRegPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      value={regConfirmPassword}
+                      onChange={(e) => setRegConfirmPassword(e.target.value)}
+                      placeholder="أعد إدخال كلمة المرور"
+                      className="w-full min-h-[42px] bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-white focus:outline-none focus:border-cyan-500"
+                    />
+                  </div>
                 </div>
 
                 {selectedBlock.roleKey !== 'customer' ? (
@@ -1388,21 +1682,105 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
 
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                        المدينة / نطاق التشغيل الرئيسي
+                        الدولة (من إدارة المرجع)
+                      </label>
+                      {activeCountries.length > 0 ? (
+                        <select
+                          value={regCountry}
+                          onChange={(e) => {
+                            const nextCountryName = e.target.value;
+                            setRegCountry(nextCountryName);
+                            const matchedCountry = activeCountries.find(
+                              (c) => c.name === nextCountryName
+                            );
+                            if (matchedCountry) {
+                              const firstCity = citiesRef.find(
+                                (cty) => cty.isActive && cty.countryId === matchedCountry.id
+                              );
+                              if (firstCity) setRegCity(firstCity.name);
+                            }
+                          }}
+                          className="w-full min-h-[42px] bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-white focus:outline-none focus:border-cyan-500"
+                        >
+                          {activeCountries.map((cnt) => (
+                            <option key={cnt.id} value={cnt.name}>
+                              {cnt.name}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          value={regCountry}
+                          onChange={(e) => setRegCountry(e.target.value)}
+                          placeholder="مصر"
+                          className="w-full min-h-[42px] bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-white focus:outline-none focus:border-cyan-500"
+                        />
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                        المدينة / نطاق التشغيل (من إدارة المرجع)
                       </label>
                       <div className="relative">
                         <MapPin className="w-4 h-4 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          type="text"
-                          value={regCity}
-                          onChange={(e) => setRegCity(e.target.value)}
-                          placeholder="الغردقة، شرم الشيخ، دهب، الأقصر..."
-                          className="w-full min-h-[42px] bg-slate-950 border border-slate-700 rounded-xl pr-9 pl-3.5 py-2 text-xs sm:text-sm text-white focus:outline-none focus:border-cyan-500"
-                        />
+                        {activeCitiesForCountry.length > 0 ? (
+                          <select
+                            value={regCity}
+                            onChange={(e) => setRegCity(e.target.value)}
+                            className="w-full min-h-[42px] bg-slate-950 border border-slate-700 rounded-xl pr-9 pl-3.5 py-2 text-xs sm:text-sm text-white focus:outline-none focus:border-cyan-500"
+                          >
+                            {activeCitiesForCountry.map((cty) => (
+                              <option key={cty.id} value={cty.name}>
+                                {cty.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            value={regCity}
+                            onChange={(e) => setRegCity(e.target.value)}
+                            placeholder="الغردقة، شرم الشيخ، دهب، الأقصر..."
+                            className="w-full min-h-[42px] bg-slate-950 border border-slate-700 rounded-xl pr-9 pl-3.5 py-2 text-xs sm:text-sm text-white focus:outline-none focus:border-cyan-500"
+                          />
+                        )}
                       </div>
                     </div>
 
                     <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                        طريقة استلام المستحقات المالية
+                      </label>
+                      <select
+                        value={regPayoutMethod}
+                        onChange={(e) =>
+                          setRegPayoutMethod(e.target.value as PartnerPayoutDetails['method'])
+                        }
+                        className="w-full min-h-[42px] bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-white focus:outline-none focus:border-cyan-500"
+                      >
+                        <option value="vodafone_cash">محفظة إلكترونية (فودافون / أورانج / اتصالات)</option>
+                        <option value="instapay">InstaPay إنستا باي</option>
+                        <option value="bank_transfer">تحويل بنكي (IBAN)</option>
+                        <option value="cash">تحصيل نقدي من المقر</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                        رقم محفظة التحويل / InstaPay / IBAN
+                      </label>
+                      <input
+                        type="text"
+                        value={regPayoutAccount}
+                        onChange={(e) => setRegPayoutAccount(e.target.value)}
+                        placeholder="010xxxxxxx أو alias@instapay"
+                        className="w-full min-h-[42px] bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-white font-mono focus:outline-none focus:border-cyan-500"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
                       <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                         ملاحظات الخبرة والتخصص
                       </label>
@@ -1414,6 +1792,116 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
                         className="w-full min-h-[42px] bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-white focus:outline-none focus:border-cyan-500"
                       />
                     </div>
+
+                    {selectedBlock.onboardingFields &&
+                      selectedBlock.onboardingFields.length > 0 && (
+                        <div className="sm:col-span-2 bg-slate-950 border border-cyan-500/30 rounded-xl p-4 space-y-3">
+                          <div className="text-xs font-bold text-cyan-300">
+                            بيانات تخصص «{selectedBlock.title}» (حسب إعدادات إدارة المرجع)
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {selectedBlock.onboardingFields.map((field) => {
+                              const kLower = field.key.toLowerCase();
+                              const isMeetingPointField =
+                                activeMeetingPoints.length > 0 &&
+                                (kLower.includes('marina') ||
+                                  kLower.includes('meeting') ||
+                                  kLower.includes('location'));
+                              const isCityField =
+                                citiesRef.length > 0 && kLower.includes('city');
+
+                              return (
+                                <div key={field.id}>
+                                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                                    {field.label} {field.required && <span className="text-rose-400">*</span>}
+                                  </label>
+                                  {isMeetingPointField ? (
+                                    <select
+                                      required={field.required}
+                                      value={dynamicFieldValues[field.key] || ''}
+                                      onChange={(e) =>
+                                        setDynamicFieldValues((prev) => ({
+                                          ...prev,
+                                          [field.key]: e.target.value
+                                        }))
+                                      }
+                                      className="w-full min-h-[40px] bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+                                    >
+                                      <option value="">-- اختر من نقاط إدارة المرجع --</option>
+                                      {activeMeetingPoints.map((mp) => (
+                                        <option key={mp.id} value={mp.name}>
+                                          {mp.name}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  ) : isCityField ? (
+                                    <select
+                                      required={field.required}
+                                      value={dynamicFieldValues[field.key] || ''}
+                                      onChange={(e) =>
+                                        setDynamicFieldValues((prev) => ({
+                                          ...prev,
+                                          [field.key]: e.target.value
+                                        }))
+                                      }
+                                      className="w-full min-h-[40px] bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+                                    >
+                                      <option value="">-- اختر المدينة --</option>
+                                      {citiesRef
+                                        .filter((c) => c.isActive)
+                                        .map((cty) => (
+                                          <option key={cty.id} value={cty.name}>
+                                            {cty.name}
+                                          </option>
+                                        ))}
+                                    </select>
+                                  ) : field.fieldType === 'select' &&
+                                    (field.options?.length || 0) > 0 ? (
+                                    <select
+                                      required={field.required}
+                                      value={dynamicFieldValues[field.key] || ''}
+                                      onChange={(e) =>
+                                        setDynamicFieldValues((prev) => ({
+                                          ...prev,
+                                          [field.key]: e.target.value
+                                        }))
+                                      }
+                                      className="w-full min-h-[40px] bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+                                    >
+                                      <option value="">-- اختر --</option>
+                                      {field.options?.map((opt) => (
+                                        <option key={opt} value={opt}>
+                                          {opt}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  ) : (
+                                    <input
+                                      type={
+                                        field.fieldType === 'number'
+                                          ? 'number'
+                                          : field.fieldType === 'date'
+                                            ? 'date'
+                                            : 'text'
+                                      }
+                                      required={field.required}
+                                      value={dynamicFieldValues[field.key] || ''}
+                                      onChange={(e) =>
+                                        setDynamicFieldValues((prev) => ({
+                                          ...prev,
+                                          [field.key]: e.target.value
+                                        }))
+                                      }
+                                      placeholder={field.placeholder || ''}
+                                      className="w-full min-h-[40px] bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+                                    />
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                   </div>
                 ) : (
                   <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-4">
@@ -1425,7 +1913,15 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
                         <select
                           required
                           value={regNationality}
-                          onChange={(e) => setRegNationality(e.target.value)}
+                          onChange={(e) => {
+                            const nextNat = e.target.value;
+                            setRegNationality(nextNat);
+                            if (isEgyptianNationality(nextNat)) {
+                              setRegPreferredLanguage('ar');
+                            } else if (regPreferredLanguage === 'ar') {
+                              setRegPreferredLanguage('en');
+                            }
+                          }}
                           className="w-full min-h-[42px] bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
                         >
                           {CUSTOMER_NATIONALITY_OPTIONS.map((opt) => (
@@ -1454,25 +1950,27 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                          لغة العميل (عرض صفحة العميل) *
-                        </label>
-                        <select
-                          required
-                          value={regPreferredLanguage}
-                          onChange={(e) =>
-                            setRegPreferredLanguage(normalizeCustomerLanguage(e.target.value))
-                          }
-                          className="w-full min-h-[42px] bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
-                        >
-                          {CUSTOMER_LANGUAGE_OPTIONS.map((opt) => (
-                            <option key={opt.code} value={opt.code}>
-                              {opt.labelAr}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      {!isEgyptianNationality(resolvedRegNationality) && (
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                            لغة العميل (عرض صفحة العميل) *
+                          </label>
+                          <select
+                            required
+                            value={regPreferredLanguage === 'ar' ? 'en' : regPreferredLanguage}
+                            onChange={(e) =>
+                              setRegPreferredLanguage(normalizeCustomerLanguage(e.target.value))
+                            }
+                            className="w-full min-h-[42px] bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+                          >
+                            {CUSTOMER_LANGUAGE_OPTIONS.map((opt) => (
+                              <option key={opt.code} value={opt.code}>
+                                {opt.labelAr}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
                       <div className="flex items-end">
                         <div className="text-xs text-cyan-300 font-medium pb-2">
                           {isEgyptianNationality(resolvedRegNationality)
@@ -1513,21 +2011,58 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
                     </div>
 
                     {regCustomerScope === 'company' && companies.length > 0 && (
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                          اختر الشركة *
-                        </label>
-                        <select
-                          value={selectedRegCompany?.id || ''}
-                          onChange={(e) => setRegCompanyId(e.target.value)}
-                          className="w-full min-h-[42px] bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
-                        >
-                          {companies.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.companyName} ({c.ownerName})
-                            </option>
-                          ))}
-                        </select>
+                      <div className="space-y-2.5">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                            اختر الشركة / موقع المشترك *
+                          </label>
+                          <select
+                            value={selectedRegCompany?.id || ''}
+                            onChange={(e) => setRegCompanyId(e.target.value)}
+                            className="w-full min-h-[42px] bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+                          >
+                            {companies.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.siteName || c.companyName} ({c.ownerName})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {selectedRegCompany && (
+                          <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-3 space-y-2 text-[11px]">
+                            <div className="flex items-center gap-2.5">
+                              {selectedRegCompany.logoUrl && (
+                                <img
+                                  src={selectedRegCompany.logoUrl}
+                                  alt={selectedRegCompany.siteName || selectedRegCompany.companyName}
+                                  className="w-9 h-9 rounded-lg object-contain bg-white p-0.5 border border-slate-700 shrink-0"
+                                />
+                              )}
+                              <div className="min-w-0">
+                                <div className="font-bold text-white truncate">
+                                  {selectedRegCompany.siteName || selectedRegCompany.companyName}
+                                </div>
+                                {selectedRegCompany.domain && (
+                                  <div className="text-[10px] font-mono text-cyan-300 truncate" dir="ltr">
+                                    {selectedRegCompany.domain}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                            {selectedRegCompany.siteTagline && (
+                              <p className="text-slate-400 leading-relaxed">
+                                {selectedRegCompany.siteTagline}
+                              </p>
+                            )}
+                            {selectedRegCompany.sitePolicy && (
+                              <p className="text-slate-300 border-t border-slate-800 pt-1.5 leading-relaxed">
+                                <strong className="text-emerald-300">سياسة الموقع: </strong>
+                                {selectedRegCompany.sitePolicy}
+                              </p>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1581,6 +2116,118 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
                     <p className="text-xs text-slate-400 mt-1">{selectedBlock.step3Subheading}</p>
                   </div>
                 </div>
+
+                {/* Dynamic Required Documents for Selected Persona (from إدارة المرجع) */}
+                {selectedBlock.requiredDocuments && selectedBlock.requiredDocuments.length > 0 && (
+                  <div className="bg-slate-950 border border-emerald-500/30 rounded-xl p-5 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                      <div className="flex items-center gap-2 text-sm font-bold text-white">
+                        <FileText className="w-4 h-4 text-emerald-400" />
+                        <span>المستندات المطلوبة لتوثيق شخصية «{selectedBlock.title}»</span>
+                      </div>
+                      <span className="text-[11px] text-cyan-300 flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>مرتبطة ديناميكياً بإدارة المرجع</span>
+                      </span>
+                    </div>
+
+                    <label className="flex items-center gap-2.5 bg-slate-900 border border-amber-500/30 rounded-xl p-3 text-xs text-amber-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={deferDocuments}
+                        onChange={(e) => setDeferDocuments(e.target.checked)}
+                        className="rounded border-slate-600"
+                      />
+                      <span>
+                        رفع المستندات لاحقاً (مهلة 48 ساعة — يدخل الحساب بحالة قيد المراجعة)
+                      </span>
+                    </label>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                      {selectedBlock.requiredDocuments.map((doc) => {
+                        const docKey = (doc.dedupKey || doc.docType || doc.id).trim().toLowerCase();
+                        const effectiveReq = doc.required && !deferDocuments;
+                        const draft = docDrafts[docKey] || {
+                          fileName: '',
+                          fileDataUrl: '',
+                          documentNumber: '',
+                          expiryDate: '',
+                          notes: ''
+                        };
+                        return (
+                          <div
+                            key={docKey}
+                            className={`bg-slate-900 border rounded-xl p-3.5 space-y-2.5 text-xs ${
+                              draft.fileDataUrl
+                                ? 'border-emerald-500/40'
+                                : effectiveReq
+                                  ? 'border-slate-700'
+                                  : 'border-slate-800'
+                            }`}
+                          >
+                            <div className="font-bold text-white">
+                              {doc.label}{' '}
+                              {effectiveReq ? (
+                                <span className="text-rose-400">*</span>
+                              ) : (
+                                <span className="text-slate-500 font-normal">(اختياري / مؤجل)</span>
+                              )}
+                            </div>
+                            {doc.description && (
+                              <p className="text-[11px] text-slate-400">{doc.description}</p>
+                            )}
+
+                            <DeviceFilePickerButton
+                              label="رفع صورة المستند من الجهاز"
+                              changeLabel="تغيير الصورة"
+                              accept="image/*,.pdf"
+                              fileName={draft.fileName}
+                              previewUrl={draft.fileDataUrl}
+                              onFileSelected={(file) =>
+                                updateDocDraft(docKey, {
+                                  fileName: file.fileName,
+                                  fileDataUrl: file.dataUrl
+                                })
+                              }
+                              onClear={() =>
+                                updateDocDraft(docKey, {
+                                  fileName: '',
+                                  fileDataUrl: ''
+                                })
+                              }
+                            />
+
+                            {(doc.requiresDocNumber || doc.requiresExpiryDate) && (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                {doc.requiresDocNumber && (
+                                  <input
+                                    type="text"
+                                    value={draft.documentNumber}
+                                    onChange={(e) =>
+                                      updateDocDraft(docKey, { documentNumber: e.target.value })
+                                    }
+                                    placeholder="رقم المستند / الترخيص..."
+                                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs"
+                                  />
+                                )}
+                                {doc.requiresExpiryDate && (
+                                  <input
+                                    type="date"
+                                    value={draft.expiryDate}
+                                    onChange={(e) =>
+                                      updateDocDraft(docKey, { expiryDate: e.target.value })
+                                    }
+                                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs"
+                                  />
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Asset Type Switcher tailored to role */}
                 <div
@@ -1638,6 +2285,24 @@ export const LoginOnboardingPage: React.FC<LoginOnboardingPageProps> = ({
                     </button>
                   )}
                 </div>
+
+                {assetKind !== 'none' && (
+                  <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <div>
+                      <div className="font-bold text-white">السعر المبدئي للخدمة / التشغيل (ج.م)</div>
+                      <div className="text-[11px] text-slate-400">
+                        يُستخدم كسعر مرجعي مبدئي ويظهر لمنسق الرحلات عند إرسال العروض.
+                      </div>
+                    </div>
+                    <input
+                      type="number"
+                      min={0}
+                      value={defaultServicePriceEGP}
+                      onChange={(e) => setDefaultServicePriceEGP(e.target.value)}
+                      className="w-full sm:w-40 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono text-center"
+                    />
+                  </div>
+                )}
 
                 {assetKind === 'vehicle' && (
                   <SharedAssetForm

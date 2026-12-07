@@ -240,6 +240,7 @@ export interface ResourceMaintenanceBlock {
 
 export type BookingPayoutPartnerRole =
   | 'activity_owner'
+  | 'creator_margin'
   | 'driver'
   | 'equipment_owner'
   | 'tour_guide'

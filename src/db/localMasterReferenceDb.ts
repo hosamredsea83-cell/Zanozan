@@ -1,4 +1,5 @@
 import type {
+  AboutZanozaProfile,
   CityRecord,
   CostCatalogCategoryOption,
   CostCatalogRefItem,
@@ -7,10 +8,13 @@ import type {
   InclusionCatalogItem,
   ManufacturerModelRecord,
   ManufacturerRecord,
+  MasterDocumentRefItem,
   MeetingPointRecord,
+  PartnerRoleTypeDefinition,
   SpecGroupRecord
 } from '../types/masterReference';
 import {
+  ABOUT_ZANOZA_STORE_NAME,
   CITIES_REF_STORE_NAME,
   COST_CATALOG_CATEGORIES_STORE_NAME,
   COST_CATALOG_REF_STORE_NAME,
@@ -19,7 +23,9 @@ import {
   INCLUSIONS_CATALOG_STORE_NAME,
   MANUFACTURERS_STORE_NAME,
   MANUFACTURER_MODELS_STORE_NAME,
+  MASTER_DOCUMENTS_CATALOG_STORE_NAME,
   MEETING_POINTS_REF_STORE_NAME,
+  PARTNER_ROLE_TYPES_STORE_NAME,
   SPEC_GROUPS_STORE_NAME,
   ensureOneTimeV6CleanReset,
   openUnifiedLocalDb
@@ -35,6 +41,9 @@ const LS_CITIES_FALLBACK = 'zanoza_db_ref_cities_v11';
 const LS_MEETING_POINTS_FALLBACK = 'zanoza_db_ref_meeting_points_v11';
 const LS_COST_CATALOG_FALLBACK = 'zanoza_db_ref_cost_catalog_v12';
 const LS_COST_CATEGORIES_FALLBACK = 'zanoza_db_ref_cost_categories_v13';
+const LS_PARTNER_ROLE_TYPES_FALLBACK = 'zanoza_db_ref_partner_role_types_v15';
+const LS_MASTER_DOCUMENTS_FALLBACK = 'zanoza_db_ref_master_documents_v18';
+const LS_ABOUT_ZANOZA_FALLBACK = 'zanoza_db_ref_about_zanoza_v16';
 
 const SEED_TS = '2026-11-01T08:00:00.000Z';
 
@@ -392,6 +401,268 @@ export function buildInitialInclusionsCatalog(): InclusionCatalogItem[] {
       excludedCategoryIds: [],
       createdAt: SEED_TS,
       updatedAt: SEED_TS
+    },
+
+    // Highlights (ما أبرز النقاط)
+    {
+      id: 'hl-marine-islands',
+      kind: 'highlights',
+      label: 'الإبحار إلى أجمل الجزر البحرية والشعاب المرجانية الصافية',
+      isActive: true,
+      linkedCategoryIds: ['cat-marine'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'hl-marine-snorkeling-stops',
+      kind: 'highlights',
+      label: 'وقفتان للسباحة والسنوركلينج وسط الأسماك الملونة والشعاب',
+      isActive: true,
+      linkedCategoryIds: ['cat-marine', 'cat-diving'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'hl-diving-padi-pro',
+      kind: 'highlights',
+      label: 'مرافقة غواصين محترفين معتمدين دولياً بمجموعات صغيرة',
+      isActive: true,
+      linkedCategoryIds: ['cat-diving'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'hl-safari-sunset-dunes',
+      kind: 'highlights',
+      label: 'قيادة حماسية عبر الكثبان الرملية والوديان الصحراوية وقت الغروب',
+      isActive: true,
+      linkedCategoryIds: ['cat-safari'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'hl-safari-bedouin-night',
+      kind: 'highlights',
+      label: 'زيارة القرية البدوية والاستمتاع بالعرض التراثي ورصد النجوم',
+      isActive: true,
+      linkedCategoryIds: ['cat-safari'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'hl-leisure-panoramic',
+      kind: 'highlights',
+      label: 'مشاهد بانورامية فريدة مناسبة للعائلات والأزواج والتقاط الصور',
+      isActive: true,
+      linkedCategoryIds: ['cat-leisure'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+
+    // Important Info (معلومات مهمة)
+    {
+      id: 'inf-all-passport',
+      kind: 'important_info',
+      label: 'يرجى إحضار صورة من جواز السفر أو البطاقة الشخصية للتصاريح الأمنية',
+      isActive: true,
+      linkedCategoryIds: ['cat-marine', 'cat-diving', 'cat-safari', 'cat-leisure'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'inf-marine-timing',
+      kind: 'important_info',
+      label: 'يرجى التواجد قبل موعد الإبحار بـ 20 دقيقة لإنهاء إجراءات الميناء',
+      isActive: true,
+      linkedCategoryIds: ['cat-marine', 'cat-diving'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'inf-safari-pickup-confirm',
+      kind: 'important_info',
+      label: 'يتم تأكيد موعد التحرك الدقيق من الفندق عبر واتساب قبل الرحلة بليلة',
+      isActive: true,
+      linkedCategoryIds: ['cat-safari', 'cat-leisure'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+
+    // What to Bring (يلزم إحضاره)
+    {
+      id: 'brg-marine-towel-sun',
+      kind: 'what_to_bring',
+      label: 'ملابس سباحة، منشفة شاطئية، نظارة شمسية، وواقي شمس',
+      isActive: true,
+      linkedCategoryIds: ['cat-marine', 'cat-diving', 'cat-leisure'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'brg-diving-cert',
+      kind: 'what_to_bring',
+      label: 'بطاقة رخصة الغوص المعتمدة (لحاملي شهادات الغوص)',
+      isActive: true,
+      linkedCategoryIds: ['cat-diving'],
+      excludedCategoryIds: ['cat-diving-snorkel'],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'brg-safari-clothes',
+      kind: 'what_to_bring',
+      label: 'حذاء رياضي مغلق، ملابس مريحة، وشال أو نظارة واقية من الغبار',
+      isActive: true,
+      linkedCategoryIds: ['cat-safari'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'brg-all-cash',
+      kind: 'what_to_bring',
+      label: 'مبلغ نقدي بسيط للإضافات الاختيارية أو الإكراميات',
+      isActive: true,
+      linkedCategoryIds: ['cat-marine', 'cat-diving', 'cat-safari', 'cat-leisure'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+
+    // Not Allowed (غير مسموح به)
+    {
+      id: 'nal-all-drone',
+      kind: 'not_allowed',
+      label: 'اصطحاب طائرات التصوير (الدرون) بدون تصريح مسبق',
+      isActive: true,
+      linkedCategoryIds: ['cat-marine', 'cat-diving', 'cat-safari', 'cat-leisure'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'nal-marine-coral-touch',
+      kind: 'not_allowed',
+      label: 'لمس أو جمع الشعاب المرجانية أو الكائنات البحرية داخل المحمية',
+      isActive: true,
+      linkedCategoryIds: ['cat-marine', 'cat-diving'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'nal-safari-alcohol-race',
+      kind: 'not_allowed',
+      label: 'القيادة المتهورة أو الخروج عن المسار المحدد أو التجاوز أثناء السير في القافلة',
+      isActive: true,
+      linkedCategoryIds: ['cat-safari'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'nal-all-luggage',
+      kind: 'not_allowed',
+      label: 'الحقائب الكبيرة أو الأمتعة غير الضرورية',
+      isActive: true,
+      linkedCategoryIds: ['cat-marine', 'cat-safari', 'cat-leisure'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+
+    // Know Before You Go (أمور يجب معرفتها أولاً)
+    {
+      id: 'kbg-marine-weather',
+      kind: 'know_before_go',
+      label: 'تخضع الرحلة البحرية لحالة الطقس والرياح وقد يتغير مسار الجزر لضمان السلامة',
+      isActive: true,
+      linkedCategoryIds: ['cat-marine', 'cat-diving'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'kbg-diving-flight',
+      kind: 'know_before_go',
+      label: 'يمنع السفر بالطائرة خلال 18 إلى 24 ساعة بعد الغوص بالأعماق',
+      isActive: true,
+      linkedCategoryIds: ['cat-diving'],
+      excludedCategoryIds: ['cat-diving-snorkel'],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'kbg-safari-quad-age',
+      kind: 'know_before_go',
+      label: 'قيادة البيتش باجي متاحة لمن هم فوق 16 عاماً فقط (والأصغر كمرافقين)',
+      isActive: true,
+      linkedCategoryIds: ['cat-safari'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'kbg-all-duration',
+      kind: 'know_before_go',
+      label: 'مواعيد العودة تقريبية وقد تتأثر بحركة المرور أو الظروف الجوية',
+      isActive: true,
+      linkedCategoryIds: ['cat-marine', 'cat-diving', 'cat-safari', 'cat-leisure'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+
+    // Not Suitable For (غير مناسب للفئات التالية)
+    {
+      id: 'nsf-all-pregnant',
+      kind: 'not_suitable_for',
+      label: 'السيدات الحوامل',
+      isActive: true,
+      linkedCategoryIds: ['cat-diving', 'cat-safari', 'cat-marine-speedboat'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'nsf-all-back-heart',
+      kind: 'not_suitable_for',
+      label: 'الأشخاص الذين يعانون من آلام الظهر الشديدة أو أمراض القلب والضغط غير المستقرة',
+      isActive: true,
+      linkedCategoryIds: ['cat-diving', 'cat-safari', 'cat-marine-speedboat'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'nsf-diving-under-age',
+      kind: 'not_suitable_for',
+      label: 'الأطفال دون 10 سنوات (في برامج الغوص بالأعماق)',
+      isActive: true,
+      linkedCategoryIds: ['cat-diving'],
+      excludedCategoryIds: ['cat-diving-snorkel'],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'nsf-wheelchair',
+      kind: 'not_suitable_for',
+      label: 'مستخدمو الكراسي المتحركة (بسبب طبيعة الصعود للمركب أو المسار الرملي)',
+      isActive: true,
+      linkedCategoryIds: ['cat-marine', 'cat-diving', 'cat-safari'],
+      excludedCategoryIds: [],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
     }
   ];
 }
@@ -502,6 +773,8 @@ export async function resetAndReseedSpecGroupsDb(): Promise<SpecGroupRecord[]> {
   return seeded;
 }
 
+const LS_REF_EXTENDED_GUIDELINES_V1 = 'zanoza_ref_extended_guidelines_v1';
+
 export async function loadInclusionsCatalogFromDb(): Promise<InclusionCatalogItem[]> {
   const wiped = ensureOneTimeV6CleanReset();
   const existing = wiped
@@ -512,6 +785,33 @@ export async function loadInclusionsCatalogFromDb(): Promise<InclusionCatalogIte
       );
 
   if (existing.length > 0) {
+    let migrated = false;
+    try {
+      migrated = window.localStorage.getItem(LS_REF_EXTENDED_GUIDELINES_V1) === '1';
+    } catch {
+      migrated = false;
+    }
+    const existingIds = new Set(existing.map((item) => item.id));
+    const missingSeedItems = buildInitialInclusionsCatalog().filter(
+      (seedItem) => seedItem.kind !== 'included' && seedItem.kind !== 'excluded' && !existingIds.has(seedItem.id)
+    );
+    if (!migrated && missingSeedItems.length > 0) {
+      try {
+        window.localStorage.setItem(LS_REF_EXTENDED_GUIDELINES_V1, '1');
+      } catch {
+        // ignore
+      }
+      const upgraded = [...existing, ...missingSeedItems];
+      await replaceStoreAll(INCLUSIONS_CATALOG_STORE_NAME, upgraded, LS_INCLUSIONS_FALLBACK);
+      return upgraded;
+    }
+    if (!migrated) {
+      try {
+        window.localStorage.setItem(LS_REF_EXTENDED_GUIDELINES_V1, '1');
+      } catch {
+        // ignore
+      }
+    }
     return existing;
   }
 
@@ -1419,4 +1719,911 @@ export const resetCostCatalogCategoriesDb = async () => {
   await saveCostCatalogCategoriesToDb(seeded);
   return seeded;
 };
+
+export function buildInitialPartnerRoleTypes(): PartnerRoleTypeDefinition[] {
+  return [
+    {
+      id: 'prt-activity-owner',
+      code: 'activity_owner',
+      name: 'صاحب نشاط / رحلة',
+      description:
+        'منظم أو شركة رحلات وأنشطة سياحية (بحرية، سفاري، جولات) يعرض برامج للحجز المباشر أو إعادة البيع.',
+      categoryScope: 'platform_subscriber',
+      authRoleKey: 'subscriber_owner',
+      personProfileRoles: ['platform_member', 'activity_owner'],
+      requiresAssetCreation: 'none',
+      order: 1,
+      isActive: true,
+      onboardingFields: [
+        {
+          id: 'fld-act-license',
+          key: 'tourism_license_no',
+          label: 'رقم الترخيص السياحي / السجل التجاري',
+          fieldType: 'text',
+          placeholder: 'مثال: TR-2026-4410',
+          required: true
+        },
+        {
+          id: 'fld-act-years',
+          key: 'experience_years',
+          label: 'سنوات الخبرة التشغيلية',
+          fieldType: 'number',
+          placeholder: 'مثال: 5',
+          required: false
+        }
+      ],
+      requiredDocuments: [
+        {
+          id: 'doc-act-id',
+          docType: 'national_id',
+          dedupKey: 'national_id',
+          label: 'صورة بطاقة الرقم القومي أو جواز السفر',
+          description: 'توثيق هوية المسؤول المفوض عن النشاط (يُطلب مرة واحدة مهما تعددت الأدوار)',
+          required: true,
+          requiresDocNumber: true
+        },
+        {
+          id: 'doc-act-cr',
+          docType: 'commercial_register',
+          dedupKey: 'commercial_register',
+          label: 'صورة السجل التجاري أو ترخيص وزارة السياحة',
+          description: 'إثبات الكيان التشغيلي للرحلات والأنشطة',
+          required: true,
+          requiresExpiryDate: true,
+          requiresDocNumber: true
+        }
+      ],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'prt-equipment-owner',
+      code: 'equipment_owner',
+      name: 'صاحب معدة',
+      description:
+        'مالك يخت، لانش سريع، بيتش باجي، أو معدات غوص وبحرية تشارك في تنفيذ الأنشطة السياحية.',
+      categoryScope: 'service_partner',
+      authRoleKey: 'equipment_owner',
+      personProfileRoles: ['platform_member', 'equipment_owner'],
+      requiresAssetCreation: 'equipment',
+      order: 2,
+      isActive: true,
+      onboardingFields: [
+        {
+          id: 'fld-eq-count',
+          key: 'fleet_units_count',
+          label: 'عدد المعدات المتاحة للتشغيل',
+          fieldType: 'number',
+          placeholder: 'مثال: 3',
+          required: false
+        },
+        {
+          id: 'fld-eq-marina',
+          key: 'operating_base',
+          label: 'مرسى أو مقر التمركز الرئيسي',
+          fieldType: 'text',
+          placeholder: 'مثال: مارينا الغردقة / محطة السفاري',
+          required: true
+        }
+      ],
+      requiredDocuments: [
+        {
+          id: 'doc-eq-id',
+          docType: 'national_id',
+          dedupKey: 'national_id',
+          label: 'صورة بطاقة الرقم القومي أو جواز السفر',
+          description: 'إثبات هوية مالك المعدة',
+          required: true,
+          requiresDocNumber: true
+        },
+        {
+          id: 'doc-eq-permit',
+          docType: 'equipment_permit',
+          dedupKey: 'equipment_permit',
+          label: 'رخصة أو تصريح تشغيل المعدة',
+          description: 'رخصة الملاحة أو تصريح تشغيل الوحدة السياحية',
+          required: true,
+          requiresExpiryDate: true,
+          requiresDocNumber: true
+        },
+        {
+          id: 'doc-eq-photo',
+          docType: 'other',
+          dedupKey: 'equipment_photo',
+          label: 'صورة واضحة للمعدة من الخارج',
+          description: 'صورة حديثة للمركب أو المعدة لتسهيل التخصيص والمعاينة',
+          required: true
+        }
+      ],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'prt-vehicle-owner',
+      code: 'vehicle_owner',
+      name: 'صاحب سيارة',
+      description:
+        'مالك سيارة سياحية، فان، ميني باص، أو أتوبيس نقل يتم تكليفها بنقل العملاء من وإلى الفنادق.',
+      categoryScope: 'service_partner',
+      authRoleKey: 'driver',
+      personProfileRoles: ['platform_member', 'driver_vehicle_owner'],
+      requiresAssetCreation: 'vehicle',
+      order: 3,
+      isActive: true,
+      onboardingFields: [
+        {
+          id: 'fld-veh-plate',
+          key: 'vehicle_plate_no',
+          label: 'رقم لوحة السيارة',
+          fieldType: 'text',
+          placeholder: 'مثال: ط ر م 4812',
+          required: true
+        },
+        {
+          id: 'fld-veh-model',
+          key: 'vehicle_model_year',
+          label: 'ماركة السيارة وسنة الصنع',
+          fieldType: 'text',
+          placeholder: 'مثال: تويوتا هايس 2024',
+          required: true
+        }
+      ],
+      requiredDocuments: [
+        {
+          id: 'doc-veh-id',
+          docType: 'national_id',
+          dedupKey: 'national_id',
+          label: 'صورة بطاقة الرقم القومي أو جواز السفر',
+          description: 'إثبات هوية مالك السيارة',
+          required: true,
+          requiresDocNumber: true
+        },
+        {
+          id: 'doc-veh-license',
+          docType: 'vehicle_license',
+          dedupKey: 'vehicle_license',
+          label: 'صورة رخصة تسيير السيارة (سارية)',
+          description: 'الوجهان الأمامي والخلفي لرخصة السيارة',
+          required: true,
+          requiresExpiryDate: true,
+          requiresDocNumber: true
+        },
+        {
+          id: 'doc-veh-photo',
+          docType: 'other',
+          dedupKey: 'vehicle_photo',
+          label: 'صورة واضحة للسيارة',
+          description: 'صورة خارجية توضح السيارة واللوحة المعدنية',
+          required: true
+        },
+        {
+          id: 'doc-veh-insurance',
+          docType: 'insurance',
+          dedupKey: 'vehicle_insurance',
+          label: 'صورة وثيقة التأمين السياحي',
+          description: 'تأمين الركاب والمركبة ساري المفعول',
+          required: false,
+          requiresExpiryDate: true
+        }
+      ],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'prt-driver',
+      code: 'driver',
+      name: 'سائق',
+      description:
+        'سائق نقل سياحي ميداني يتولى تنفيذ رحلات التوصيل والاستقبال للسياح عبر المهام اليومية.',
+      categoryScope: 'operating_partner',
+      authRoleKey: 'driver',
+      personProfileRoles: ['platform_member', 'driver_vehicle_owner'],
+      requiresAssetCreation: 'none',
+      order: 4,
+      isActive: true,
+      onboardingFields: [
+        {
+          id: 'fld-drv-lic-no',
+          key: 'driver_license_no',
+          label: 'رقم رخصة القيادة المهنية / السياحية',
+          fieldType: 'text',
+          placeholder: 'مثال: DRV-99421',
+          required: true
+        },
+        {
+          id: 'fld-drv-grade',
+          key: 'driver_license_grade',
+          label: 'درجة الرخصة',
+          fieldType: 'select',
+          options: ['أولى مهنية', 'ثانية مهنية', 'ثالثة مهنية', 'خاصة سياحية'],
+          required: true
+        }
+      ],
+      requiredDocuments: [
+        {
+          id: 'doc-drv-id',
+          docType: 'national_id',
+          dedupKey: 'national_id',
+          label: 'صورة بطاقة الرقم القومي أو جواز السفر',
+          description: 'إثبات هوية السائق',
+          required: true,
+          requiresDocNumber: true
+        },
+        {
+          id: 'doc-drv-lic',
+          docType: 'driver_license',
+          dedupKey: 'driver_license',
+          label: 'صورة رخصة القيادة المهنية',
+          description: 'صورة واضحة لرخصة القيادة السارية',
+          required: true,
+          requiresExpiryDate: true,
+          requiresDocNumber: true
+        }
+      ],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'prt-tour-guide',
+      code: 'tour_guide',
+      name: 'مرشد سياحي',
+      description:
+        'مرشد سياحي ومرافق معتمد لإدارة المجموعات السياحية والشرح الميداني باللغات المختلفة.',
+      categoryScope: 'operating_partner',
+      authRoleKey: 'tour_guide',
+      personProfileRoles: ['platform_member', 'crew_rep'],
+      requiresAssetCreation: 'none',
+      order: 5,
+      isActive: true,
+      onboardingFields: [
+        {
+          id: 'fld-guide-langs',
+          key: 'spoken_languages',
+          label: 'لغات الإرشاد المتقنة',
+          fieldType: 'text',
+          placeholder: 'مثال: العربية، الإنجليزية، الألمانية',
+          required: true
+        },
+        {
+          id: 'fld-guide-card',
+          key: 'guide_syndicate_no',
+          label: 'رقم ترخيص الإرشاد / النقابة',
+          fieldType: 'text',
+          placeholder: 'مثال: TG-5521',
+          required: true
+        }
+      ],
+      requiredDocuments: [
+        {
+          id: 'doc-guide-id',
+          docType: 'national_id',
+          dedupKey: 'national_id',
+          label: 'صورة بطاقة الرقم القومي أو جواز السفر',
+          description: 'توثيق هوية المرشد',
+          required: true,
+          requiresDocNumber: true
+        },
+        {
+          id: 'doc-guide-lic',
+          docType: 'other',
+          dedupKey: 'guide_syndicate_card',
+          label: 'صورة كارنيه نقابة المرشدين / ترخيص الإرشاد',
+          description: 'ترخيص مزاولة مهنة الإرشاد السياحي ساري المفعول',
+          required: true,
+          requiresExpiryDate: true,
+          requiresDocNumber: true
+        }
+      ],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'prt-diver',
+      code: 'diver',
+      name: 'غطاس',
+      description:
+        'مدرب أو مرشد غوص وغطس معتمد دولياً (PADI / CDWS / CMAS) لمرافقة رحلات الغوص والبحر.',
+      categoryScope: 'operating_partner',
+      authRoleKey: 'tour_guide',
+      personProfileRoles: ['platform_member', 'crew_rep'],
+      requiresAssetCreation: 'none',
+      order: 6,
+      isActive: true,
+      onboardingFields: [
+        {
+          id: 'fld-div-org',
+          key: 'diving_cert_level',
+          label: 'الاعتماد والرتبة الدولية للغوص',
+          fieldType: 'select',
+          options: ['PADI Divemaster', 'PADI Open Water Instructor', 'CDWS Guide', 'CMAS 3-Star', 'أخرى'],
+          required: true
+        },
+        {
+          id: 'fld-div-cdws',
+          key: 'cdws_card_no',
+          label: 'رقم بطاقة غرفة الغوص CDWS أو الاعتماد',
+          fieldType: 'text',
+          placeholder: 'مثال: CDWS-88120',
+          required: true
+        }
+      ],
+      requiredDocuments: [
+        {
+          id: 'doc-div-id',
+          docType: 'national_id',
+          dedupKey: 'national_id',
+          label: 'صورة بطاقة الرقم القومي أو جواز السفر',
+          description: 'توثيق هوية الغطاس',
+          required: true,
+          requiresDocNumber: true
+        },
+        {
+          id: 'doc-div-cert',
+          docType: 'equipment_permit',
+          dedupKey: 'diving_certification_card',
+          label: 'صورة شهادة الغوص الدولية / كارنيه CDWS',
+          description: 'إثبات اعتماد الغطاس والإنقاذ الساري',
+          required: true,
+          requiresExpiryDate: true,
+          requiresDocNumber: true
+        }
+      ],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'prt-delegate',
+      code: 'delegate',
+      name: 'مندوب',
+      description:
+        'مندوب مبيعات وتشغيل وتسكين ميداني يتابع الحجوزات وتنسيق العملاء مع الفنادق والمراسي.',
+      categoryScope: 'operating_partner',
+      authRoleKey: 'delegate',
+      personProfileRoles: ['platform_member', 'crew_rep'],
+      requiresAssetCreation: 'none',
+      order: 7,
+      isActive: true,
+      onboardingFields: [
+        {
+          id: 'fld-rep-zone',
+          key: 'coverage_zone',
+          label: 'نطاق الفنادق أو المنطقة المغطاة',
+          fieldType: 'text',
+          placeholder: 'مثال: الممشى السياحي / سهل حشيش',
+          required: true
+        },
+        {
+          id: 'fld-rep-specialty',
+          key: 'delegate_focus',
+          label: 'طبيعة عمل المندوب',
+          fieldType: 'select',
+          options: ['مندوب مبيعات وحجز', 'مندوب تشغيل واستقبال (Airport/Marina)', 'كلاهما'],
+          required: true
+        }
+      ],
+      requiredDocuments: [
+        {
+          id: 'doc-rep-id',
+          docType: 'national_id',
+          dedupKey: 'national_id',
+          label: 'صورة بطاقة الرقم القومي أو جواز السفر',
+          description: 'توثيق هوية المندوب',
+          required: true,
+          requiresDocNumber: true
+        },
+        {
+          id: 'doc-rep-card',
+          docType: 'other',
+          dedupKey: 'delegate_authorization',
+          label: 'صورة تصريح أو خطاب اعتماد المندوب (اختياري)',
+          description: 'بطاقة المندوب السياحي أو تصريح العمل الفندقي إن وُجد',
+          required: false
+        }
+      ],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'prt-trip-coordinator',
+      code: 'trip_coordinator',
+      name: 'منسق رحلات / أنشطة',
+      description:
+        'منسق تشغيل يتابع حجوزات الشركة ويرسل عروض أسعار للطاقم (سائقين، مرشدين، غطاسين، معدات) ويعتمد اتفاقات ما قبل الرحلة.',
+      categoryScope: 'operating_partner',
+      authRoleKey: 'trip_coordinator',
+      personProfileRoles: ['platform_member', 'crew_rep'],
+      requiresAssetCreation: 'none',
+      order: 8,
+      isActive: true,
+      onboardingFields: [
+        {
+          id: 'fld-coord-base',
+          key: 'operating_base',
+          label: 'مركز التنسيق والتشغيل الرئيسي',
+          fieldType: 'text',
+          placeholder: 'مثال: مارينا الغردقة / مقر الشركة',
+          required: false
+        }
+      ],
+      requiredDocuments: [
+        {
+          id: 'doc-coord-id',
+          docType: 'national_id',
+          dedupKey: 'national_id',
+          label: 'صورة بطاقة الرقم القومي أو جواز السفر',
+          description: 'توثيق هوية منسق الرحلات',
+          required: true,
+          requiresDocNumber: true
+        }
+      ],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'prt-bazaar-owner',
+      code: 'bazaar_owner',
+      name: 'صاحب بازار سياحي',
+      description:
+        'شريك بازار سياحي ومتجر هدايا يحصل على كود إحالة للسياح وعمولات مبيعات ومشاركة في برامج الرحلات.',
+      categoryScope: 'service_partner',
+      authRoleKey: 'bazaar_owner',
+      personProfileRoles: ['platform_member', 'crew_rep'],
+      requiresAssetCreation: 'none',
+      order: 9,
+      isActive: true,
+      onboardingFields: [
+        {
+          id: 'fld-baz-loc',
+          key: 'bazaar_address',
+          label: 'عنوان البازار والمنطقة السياحية',
+          fieldType: 'text',
+          placeholder: 'مثال: الممشى السياحي — الغردقة',
+          required: true
+        }
+      ],
+      requiredDocuments: [
+        {
+          id: 'doc-baz-id',
+          docType: 'national_id',
+          dedupKey: 'national_id',
+          label: 'صورة بطاقة الرقم القومي أو جواز السفر',
+          description: 'توثيق هوية صاحب البازار',
+          required: true,
+          requiresDocNumber: true
+        },
+        {
+          id: 'doc-baz-lic',
+          docType: 'commercial_register',
+          dedupKey: 'bazaar_license',
+          label: 'ترخيص محل / بازار سياحي أو غرفة السياحة',
+          description: 'رخصة المحل أو السجل التجاري للبازار',
+          required: true,
+          requiresExpiryDate: true,
+          requiresDocNumber: true
+        }
+      ],
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    }
+  ];
+}
+
+export const loadPartnerRoleTypesFromDb = async (): Promise<PartnerRoleTypeDefinition[]> => {
+  const existing = await loadOrSeedCatalog(
+    PARTNER_ROLE_TYPES_STORE_NAME,
+    LS_PARTNER_ROLE_TYPES_FALLBACK,
+    buildInitialPartnerRoleTypes
+  );
+  const seeded = buildInitialPartnerRoleTypes();
+  const missing = seeded.filter((s) => !existing.some((e) => e.id === s.id || e.code === s.code));
+  if (missing.length > 0) {
+    const merged = [...existing, ...missing];
+    await replaceStoreAll(PARTNER_ROLE_TYPES_STORE_NAME, merged, LS_PARTNER_ROLE_TYPES_FALLBACK);
+    return merged;
+  }
+  return existing;
+};
+export const savePartnerRoleTypesToDb = (items: PartnerRoleTypeDefinition[]) =>
+  replaceStoreAll(PARTNER_ROLE_TYPES_STORE_NAME, items, LS_PARTNER_ROLE_TYPES_FALLBACK);
+export const resetPartnerRoleTypesDb = async () => {
+  const seeded = buildInitialPartnerRoleTypes();
+  await savePartnerRoleTypesToDb(seeded);
+  return seeded;
+};
+
+export function normalizeBrandTextToSanoSa(value: string): string {
+  return value
+    .replace(/ZanoZa/g, 'SanoSa')
+    .replace(/Zanoza/g, 'SanoSa')
+    .replace(/Zanosa/g, 'SanoSa')
+    .replace(/zanoza\.com/gi, 'sanosa.com')
+    .replace(/zanoza\.travel/gi, 'sanosa.travel')
+    .replace(/زانوزا/g, 'SanoSa');
+}
+
+export function migrateAboutProfileToSanoSa(profile: AboutZanozaProfile): AboutZanozaProfile {
+  const seeded = buildInitialAboutZanozaProfile();
+  const hasNewSanoSaBenefits = (profile.benefits || []).some(
+    (b) => b.id === 'ben-sanosa-domain' || b.id === 'ben-sanosa-wallet'
+  );
+  const looksLikePreviousDefault =
+    profile.id === 'about-zanoza-main' ||
+    profile.id === 'about-sanosa-main' ||
+    !hasNewSanoSaBenefits;
+
+  if (looksLikePreviousDefault && !hasNewSanoSaBenefits) {
+    return seeded;
+  }
+
+  return {
+    ...profile,
+    companyName: normalizeBrandTextToSanoSa(profile.companyName || seeded.companyName),
+    tagline: normalizeBrandTextToSanoSa(profile.tagline || seeded.tagline),
+    welcomeHeadline: normalizeBrandTextToSanoSa(profile.welcomeHeadline || seeded.welcomeHeadline),
+    heroSummary: normalizeBrandTextToSanoSa(profile.heroSummary || seeded.heroSummary),
+    aboutTitle: normalizeBrandTextToSanoSa(profile.aboutTitle || seeded.aboutTitle),
+    aboutStory: normalizeBrandTextToSanoSa(profile.aboutStory || seeded.aboutStory),
+    missionStatement: normalizeBrandTextToSanoSa(
+      profile.missionStatement || seeded.missionStatement
+    ),
+    benefitsSectionTitle: normalizeBrandTextToSanoSa(
+      profile.benefitsSectionTitle || seeded.benefitsSectionTitle
+    ),
+    benefitsSectionSubtitle: normalizeBrandTextToSanoSa(
+      profile.benefitsSectionSubtitle || seeded.benefitsSectionSubtitle
+    ),
+    benefits: (profile.benefits || []).map((b) => ({
+      ...b,
+      title: normalizeBrandTextToSanoSa(b.title),
+      description: normalizeBrandTextToSanoSa(b.description),
+      targetAudience: b.targetAudience ? normalizeBrandTextToSanoSa(b.targetAudience) : undefined
+    })),
+    highlights: (profile.highlights || []).map((h) => ({
+      ...h,
+      label: normalizeBrandTextToSanoSa(h.label),
+      value: normalizeBrandTextToSanoSa(h.value)
+    })),
+    contactEmail: normalizeBrandTextToSanoSa(profile.contactEmail || seeded.contactEmail || '')
+  };
+}
+
+export function buildInitialAboutZanozaProfile(): AboutZanozaProfile {
+  return {
+    id: 'about-sanosa-main',
+    companyName: 'شركة SanoSa للسياحة الذكية والتشغيل المتكامل',
+    tagline: 'البنية الرقمية الموحدة لإدارة الأنشطة والرحلات وأساطيل التشغيل السياحي',
+    welcomeHeadline: 'أهلاً بك في منظومة SanoSa — شريكك الرقمي لإدارة وتشغيل السياحة باحترافية',
+    heroSummary:
+      'نجمع منظمي الرحلات، ومالكي المراكب والمعدات، وشركات النقل السياحي، والمرشدين والغطاسين والمناديب في شبكة تشغيل واحدة منظمة، تمنحك متجراً خاصاً بدومين مستقل، وإدارة مرنة لأنشطتك ومستحقاتك، وتسوية مالية شفافة في كل رحلة.',
+    aboutTitle: 'من نحن — تعرف على شركة SanoSa',
+    aboutStory:
+      'تأسست شركة SanoSa لتطوير طريقة تشغيل وتسويق الرحلات والأنشطة السياحية في الوجهات البحرية والصحراوية والثقافية. نعمل كمنصة تشغيل متكاملة تربط بين أصحاب الأنشطة والبرامج السياحية، ومقدمي خدمات النقل البري والبحري، ومالكي اليخوت والمعدات، والطاقم الميداني من مرشدين وغطاسين ومناديب مبيعات.\n\nبدلاً من الاعتماد على المكالمات المتفرقة وجداول الورق وتداخل الحسابات، توفر SanoSa بيئة رقمية واحدة تمنحك صفحة عرض مستقلة بدومين خاص، وتنظم إدارة الأنشطة المملوكة والمستأجرة، وتتابع التكاليف والأرباح والمحفظة المالية والتسويات مع شركائك بدقة لحظية.',
+    missionStatement:
+      'رؤيتنا بناء أكبر شبكة تشغيل سياحي موثقة في المنطقة، حيث يركّز كل شريك على جودة التجربة والخدمة بينما تتكفل منصة SanoSa بالتنظيم والتوزيع والتحصيل والتسوية المالية.',
+    benefitsSectionTitle: 'ما الذي تقدمه SanoSa للمشتركين وشركاء التشغيل؟',
+    benefitsSectionSubtitle:
+      'منظومة أعمال متكاملة تمنحك استقلالية علامتك التجارية وأدوات احترافية لإدارة الأنشطة والأرباح والتسويات المالية.',
+    benefits: [
+      {
+        id: 'ben-sanosa-domain',
+        title: 'صفحتك الخاصة لعرض الأنشطة عبر دومين مستقل (Custom Domain)',
+        description:
+          'امتلك صفحة عرض إلكترونية مستقلة باسم شركتك وعبر Domain خاص بك، لتستقبل حجوزات عملائك المباشرين بهويتك التجارية وأسعارك الخاصة مع تحكم كامل في المجموعات والباقات.',
+        targetAudience: 'هويتك الرقمية المستقلة',
+        order: 1,
+        isActive: true
+      },
+      {
+        id: 'ben-sanosa-owner-lessee',
+        title: 'إدارة شاملة لأنشطتك سواء كنت المالك أو مستأجر النشاط',
+        description:
+          'مرونة كاملة لإدارة رحلاتك وأنشطتك المملوكة لك مباشرةً، أو الأنشطة المستأجرة والمشغّلة لصالح ملاك آخرين، مع تحديد هوامش الربح المباشرة ومتابعة يوميات كل مورد بدقة.',
+        targetAudience: 'الملاك والمستأجرون والمشغلون',
+        order: 2,
+        isActive: true
+      },
+      {
+        id: 'ben-sanosa-costs-profits',
+        title: 'إدارة التكاليف المالية واستعراض صافي الأرباح لحظياً',
+        description:
+          'سجّل بنود التكاليف التشغيلية الثابتة والمتغيرة لكل رحلة ونشاط، واستعرض تقارير الإيرادات وصافي الأرباح الفعلية بعد خصم جميع المصروفات والعمولات في كل تشغيلة.',
+        targetAudience: 'الرقابة المالية والربحية',
+        order: 3,
+        isActive: true
+      },
+      {
+        id: 'ben-sanosa-wallet',
+        title: 'محفظة مالية ذكية لتنفيذ التسويات بينك وبين شركائك',
+        description:
+          'محفظة رقمية موثقة تتابع أرصدتك ومستحقاتك، وتتيح لك إدارة الدفاتر الثنائية وإجراء التحويلات والتسويات المالية بينك وبين شركائك من سائقين وملاك معدات ومناديب بشفافية تامة.',
+        targetAudience: 'المحفظة والتسويات المالية',
+        order: 4,
+        isActive: true
+      },
+      {
+        id: 'ben-sanosa-marketplace',
+        title: 'عرض أنشطتك في سوق منصة SanoSa وشبكة الشركاء',
+        description:
+          'انشر رحلاتك وأنشطتك داخل منصة SanoSa لتصل مباشرة إلى شريحة أوسع من العملاء وشركات السياحة والمناديب المعتمدين، مع حرية تفعيل إعادة البيع وتحديد أسعار الجملة (B2B).',
+        targetAudience: 'التوسع وزيادة المبيعات',
+        order: 5,
+        isActive: true
+      },
+      {
+        id: 'ben-sanosa-verification',
+        title: 'ملف توثيق موحد وتنسيق تشغيلي خالٍ من التضارب',
+        description:
+          'توثق هويتك ورخصك وتصاريحك مرة واحدة فقط دون تكرار، مع جدولة ذكية للمركبات والمراكب والمعدات وتوجيه أوامر التشغيل للطاقم الميداني بدون أي تعارض في المواعيد.',
+        targetAudience: 'كافة الشركاء والأسطول',
+        order: 6,
+        isActive: true
+      }
+    ],
+    highlights: [
+      { id: 'stat-1', label: 'استقلالية العرض', value: 'صفحة خاصة بدومينك + سوق منصة SanoSa' },
+      { id: 'stat-2', label: 'إدارة مالية ذكية', value: 'تكاليف · أرباح · محفظة وتسويات الشركاء' },
+      { id: 'stat-3', label: 'مرونة التشغيل', value: 'للمالك والمستأجر · الطاقم · الأسطول' }
+    ],
+    contactEmail: 'partners@sanosa.com',
+    contactPhone: '+20 100 000 0000',
+    headquarters: 'الغردقة — البحر الأحمر، جمهورية مصر العربية',
+    updatedAt: SEED_TS
+  };
+}
+
+export async function loadAboutZanozaFromDb(): Promise<AboutZanozaProfile> {
+  const rows = await readStoreAll<AboutZanozaProfile>(ABOUT_ZANOZA_STORE_NAME, LS_ABOUT_ZANOZA_FALLBACK);
+  if (rows.length > 0 && rows[0]?.id) {
+    const migrated = migrateAboutProfileToSanoSa(rows[0]);
+    if (migrated !== rows[0]) {
+      await replaceStoreAll(ABOUT_ZANOZA_STORE_NAME, [migrated], LS_ABOUT_ZANOZA_FALLBACK);
+    }
+    return migrated;
+  }
+  const seeded = buildInitialAboutZanozaProfile();
+  await replaceStoreAll(ABOUT_ZANOZA_STORE_NAME, [seeded], LS_ABOUT_ZANOZA_FALLBACK);
+  return seeded;
+}
+
+export async function saveAboutZanozaToDb(profile: AboutZanozaProfile): Promise<void> {
+  await replaceStoreAll(ABOUT_ZANOZA_STORE_NAME, [profile], LS_ABOUT_ZANOZA_FALLBACK);
+}
+
+export async function resetAboutZanozaDb(): Promise<AboutZanozaProfile> {
+  const seeded = buildInitialAboutZanozaProfile();
+  await saveAboutZanozaToDb(seeded);
+  return seeded;
+}
+
+export function buildInitialMasterDocumentsCatalog(): MasterDocumentRefItem[] {
+  return [
+    {
+      id: 'mdoc-national-id',
+      dedupKey: 'national_id',
+      docType: 'national_id',
+      label: 'صورة بطاقة الرقم القومي أو جواز السفر',
+      description: 'مستند توثيق الهوية الأساسية للمشترك أو الشريك (يُطلب مرة واحدة دون تكرار)',
+      defaultRequired: true,
+      requiresDocNumber: true,
+      requiresExpiryDate: false,
+      isActive: true,
+      order: 1,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'mdoc-commercial-register',
+      dedupKey: 'commercial_register',
+      docType: 'commercial_register',
+      label: 'صورة السجل التجاري أو الترخيص السياحي',
+      description: 'إثبات الكيان التجاري أو ترخيص مزاولة النشاط',
+      defaultRequired: true,
+      requiresDocNumber: true,
+      requiresExpiryDate: true,
+      isActive: true,
+      order: 2,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'mdoc-tax-card',
+      dedupKey: 'tax_card',
+      docType: 'other',
+      label: 'صورة البطاقة الضريبية',
+      description: 'مستند التسجيل الضريبي للشركات والمنشآت والبازارات',
+      defaultRequired: true,
+      requiresDocNumber: true,
+      requiresExpiryDate: true,
+      isActive: true,
+      order: 3,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'mdoc-bazaar-license',
+      dedupKey: 'bazaar_license',
+      docType: 'commercial_register',
+      label: 'ترخيص محل / بازار سياحي أو غرفة السياحة',
+      description: 'رخصة المحل أو موافقة النشاط التجاري والسياحي للبازار',
+      defaultRequired: true,
+      requiresDocNumber: true,
+      requiresExpiryDate: true,
+      isActive: true,
+      order: 4,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'mdoc-equipment-permit',
+      dedupKey: 'equipment_permit',
+      docType: 'equipment_permit',
+      label: 'رخصة أو تصريح تشغيل المعدة / الملاحة',
+      description: 'رخصة الملاحة البحرية أو تصريح تشغيل الباجي والمعدات',
+      defaultRequired: true,
+      requiresDocNumber: true,
+      requiresExpiryDate: true,
+      isActive: true,
+      order: 5,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'mdoc-equipment-photo',
+      dedupKey: 'equipment_photo',
+      docType: 'other',
+      label: 'صورة واضحة للمعدة من الخارج',
+      description: 'صورة حديثة للمركب أو المعدة لتسهيل التخصيص والمعاينة',
+      defaultRequired: true,
+      requiresDocNumber: false,
+      requiresExpiryDate: false,
+      isActive: true,
+      order: 6,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'mdoc-driver-license',
+      dedupKey: 'driver_license',
+      docType: 'driver_license',
+      label: 'صورة رخصة القيادة المهنية / السياحية',
+      description: 'صورة واضحة لرخصة القيادة السارية',
+      defaultRequired: true,
+      requiresDocNumber: true,
+      requiresExpiryDate: true,
+      isActive: true,
+      order: 7,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'mdoc-vehicle-license',
+      dedupKey: 'vehicle_license',
+      docType: 'vehicle_license',
+      label: 'صورة رخصة تسيير السيارة (سارية)',
+      description: 'الوجهان الأمامي والخلفي لرخصة السيارة',
+      defaultRequired: true,
+      requiresDocNumber: true,
+      requiresExpiryDate: true,
+      isActive: true,
+      order: 8,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'mdoc-vehicle-photo',
+      dedupKey: 'vehicle_photo',
+      docType: 'other',
+      label: 'صورة واضحة للسيارة',
+      description: 'صورة خارجية توضح السيارة واللوحة المعدنية',
+      defaultRequired: true,
+      requiresDocNumber: false,
+      requiresExpiryDate: false,
+      isActive: true,
+      order: 9,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'mdoc-vehicle-insurance',
+      dedupKey: 'vehicle_insurance',
+      docType: 'insurance',
+      label: 'صورة وثيقة التأمين السياحي',
+      description: 'تأمين الركاب والمركبة أو المنشأة ساري المفعول',
+      defaultRequired: false,
+      requiresDocNumber: true,
+      requiresExpiryDate: true,
+      isActive: true,
+      order: 10,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'mdoc-technical-inspection',
+      dedupKey: 'technical_inspection',
+      docType: 'technical_inspection',
+      label: 'شهادة الفحص الفني والسلامة',
+      description: 'تقرير الفحص الفني والسلامة البحرية أو البرية',
+      defaultRequired: true,
+      requiresDocNumber: true,
+      requiresExpiryDate: true,
+      isActive: true,
+      order: 11,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'mdoc-guide-card',
+      dedupKey: 'guide_syndicate_card',
+      docType: 'other',
+      label: 'صورة كارنيه نقابة المرشدين / ترخيص الإرشاد',
+      description: 'ترخيص مزاولة مهنة الإرشاد السياحي ساري المفعول',
+      defaultRequired: true,
+      requiresDocNumber: true,
+      requiresExpiryDate: true,
+      isActive: true,
+      order: 12,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'mdoc-diving-card',
+      dedupKey: 'diving_certification_card',
+      docType: 'equipment_permit',
+      label: 'صورة شهادة الغوص الدولية / كارنيه CDWS',
+      description: 'إثبات اعتماد الغطاس والإنقاذ الساري',
+      defaultRequired: true,
+      requiresDocNumber: true,
+      requiresExpiryDate: true,
+      isActive: true,
+      order: 13,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'mdoc-delegate-auth',
+      dedupKey: 'delegate_authorization',
+      docType: 'other',
+      label: 'صورة تصريح أو خطاب اعتماد المندوب',
+      description: 'بطاقة المندوب السياحي أو تصريح العمل الفندقي إن وُجد',
+      defaultRequired: false,
+      requiresDocNumber: false,
+      requiresExpiryDate: false,
+      isActive: true,
+      order: 14,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    },
+    {
+      id: 'mdoc-venue-photo',
+      dedupKey: 'venue_photo',
+      docType: 'other',
+      label: 'صورة واجهة المقر أو البازار',
+      description: 'صورة للمحل أو البازار أو مقر الاستقبال',
+      defaultRequired: false,
+      requiresDocNumber: false,
+      requiresExpiryDate: false,
+      isActive: true,
+      order: 15,
+      createdAt: SEED_TS,
+      updatedAt: SEED_TS
+    }
+  ];
+}
+
+export const loadMasterDocumentsCatalogFromDb = () =>
+  loadOrSeedCatalog(
+    MASTER_DOCUMENTS_CATALOG_STORE_NAME,
+    LS_MASTER_DOCUMENTS_FALLBACK,
+    buildInitialMasterDocumentsCatalog
+  );
+export const saveMasterDocumentsCatalogToDb = (items: MasterDocumentRefItem[]) =>
+  replaceStoreAll(MASTER_DOCUMENTS_CATALOG_STORE_NAME, items, LS_MASTER_DOCUMENTS_FALLBACK);
+export const resetMasterDocumentsCatalogDb = async () => {
+  const seeded = buildInitialMasterDocumentsCatalog();
+  await saveMasterDocumentsCatalogToDb(seeded);
+  return seeded;
+};
+
+
+
 

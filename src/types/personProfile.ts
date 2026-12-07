@@ -31,6 +31,8 @@ export interface PendingPhoneClaimRequest {
   message: string;
 }
 
+export type PartnerVerificationStatus = 'pending_review' | 'verified' | 'rejected';
+
 export interface PersonProfile {
   id: string;
   name: string;
@@ -40,6 +42,11 @@ export interface PersonProfile {
   tier: string;
   roles: PersonProfileRole[];
   subscriptionStatus: PersonSubscriptionStatus;
+  verificationStatus?: PartnerVerificationStatus;
+  partnerRoleTypeIds?: string[];
+  partnerOnboardingFields?: Record<string, string>;
+  invitedBySubscriberId?: string;
+  invitedByCompanyName?: string;
   linkedUserId?: string;
   addedByUserId: string;
   addedByUserName: string;

@@ -18,6 +18,7 @@ import {
 import { saveActivityToDb } from '../db/localActivitiesDb';
 import { saveTripToDb } from '../db/localTripsDb';
 import type { LogAuditEventInput } from './useAuditLogStore';
+import { formatExternalProfitMarginLabel } from '../utils/externalOwnerProfit';
 
 function normalizePhone(phone?: string): string {
   return (phone || '').replace(/[\s\-()]/g, '').trim();
@@ -218,6 +219,15 @@ export function useSupplierCustodyStore(
     const matchedUser = buildSupplierMatchesPlatformUser(supplier, allPlatformUsers);
     const isAlreadySubscribed = supplier.platformStatus === 'subscribed' || Boolean(matchedUser);
 
+    const marginSnapshot = entity.supplierCustody?.creatorProfitMargin
+      ? (JSON.parse(JSON.stringify(entity.supplierCustody.creatorProfitMargin)) as NonNullable<
+          SupplierPricingJournalEntry['creatorProfitMarginSnapshot']
+        >)
+      : undefined;
+    const marginLabel = marginSnapshot
+      ? ` · هامش الربح المباشر: ${formatExternalProfitMarginLabel(marginSnapshot)}`
+      : '';
+
     const entry: SupplierPricingJournalEntry = {
       id: `supj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       supplierId: supplier.id,
@@ -230,12 +240,13 @@ export function useSupplierCustodyStore(
       entityId: entity.id,
       entityName: entity.name || (entityType === 'trip' ? 'رحلة بدون اسم' : 'نشاط بدون اسم'),
       pricingSnapshot: JSON.parse(JSON.stringify(entity.pricing)) as Activity['pricing'],
+      creatorProfitMarginSnapshot: marginSnapshot,
       recordedAt: new Date().toISOString(),
       status: isAlreadySubscribed ? 'transferred_to_supplier' : 'recorded_for_supplier',
       claimedUserId: matchedUser?.id || supplier.linkedPlatformUserId,
       notes: isAlreadySubscribed
-        ? 'تم تسجيل الأسعار وترحيلها مباشرة لصفحة المورد المشترك بالمنصة'
-        : 'تم حفظ الأسعار في يوميات المورد المختار لحين اشتراكه بالمنصة'
+        ? `تم تسجيل الأسعار وترحيلها مباشرة لصفحة المورد المشترك بالمنصة${marginLabel}`
+        : `تم حفظ الأسعار في يوميات المورد المختار لحين اشتراكه بالمنصة${marginLabel}`
     };
 
     await saveSupplierPricingJournalToDb(entry);
@@ -248,7 +259,7 @@ export function useSupplierCustodyStore(
       entityId: entity.id,
       entityName: entity.name,
       summary: `تم حفظ أسعار ${entityType === 'trip' ? 'الرحلة' : 'النشاط'} «${entity.name}» في يوميات المورد «${supplier.name}»`,
-      details: `المصري: ${entity.pricing?.egyptianB2C?.adultEGP || 0} ج.م · الأجنبي: €${entity.pricing?.foreignerB2C?.adultEUR || 0} · الحالة: ${
+      details: `المصري: ${entity.pricing?.egyptianB2C?.adultEGP || 0} ج.م · الأجنبي: €${entity.pricing?.foreignerB2C?.adultEUR || 0}${marginLabel} · الحالة: ${
         isAlreadySubscribed ? 'مُرحّل لصفحة المورد' : 'معلق لحين اشتراك المورد'
       }`
     });
@@ -273,7 +284,7 @@ export function useSupplierCustodyStore(
       {
         id: `user-sup-${targetSupplier.id}`,
         name: targetSupplier.name,
-        email: `${targetSupplier.id.replace(/[^a-zA-Z0-9_-]/g, '')}@zanoza.com`,
+        email: `${targetSupplier.id.replace(/[^a-zA-Z0-9_-]/g, '')}@sanosa.com`,
         companyName: targetSupplier.companyName,
         phone: targetSupplier.phone || '+201000000000',
         role: 'مورد وصاحب نشاط مشترك بالمنصة',
@@ -326,7 +337,8 @@ export function useSupplierCustodyStore(
           addedByCompanyName:
             act.supplierCustody?.addedByCompanyName || act.createdByCompany,
           claimedUserId: platformUser.id,
-          claimedAt: nowIso
+          claimedAt: nowIso,
+          creatorProfitMargin: act.supplierCustody?.creatorProfitMargin
         }
       };
       const saved = await saveActivityToDb(updatedAct);
@@ -360,7 +372,8 @@ export function useSupplierCustodyStore(
           addedByCompanyName:
             tr.supplierCustody?.addedByCompanyName || tr.createdByCompany,
           claimedUserId: platformUser.id,
-          claimedAt: nowIso
+          claimedAt: nowIso,
+          creatorProfitMargin: tr.supplierCustody?.creatorProfitMargin
         }
       };
       const saved = await saveTripToDb(updatedTrip);

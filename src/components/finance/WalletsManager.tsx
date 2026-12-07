@@ -999,7 +999,7 @@ export const WalletsManager: React.FC<WalletsManagerProps> = ({
                     type="text"
                     value={newWalletOrg}
                     onChange={(e) => setNewWalletOrg(e.target.value)}
-                    placeholder="منصة ZanoZa"
+                    placeholder="منصة SanoSa"
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white"
                   />
                 </div>

@@ -1,10 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowLeft,
   Calendar,
   Car,
+  Check,
   CheckCircle2,
   Clock,
   Coins,
+  Compass,
+  Copy,
   Edit3,
   Eye,
   FileText,
@@ -15,17 +20,27 @@ import {
   PlusCircle,
   Save,
   ShieldCheck,
+  Store,
   Trash2,
   Truck,
   UserCheck,
   Users,
   Wallet as WalletIcon,
   Wrench,
-  X
+  X,
+  XCircle
 } from 'lucide-react';
 import type { Activity } from '../../types/activity';
 import type { AppUser } from '../../types/auth';
 import { resolveUserRoleKey, USER_ROLE_LABELS } from '../../types/auth';
+import {
+  CREW_TARGET_ROLE_LABELS,
+  DEFAULT_PLATFORM_GOVERNANCE_SETTINGS,
+  PartnerPenaltyRecord,
+  PlatformGovernanceSettings,
+  TripCrewDispatchOffer
+} from '../../types/coordinator';
+import { computeHoursUntilTrip } from '../../hooks/useCoordinatorStore';
 import type { EquipmentItem, EquipmentStatus, EquipmentTypeDefinition } from '../../types/equipment';
 import type {
   BookingFinancialAllocation,
@@ -123,6 +138,26 @@ interface PartnerPortalHubProps {
   ) => void;
   onUpdateDocument: (doc: PartnerDocumentItem) => void;
   onDeleteDocument: (docId: string) => void;
+  coordinatorDispatches?: TripCrewDispatchOffer[];
+  governanceSettings?: PlatformGovernanceSettings;
+  partnerPenalties?: PartnerPenaltyRecord[];
+  onAcceptCoordinatorOffer?: (
+    dispatchId: string,
+    candidateIdentifiers: string[],
+    assetInfo?: { assetId?: string; assetLabel?: string }
+  ) => { ok: boolean; error?: string };
+  onRejectCoordinatorOffer?: (
+    dispatchId: string,
+    candidateIdentifiers: string[],
+    reason?: string
+  ) => void;
+  onWithdrawCoordinatorOffer?: (
+    dispatchId: string,
+    candidateIdentifiers: string[],
+    reason: string,
+    governance: PlatformGovernanceSettings
+  ) => { penalty?: PartnerPenaltyRecord; graceExempt: boolean };
+  onOpenCustomerBooking?: () => void;
 }
 
 const DRIVER_STATUS_STEPS: Array<{
@@ -180,10 +215,31 @@ export const PartnerPortalHub: React.FC<PartnerPortalHubProps> = ({
   onSaveProfile,
   onAddDocument,
   onUpdateDocument,
-  onDeleteDocument
+  onDeleteDocument,
+  coordinatorDispatches = [],
+  governanceSettings = DEFAULT_PLATFORM_GOVERNANCE_SETTINGS,
+  partnerPenalties = [],
+  onAcceptCoordinatorOffer,
+  onRejectCoordinatorOffer,
+  onWithdrawCoordinatorOffer,
+  onOpenCustomerBooking
 }) => {
   const roleKey = resolveUserRoleKey(currentUser);
   const isDriver = roleKey === 'driver';
+  const isEquipmentOwner = roleKey === 'equipment_owner';
+  const isTourGuide = roleKey === 'tour_guide';
+  const isDelegate = roleKey === 'delegate';
+  const isBazaarOwner = roleKey === 'bazaar_owner';
+  const usesAssets = isDriver || isEquipmentOwner;
+
+  // Coordinator offers UI state
+  const [dispatchNotice, setDispatchNotice] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
+  const [rejectingDispatchId, setRejectingDispatchId] = useState<string | null>(null);
+  const [rejectReasonText, setRejectReasonText] = useState('غير متاح في هذا التوقيت');
+  const [withdrawingDispatchId, setWithdrawingDispatchId] = useState<string | null>(null);
+  const [withdrawReasonText, setWithdrawReasonText] = useState('ظرف طارئ حال دون تنفيذ المهمة');
+  const [selectedAssetByDispatch, setSelectedAssetByDispatch] = useState<Record<string, string>>({});
+  const [copiedReferral, setCopiedReferral] = useState(false);
 
   // Requests filters
   const [reqFilter, setReqFilter] = useState<'all' | 'available' | 'completed'>('all');
@@ -271,11 +327,52 @@ export const PartnerPortalHub: React.FC<PartnerPortalHubProps> = ({
 
   const docStats = useMemo(() => {
     const valid = myDocuments.filter((d) => d.status === 'valid').length;
+    const pendingReview = myDocuments.filter((d) => d.status === 'pending_review').length;
     const attention = myDocuments.filter(
       (d) => d.status === 'expiring_soon' || d.status === 'expired'
     ).length;
-    return { total: myDocuments.length, valid, attention };
+    return { total: myDocuments.length, valid, pendingReview, attention };
   }, [myDocuments]);
+
+  const partnerVerificationStatus =
+    myPersonProfile?.verificationStatus || currentUser.partnerVerificationStatus;
+  const isBlockedByUnverifiedGovernance =
+    partnerVerificationStatus === 'pending_review' &&
+    governanceSettings.unverifiedPartnerMode === 'block_until_verified';
+
+  const myIdentifiers = useMemo(
+    () =>
+      [currentUser.id, myPersonProfile?.id].filter((x): x is string => Boolean(x)),
+    [currentUser.id, myPersonProfile?.id]
+  );
+
+  const myCoordinatorDispatches = useMemo(() => {
+    const idSet = new Set(myIdentifiers);
+    return coordinatorDispatches
+      .map((d) => {
+        const myCandidate = d.candidates.find((c) => idSet.has(c.candidateId));
+        if (!myCandidate) return null;
+        return { dispatch: d, myCandidate };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+  }, [coordinatorDispatches, myIdentifiers]);
+
+  const pendingCoordinatorOffersCount = myCoordinatorDispatches.filter(
+    (x) => x.dispatch.overallStatus === 'open_broadcast' && x.myCandidate.status === 'pending'
+  ).length;
+
+  const referralCode = useMemo(() => {
+    const prefix = isBazaarOwner ? 'BAZ' : 'DEL';
+    const suffix = currentUser.id.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(-5) || 'SANOS';
+    return `${prefix}-${suffix}`;
+  }, [currentUser.id, isBazaarOwner]);
+
+  const myPenaltiesTotalEGP = useMemo(() => {
+    const idSet = new Set(myIdentifiers);
+    return partnerPenalties
+      .filter((p) => idSet.has(p.partnerId))
+      .reduce((sum, p) => sum + p.amountEGP, 0);
+  }, [myIdentifiers, partnerPenalties]);
 
   // Wallet & Earnings
   const myWallet = useMemo(
@@ -285,19 +382,31 @@ export const PartnerPortalHub: React.FC<PartnerPortalHubProps> = ({
         currentUser.id,
         myPersonProfile?.id || `prof-${currentUser.id}`,
         currentUser.name,
-        isDriver ? 'driver' : 'operator'
+        isDriver
+          ? 'driver'
+          : isTourGuide
+            ? 'tour_guide'
+            : isDelegate || isBazaarOwner
+              ? 'delegate'
+              : 'operator'
       ),
-    [wallets, currentUser.id, currentUser.name, isDriver, myPersonProfile?.id]
+    [wallets, currentUser.id, currentUser.name, isBazaarOwner, isDelegate, isDriver, isTourGuide, myPersonProfile?.id]
   );
 
   const partnerEarnedEGP = useMemo(() => {
     let total = 0;
-    const targetRole = isDriver ? 'driver' : 'equipment_owner';
+    const targetRoles = isDriver
+      ? new Set(['driver'])
+      : isEquipmentOwner
+        ? new Set(['equipment_owner'])
+        : isTourGuide
+          ? new Set(['tour_guide'])
+          : new Set(['delegate', 'bazaar_owner']);
     for (const alloc of allocations) {
       if (alloc.status === 'refunded') continue;
       for (const p of alloc.payouts) {
         if (
-          p.partnerRole === targetRole &&
+          targetRoles.has(p.partnerRole) &&
           (p.partyUserId === currentUser.id ||
             (myPersonProfile && p.partyProfileId === myPersonProfile.id) ||
             (myWallet && p.walletId === myWallet.id) ||
@@ -308,7 +417,7 @@ export const PartnerPortalHub: React.FC<PartnerPortalHubProps> = ({
       }
     }
     return Math.round(total);
-  }, [allocations, currentUser.id, currentUser.name, isDriver, myPersonProfile, myWallet]);
+  }, [allocations, currentUser.id, currentUser.name, isDriver, isEquipmentOwner, isTourGuide, myPersonProfile, myWallet]);
 
   // Available Requests (for Driver and Equipment Owner)
   const todayIso = new Date().toISOString().split('T')[0];
@@ -358,14 +467,36 @@ export const PartnerPortalHub: React.FC<PartnerPortalHubProps> = ({
 
       const relevantForDriver = isDriver && (b.requiresPickup || Boolean(matchedMyVeh));
       const relevantForEqOwner =
-        !isDriver && (Boolean(matchedMyEq) || myEquipments.length === 0 || linkedEqs.length > 0);
-      if (!relevantForDriver && !relevantForEqOwner) continue;
+        isEquipmentOwner && (Boolean(matchedMyEq) || myEquipments.length === 0 || linkedEqs.length > 0);
+      const relevantForTourGuide = isTourGuide;
+      const relevantForDelegateOrBazaar =
+        (isDelegate || isBazaarOwner) &&
+        (b.delegateUserId === currentUser.id ||
+          (b.delegateName && b.delegateName.trim().toLowerCase() === currentUser.name.trim().toLowerCase()));
+      if (
+        !relevantForDriver &&
+        !relevantForEqOwner &&
+        !relevantForTourGuide &&
+        !relevantForDelegateOrBazaar
+      ) {
+        continue;
+      }
 
       const mission = missionMap.get(b.id);
       const decision = decisionMap.get(b.id);
       const alloc = allocMap.get(b.id);
+      const payoutRoleFilter = isDriver
+        ? 'driver'
+        : isEquipmentOwner
+          ? 'equipment_owner'
+          : isTourGuide
+            ? 'tour_guide'
+            : 'delegate';
       const payoutRow = alloc?.payouts.find(
-        (p) => p.partnerRole === (isDriver ? 'driver' : 'equipment_owner')
+        (p) =>
+          p.partnerRole === payoutRoleFilter &&
+          (p.partyUserId === currentUser.id ||
+            p.partyName.trim().toLowerCase() === currentUser.name.trim().toLowerCase())
       );
 
       const drvStatus = mission?.status || 'assigned';
@@ -410,13 +541,32 @@ export const PartnerPortalHub: React.FC<PartnerPortalHubProps> = ({
       const trp = trips.find((t) => t.id === tb.activityId || t.name === tb.tripTitle);
       const linkedEqs = equipments.filter((eq) => (trp?.equipmentIds || []).includes(eq.id));
       const matchedMyEq = linkedEqs.find((eq) => myEqIdSet.has(eq.id));
-      if (!isDriver && !matchedMyEq && linkedEqs.length === 0 && myEquipments.length > 0) continue;
+      const relevantForEqOwner =
+        isEquipmentOwner && (Boolean(matchedMyEq) || linkedEqs.length > 0 || myEquipments.length === 0);
+      const relevantForDelegateOrBazaar =
+        (isDelegate || isBazaarOwner) &&
+        (tb.delegateUserId === currentUser.id ||
+          (tb.delegateName &&
+            tb.delegateName.trim().toLowerCase() === currentUser.name.trim().toLowerCase()));
+      if (!isDriver && !isTourGuide && !relevantForEqOwner && !relevantForDelegateOrBazaar) {
+        continue;
+      }
 
       const mission = missionMap.get(tb.id);
       const decision = decisionMap.get(tb.id);
       const alloc = allocMap.get(tb.id);
+      const payoutRoleFilter = isDriver
+        ? 'driver'
+        : isEquipmentOwner
+          ? 'equipment_owner'
+          : isTourGuide
+            ? 'tour_guide'
+            : 'delegate';
       const payoutRow = alloc?.payouts.find(
-        (p) => p.partnerRole === (isDriver ? 'driver' : 'equipment_owner')
+        (p) =>
+          p.partnerRole === payoutRoleFilter &&
+          (p.partyUserId === currentUser.id ||
+            p.partyName.trim().toLowerCase() === currentUser.name.trim().toLowerCase())
       );
 
       const drvStatus = mission?.status || 'assigned';
@@ -467,13 +617,19 @@ export const PartnerPortalHub: React.FC<PartnerPortalHubProps> = ({
     partnerRequestDecisions,
     allocations,
     currentUser.id,
+    currentUser.name,
+    isBazaarOwner,
+    isDelegate,
     isDriver,
+    isEquipmentOwner,
+    isTourGuide,
     reqFilter,
     reqTodayOnly,
     todayIso
   ]);
 
-  const activeRequestsCount = availableRequests.filter((r) => !r.isCompleted).length;
+  const activeRequestsCount =
+    availableRequests.filter((r) => !r.isCompleted).length + pendingCoordinatorOffersCount;
 
   const assetOptionsForDocs = useMemo(
     () => [
@@ -606,23 +762,81 @@ export const PartnerPortalHub: React.FC<PartnerPortalHubProps> = ({
                 className="min-h-[42px] px-4 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold flex items-center gap-2 cursor-pointer whitespace-nowrap"
               >
                 <Navigation className="w-4 h-4" />
-                <span>الطلبات المتوفرة ({activeRequestsCount})</span>
+                <span>
+                  {pendingCoordinatorOffersCount > 0
+                    ? `عروض الأسعار والطلبات (${pendingCoordinatorOffersCount} عرض جديد)`
+                    : `الطلبات المتوفرة (${activeRequestsCount})`}
+                </span>
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onNavigate('partner_portal_assets');
-                  openAddAnotherAsset();
-                }}
-                className="min-h-[42px] px-4 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-cyan-300 text-xs font-bold flex items-center gap-2 cursor-pointer whitespace-nowrap"
-              >
-                <PlusCircle className="w-4 h-4" />
-                <span>إضافة وسيلة أخرى</span>
-              </button>
+              {usesAssets && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onNavigate('partner_portal_assets');
+                    openAddAnotherAsset();
+                  }}
+                  className="min-h-[42px] px-4 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-cyan-300 text-xs font-bold flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                >
+                  <PlusCircle className="w-4 h-4" />
+                  <span>{isDriver ? 'إضافة سيارة أخرى' : 'إضافة معدة أخرى'}</span>
+                </button>
+              )}
+              {(isDelegate || isBazaarOwner) && onOpenCustomerBooking && (
+                <button
+                  type="button"
+                  onClick={onOpenCustomerBooking}
+                  className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                >
+                  <Store className="w-4 h-4" />
+                  <span>حجز نشاط لعميل</span>
+                </button>
+              )}
             </div>
           </div>
 
-          {/* 4 Main KPIs */}
+          {(partnerVerificationStatus === 'pending_review' ||
+            partnerVerificationStatus === 'rejected') && (
+            <div
+              className={`rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                partnerVerificationStatus === 'rejected'
+                  ? 'bg-rose-950/35 border-rose-500/40'
+                  : 'bg-amber-950/30 border-amber-500/40'
+              }`}
+            >
+              <div className="flex items-start gap-3">
+                <Clock
+                  className={`w-5 h-5 shrink-0 mt-0.5 ${
+                    partnerVerificationStatus === 'rejected' ? 'text-rose-400' : 'text-amber-400'
+                  }`}
+                />
+                <div className="space-y-1 text-xs">
+                  <div className="font-extrabold text-white">
+                    {partnerVerificationStatus === 'rejected'
+                      ? 'حالة الحساب: يتطلب تحديث مستندات التوثيق'
+                      : isBlockedByUnverifiedGovernance
+                        ? 'حالة الحساب: قيد المراجعة (موقوف قبول الطلبات حتى الاعتماد)'
+                        : 'حالة الحساب: قيد المراجعة (مسموح بالعمل مع شارة غير موثق)'}
+                  </div>
+                  <p className="text-slate-300 leading-relaxed">
+                    {partnerVerificationStatus === 'rejected'
+                      ? 'يرجى مراجعة المستندات المرفوعة في قسم المستندات وإعادة رفع صور واضحة سارية الصلاحية ليتم تفعيل حسابك بالكامل.'
+                      : isBlockedByUnverifiedGovernance
+                        ? `تم استلام بياناتك (${docStats.total} مستند / ${docStats.pendingReview} قيد الفحص). حسب سياسة المنصة الحالية لا يمكن قبول تكليفات جديدة قبل اعتماد المستندات من الإدارة.`
+                        : `تم استلام بياناتك (${docStats.total} مستند). سياسة المنصة تسمح لك بقبول عروض الأسعار مؤقتاً مع إظهار شارة «غير موثق» لحين إتمام الفحص.`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('partner_portal_documents')}
+                className="px-4 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-cyan-300 shrink-0 cursor-pointer"
+              >
+                مراجعة مستنداتي ({docStats.total})
+              </button>
+            </div>
+          )}
+
+          {/* 4 Main KPIs (Unbundled per role) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <button
               type="button"
@@ -638,6 +852,7 @@ export const PartnerPortalHub: React.FC<PartnerPortalHubProps> = ({
               </div>
               <div className="text-[11px] text-slate-400 mt-1 font-mono tabular-nums">
                 عوائد الحجوزات: {partnerEarnedEGP.toLocaleString('en-US')} ج.م
+                {myPenaltiesTotalEGP > 0 ? ` · غرامات: -${myPenaltiesTotalEGP} ج.م` : ''}
               </div>
             </button>
 
@@ -647,39 +862,67 @@ export const PartnerPortalHub: React.FC<PartnerPortalHubProps> = ({
               className="bg-slate-900 hover:bg-slate-900/80 border border-slate-800 hover:border-amber-500/40 rounded-2xl p-5 text-right transition-colors cursor-pointer"
             >
               <div className="flex items-center justify-between text-slate-400 text-xs">
-                <span>الطلبات المتوفرة</span>
+                <span>عروض الأسعار والطلبات</span>
                 <Navigation className="w-4 h-4 text-amber-400" />
               </div>
               <div className="text-2xl font-bold text-white font-mono tabular-nums mt-2">
                 {activeRequestsCount}
               </div>
               <div className="text-[11px] text-slate-400 mt-1">
-                إجمالي الطلبات المسجلة: {availableRequests.length}
+                عروض منسق بانتظارك: {pendingCoordinatorOffersCount} · طلبات: {availableRequests.length}
               </div>
             </button>
 
-            <button
-              type="button"
-              onClick={() => onNavigate('partner_portal_assets')}
-              className="bg-slate-900 hover:bg-slate-900/80 border border-slate-800 hover:border-cyan-500/40 rounded-2xl p-5 text-right transition-colors cursor-pointer"
-            >
-              <div className="flex items-center justify-between text-slate-400 text-xs">
-                <span>وسيلة التنقل / المعدات</span>
-                {isDriver ? (
-                  <Truck className="w-4 h-4 text-cyan-400" />
-                ) : (
-                  <Wrench className="w-4 h-4 text-cyan-400" />
-                )}
+            {usesAssets ? (
+              <button
+                type="button"
+                onClick={() => onNavigate('partner_portal_assets')}
+                className="bg-slate-900 hover:bg-slate-900/80 border border-slate-800 hover:border-cyan-500/40 rounded-2xl p-5 text-right transition-colors cursor-pointer"
+              >
+                <div className="flex items-center justify-between text-slate-400 text-xs">
+                  <span>{isDriver ? 'سياراتي المسجلة' : 'معداتي المسجلة'}</span>
+                  {isDriver ? (
+                    <Truck className="w-4 h-4 text-cyan-400" />
+                  ) : (
+                    <Wrench className="w-4 h-4 text-cyan-400" />
+                  )}
+                </div>
+                <div className="text-2xl font-bold text-cyan-300 font-mono tabular-nums mt-2">
+                  {totalAssetsCount}
+                </div>
+                <div className="text-[11px] text-slate-400 font-mono truncate mt-1">
+                  {myVehicles[0]?.plateOrCode ||
+                    myEquipments[0]?.operationalData.serialOrRegistrationNo ||
+                    'اضغط لإضافة وسيلة'}
+                </div>
+              </button>
+            ) : isTourGuide ? (
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 text-right">
+                <div className="flex items-center justify-between text-slate-400 text-xs">
+                  <span>مهام الإرشاد والغوص</span>
+                  <Compass className="w-4 h-4 text-cyan-400" />
+                </div>
+                <div className="text-2xl font-bold text-cyan-300 font-mono tabular-nums mt-2">
+                  {myCoordinatorDispatches.filter((x) => x.dispatch.overallStatus === 'assigned').length + availableRequests.length}
+                </div>
+                <div className="text-[11px] text-slate-400 mt-1">
+                  قوائم الأفواج ومواعيد التجمع واللغة
+                </div>
               </div>
-              <div className="text-2xl font-bold text-cyan-300 font-mono tabular-nums mt-2">
-                {totalAssetsCount}
+            ) : (
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 text-right">
+                <div className="flex items-center justify-between text-slate-400 text-xs">
+                  <span>كود الإحالة والعمولة</span>
+                  <Store className="w-4 h-4 text-amber-400" />
+                </div>
+                <div className="text-xl font-bold text-amber-300 font-mono tabular-nums mt-2">
+                  {referralCode}
+                </div>
+                <div className="text-[11px] text-slate-400 mt-1">
+                  {isBazaarOwner ? 'كود خصم وإحالة البازار السياحي' : 'كود المندوب لحساب العمولات'}
+                </div>
               </div>
-              <div className="text-[11px] text-slate-400 font-mono truncate mt-1">
-                {myVehicles[0]?.plateOrCode ||
-                  myEquipments[0]?.operationalData.serialOrRegistrationNo ||
-                  'اضغط لإضافة وسيلة'}
-              </div>
-            </button>
+            )}
 
             <button
               type="button"
@@ -699,26 +942,101 @@ export const PartnerPortalHub: React.FC<PartnerPortalHubProps> = ({
             </button>
           </div>
 
-          {/* Quick preview of Active Requests + Assets */}
+          {/* Dedicated Delegate / Bazaar Referral Card */}
+          {(isDelegate || isBazaarOwner) && (
+            <div className="bg-slate-900 border border-amber-500/35 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="text-xs font-bold text-amber-300 flex items-center gap-2">
+                  <Store className="w-4 h-4" />
+                  <span>
+                    {isBazaarOwner
+                      ? 'نظام عمولات البازار السياحي واستقبال الوفود'
+                      : 'كود المندوب وإحالة الحجوزات المباشرة'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-300">
+                  شارك كود الإحالة <strong className="font-mono text-white">{referralCode}</strong> مع السياح أو سجّل الحجز مباشرة ليُضاف نصيبك تلقائياً إلى محفظتك.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                      void navigator.clipboard.writeText(referralCode);
+                    }
+                    setCopiedReferral(true);
+                    window.setTimeout(() => setCopiedReferral(false), 2000);
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-amber-300 flex items-center gap-1.5 cursor-pointer"
+                >
+                  {copiedReferral ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedReferral ? 'تم النسخ' : 'نسخ الكود'}</span>
+                </button>
+                {onOpenCustomerBooking && (
+                  <button
+                    type="button"
+                    onClick={onOpenCustomerBooking}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+                  >
+                    + فتح المتجر لحجز عميل
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Quick preview of Coordinator Offers / Active Requests + Role-Specific Card */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
               <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                <h2 className="text-sm font-bold text-white">أقرب الطلبات المتوفرة</h2>
+                <h2 className="text-sm font-bold text-white">
+                  أقرب عروض الأسعار والطلبات ({myCoordinatorDispatches.length + availableRequests.length})
+                </h2>
                 <button
                   type="button"
                   onClick={() => onNavigate('partner_portal_requests')}
                   className="text-xs text-cyan-400 hover:text-cyan-300 font-semibold cursor-pointer"
                 >
-                  عرض الكل
+                  عرض الكل والرد
                 </button>
               </div>
-              {availableRequests.slice(0, 3).length === 0 ? (
+              {myCoordinatorDispatches.length === 0 && availableRequests.length === 0 ? (
                 <p className="text-xs text-slate-400 py-4">
-                  لا توجد طلبات متوفرة حالياً في جدول التشغيل.
+                  لا توجد عروض أسعار أو طلبات متوفرة حالياً في جدول التشغيل.
                 </p>
               ) : (
                 <div className="space-y-2.5">
-                  {availableRequests.slice(0, 3).map((req) => (
+                  {myCoordinatorDispatches.slice(0, 3).map(({ dispatch, myCandidate }) => (
+                    <div
+                      key={dispatch.id}
+                      className="bg-slate-950 border border-amber-500/30 rounded-xl p-3 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold text-white truncate">
+                          {dispatch.activityName} ·{' '}
+                          <span className="text-emerald-400 font-mono">
+                            {dispatch.currency === 'EUR'
+                              ? `€${dispatch.offeredAmountEUR}`
+                              : `${dispatch.offeredAmountEGP} ج.م`}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                          من: {dispatch.routeFrom} ← إلى: {dispatch.routeTo}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('partner_portal_requests')}
+                        className="px-3 py-1.5 rounded-lg bg-amber-600/20 text-amber-300 border border-amber-500/40 font-bold shrink-0 cursor-pointer whitespace-nowrap"
+                      >
+                        {myCandidate.status === 'pending' && dispatch.overallStatus === 'open_broadcast'
+                          ? 'قبول / رفض'
+                          : 'التفاصيل'}
+                      </button>
+                    </div>
+                  ))}
+                  {availableRequests.slice(0, 2).map((req) => (
                     <div
                       key={req.bookingId}
                       className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-3 text-xs"
@@ -742,72 +1060,106 @@ export const PartnerPortalHub: React.FC<PartnerPortalHubProps> = ({
               )}
             </div>
 
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                <h2 className="text-sm font-bold text-white">
-                  وسائل التنقل والمعدات المسجلة (رقم السيارة / المعدة)
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onNavigate('partner_portal_assets');
-                    openAddAnotherAsset();
-                  }}
-                  className="text-xs text-cyan-400 hover:text-cyan-300 font-bold flex items-center gap-1 cursor-pointer"
-                >
-                  <PlusCircle className="w-3.5 h-3.5" />
-                  <span>إضافة وسيلة أخرى</span>
-                </button>
-              </div>
-
-              {totalAssetsCount === 0 ? (
-                <div className="py-6 text-center space-y-2">
-                  <p className="text-xs text-slate-400">لم يتم تسجيل سيارة أو معدة في حسابك بعد.</p>
+            {usesAssets ? (
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                  <h2 className="text-sm font-bold text-white">
+                    {isDriver ? 'سياراتي المسجلة بالمنصة' : 'معداتي وأصولي المسجلة'}
+                  </h2>
                   <button
                     type="button"
-                    onClick={() => openAddAnotherAsset()}
-                    className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold cursor-pointer"
+                    onClick={() => {
+                      onNavigate('partner_portal_assets');
+                      openAddAnotherAsset();
+                    }}
+                    className="text-xs text-cyan-400 hover:text-cyan-300 font-bold flex items-center gap-1 cursor-pointer"
                   >
-                    + إضافة وسيلة الآن
+                    <PlusCircle className="w-3.5 h-3.5" />
+                    <span>{isDriver ? 'إضافة سيارة أخرى' : 'إضافة معدة أخرى'}</span>
                   </button>
                 </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {myVehicles.map((v) => (
-                    <div
-                      key={v.id}
-                      className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-3 text-xs"
+
+                {totalAssetsCount === 0 ? (
+                  <div className="py-6 text-center space-y-2">
+                    <p className="text-xs text-slate-400">
+                      {isDriver ? 'لم يتم تسجيل سيارة في حسابك بعد.' : 'لم يتم تسجيل معدة في حسابك بعد.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => openAddAnotherAsset()}
+                      className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold cursor-pointer"
                     >
-                      <div className="min-w-0">
-                        <div className="font-bold text-white truncate">{v.name}</div>
-                        <div className="text-[11px] text-slate-400 font-mono mt-0.5">
-                          رقم السيارة: <span className="text-cyan-300 font-bold">{v.plateOrCode}</span> · {v.passengerCapacity} راكب
+                      + إضافة الآن
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {myVehicles.map((v) => (
+                      <div
+                        key={v.id}
+                        className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-white truncate">{v.name}</div>
+                          <div className="text-[11px] text-slate-400 font-mono mt-0.5">
+                            رقم السيارة: <span className="text-cyan-300 font-bold">{v.plateOrCode}</span> · {v.passengerCapacity} راكب
+                          </div>
                         </div>
+                        <span className={`text-[11px] font-bold shrink-0 ${LOGISTICS_STATUS_LABELS[v.status].textCls}`}>
+                          {LOGISTICS_STATUS_LABELS[v.status].label}
+                        </span>
                       </div>
-                      <span className={`text-[11px] font-bold shrink-0 ${LOGISTICS_STATUS_LABELS[v.status].textCls}`}>
-                        {LOGISTICS_STATUS_LABELS[v.status].label}
-                      </span>
-                    </div>
-                  ))}
-                  {myEquipments.map((eq) => (
-                    <div
-                      key={eq.id}
-                      className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-3 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-bold text-white truncate">{eq.name}</div>
-                        <div className="text-[11px] text-slate-400 font-mono mt-0.5">
-                          رقم المعدة: <span className="text-cyan-300 font-bold">{eq.operationalData.serialOrRegistrationNo || eq.id}</span> · {eq.classification}
+                    ))}
+                    {myEquipments.map((eq) => (
+                      <div
+                        key={eq.id}
+                        className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-white truncate">{eq.name}</div>
+                          <div className="text-[11px] text-slate-400 font-mono mt-0.5">
+                            رقم المعدة: <span className="text-cyan-300 font-bold">{eq.operationalData.serialOrRegistrationNo || eq.id}</span> · {eq.classification}
+                          </div>
                         </div>
+                        <span className="text-[11px] font-bold text-emerald-400 shrink-0">
+                          {eq.status === 'available' ? 'متاحة' : eq.status === 'in_use' ? 'قيد التشغيل' : 'صيانة'}
+                        </span>
                       </div>
-                      <span className="text-[11px] font-bold text-emerald-400 shrink-0">
-                        {eq.status === 'available' ? 'متاحة' : eq.status === 'in_use' ? 'قيد التشغيل' : 'صيانة'}
-                      </span>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                  <h2 className="text-sm font-bold text-white">
+                    {isTourGuide
+                      ? 'ملف المرشد / الغطاس واللغات'
+                      : isBazaarOwner
+                        ? 'بيانات البازار واستقبال الوفود'
+                        : 'بيانات المندوب ونطاق الفنادق'}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('partner_portal_profile')}
+                    className="text-xs text-cyan-400 hover:text-cyan-300 font-bold cursor-pointer"
+                  >
+                    تعديل الملف
+                  </button>
                 </div>
-              )}
-            </div>
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 text-xs space-y-2">
+                  <div className="text-slate-300">
+                    الشركة / المرجع: <strong className="text-white">{currentUser.companyName}</strong>
+                  </div>
+                  <div className="text-slate-300">
+                    الدور المعتمد: <strong className="text-cyan-300">{USER_ROLE_LABELS[roleKey]}</strong>
+                  </div>
+                  {myPersonProfile?.notes && (
+                    <div className="text-slate-400 leading-relaxed">{myPersonProfile.notes}</div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -865,9 +1217,314 @@ export const PartnerPortalHub: React.FC<PartnerPortalHubProps> = ({
             </div>
           </div>
 
+          {dispatchNotice && (
+            <div
+              className={`p-3.5 rounded-xl border text-xs font-bold flex items-center justify-between gap-3 ${
+                dispatchNotice.type === 'success'
+                  ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200'
+                  : dispatchNotice.type === 'error'
+                    ? 'bg-rose-950/60 border-rose-500/40 text-rose-200'
+                    : 'bg-cyan-950/60 border-cyan-500/40 text-cyan-200'
+              }`}
+            >
+              <span>{dispatchNotice.text}</span>
+              <button
+                type="button"
+                onClick={() => setDispatchNotice(null)}
+                className="text-slate-300 hover:text-white cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
+          {/* Coordinator Dispatches (Price Offers with First-Come-First-Served & Route) */}
+          {myCoordinatorDispatches.length > 0 && (
+            <div className="bg-slate-900 border border-amber-500/35 rounded-2xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                <h2 className="text-sm font-bold text-amber-300 flex items-center gap-2">
+                  <Coins className="w-4 h-4" />
+                  <span>عروض الأسعار والتكليفات الواردة من منسق الرحلات ({myCoordinatorDispatches.length})</span>
+                </h2>
+                <span className="text-[11px] text-slate-400">
+                  سعر واضح قبل التنفيذ · الأولوية لمن يوافق أولاً
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {myCoordinatorDispatches.map(({ dispatch, myCandidate }) => {
+                  const amountText =
+                    dispatch.currency === 'EUR'
+                      ? `€${dispatch.offeredAmountEUR}`
+                      : `${dispatch.offeredAmountEGP} ج.م`;
+                  const isPendingForMe =
+                    dispatch.overallStatus === 'open_broadcast' && myCandidate.status === 'pending';
+                  const isAcceptedByMe =
+                    (dispatch.overallStatus === 'assigned' || dispatch.overallStatus === 'completed') &&
+                    myCandidate.status === 'accepted';
+                  const isTakenByOther =
+                    myCandidate.status === 'closed_taken' ||
+                    (dispatch.overallStatus === 'assigned' && myCandidate.status !== 'accepted');
+                  const hoursLeft = computeHoursUntilTrip(dispatch.tripDate, dispatch.slotLabel);
+                  const isGraceExempt =
+                    hoursLeft >= governanceSettings.gracePeriodHours ||
+                    governanceSettings.penaltyType === 'none';
+
+                  return (
+                    <div
+                      key={dispatch.id}
+                      className={`bg-slate-950 border rounded-2xl p-4 space-y-3 text-xs ${
+                        isPendingForMe
+                          ? 'border-amber-500/50'
+                          : isAcceptedByMe
+                            ? 'border-emerald-500/50'
+                            : 'border-slate-800 opacity-85'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-mono text-cyan-300 tabular-nums">
+                            #{dispatch.bookingCode} · {dispatch.tripDate} · {dispatch.slotLabel}
+                          </div>
+                          <h3 className="text-sm font-bold text-white mt-0.5 truncate">
+                            {dispatch.activityName}
+                          </h3>
+                          <div className="text-[11px] text-slate-400 mt-0.5">
+                            الشركة: {dispatch.companyName} · المنسق: {dispatch.coordinatorName}
+                          </div>
+                        </div>
+
+                        <div className="text-left shrink-0">
+                          <div className="px-3 py-1 rounded-xl bg-emerald-950/70 border border-emerald-500/40 text-emerald-300 font-mono font-bold text-sm tabular-nums">
+                            {amountText}
+                          </div>
+                          <div className="text-[10px] text-slate-400 mt-1 text-center">
+                            {CREW_TARGET_ROLE_LABELS[dispatch.targetRole]}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2 text-slate-200">
+                          <MapPin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          <span>من: <strong>{dispatch.routeFrom}</strong></span>
+                          <ArrowLeft className="w-3 h-3 text-slate-500" />
+                          <span>إلى: <strong>{dispatch.routeTo}</strong></span>
+                        </div>
+                        {dispatch.notes && (
+                          <div className="text-[11px] text-slate-400">{dispatch.notes}</div>
+                        )}
+                      </div>
+
+                      {isPendingForMe && (
+                        <div className="space-y-2.5 pt-1">
+                          {usesAssets && assetOptionsForDocs.length > 0 && (
+                            <select
+                              value={selectedAssetByDispatch[dispatch.id] || assetOptionsForDocs[0]?.id || ''}
+                              onChange={(e) =>
+                                setSelectedAssetByDispatch((prev) => ({
+                                  ...prev,
+                                  [dispatch.id]: e.target.value
+                                }))
+                              }
+                              className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+                            >
+                              {assetOptionsForDocs.map((a) => (
+                                <option key={a.id} value={a.id}>
+                                  تنفيذ عبر: {a.label}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+
+                          {isBlockedByUnverifiedGovernance ? (
+                            <div className="p-2.5 rounded-xl bg-amber-950/50 border border-amber-500/40 text-amber-200 text-[11px]">
+                              حسابك «قيد المراجعة» — سياسة المنصة تمنع قبول العروض لحين اعتماد مستنداتك.
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const assetId =
+                                    selectedAssetByDispatch[dispatch.id] || assetOptionsForDocs[0]?.id;
+                                  const assetLabel = assetOptionsForDocs.find((a) => a.id === assetId)?.label;
+                                  const res = onAcceptCoordinatorOffer?.(
+                                    dispatch.id,
+                                    myIdentifiers,
+                                    assetId ? { assetId, assetLabel } : undefined
+                                  );
+                                  if (res && !res.ok) {
+                                    setDispatchNotice({
+                                      type: 'error',
+                                      text: res.error || 'تعذر قبول العرض.'
+                                    });
+                                  } else {
+                                    setDispatchNotice({
+                                      type: 'success',
+                                      text: `تم قبول العرض (${amountText}) وتعيينك للرحلة #${dispatch.bookingCode} بنجاح!`
+                                    });
+                                  }
+                                }}
+                                className="flex-1 min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                              >
+                                <CheckCircle2 className="w-4 h-4" />
+                                <span>قبول العرض ({amountText})</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRejectingDispatchId(
+                                    rejectingDispatchId === dispatch.id ? null : dispatch.id
+                                  )
+                                }
+                                className="min-h-[40px] px-4 rounded-xl bg-slate-900 hover:bg-rose-950/60 border border-slate-700 hover:border-rose-500/40 text-rose-300 font-bold cursor-pointer whitespace-nowrap"
+                              >
+                                رفض
+                              </button>
+                            </div>
+                          )}
+
+                          {rejectingDispatchId === dispatch.id && (
+                            <div className="p-2.5 rounded-xl bg-slate-900 border border-rose-500/40 space-y-2">
+                              <input
+                                type="text"
+                                value={rejectReasonText}
+                                onChange={(e) => setRejectReasonText(e.target.value)}
+                                placeholder="سبب الرفض (اختياري)..."
+                                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs"
+                              />
+                              <div className="flex justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setRejectingDispatchId(null)}
+                                  className="px-3 py-1 rounded-lg bg-slate-800 text-slate-300 cursor-pointer"
+                                >
+                                  إلغاء
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onRejectCoordinatorOffer?.(
+                                      dispatch.id,
+                                      myIdentifiers,
+                                      rejectReasonText
+                                    );
+                                    setRejectingDispatchId(null);
+                                    setDispatchNotice({
+                                      type: 'info',
+                                      text: `تم تسجيل رفضك لعرض #${dispatch.bookingCode}.`
+                                    });
+                                  }}
+                                  className="px-3 py-1 rounded-lg bg-rose-600 text-white font-bold cursor-pointer"
+                                >
+                                  تأكيد الرفض
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {isAcceptedByMe && (
+                        <div className="space-y-2 pt-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-emerald-950/40 border border-emerald-500/40 text-emerald-300 font-bold">
+                            <span>
+                              {dispatch.overallStatus === 'completed'
+                                ? '✓ تم تنفيذ الرحلة واحتساب مستحقك'
+                                : '✓ تم تأكيد تكليفك بهذه الرحلة'}
+                            </span>
+                            {dispatch.overallStatus === 'assigned' && onWithdrawCoordinatorOffer && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setWithdrawingDispatchId(
+                                    withdrawingDispatchId === dispatch.id ? null : dispatch.id
+                                  )
+                                }
+                                className="text-[11px] text-rose-300 hover:underline cursor-pointer"
+                              >
+                                اعتذار / انسحاب
+                              </button>
+                            )}
+                          </div>
+
+                          {withdrawingDispatchId === dispatch.id && (
+                            <div className="p-3 rounded-xl bg-slate-900 border border-rose-500/40 space-y-2">
+                              <div className="text-[11px] text-amber-200 flex items-start gap-1.5">
+                                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                                <span>
+                                  {isGraceExempt
+                                    ? `معفى من الغرامة: متبقي ${Math.round(hoursLeft)} ساعة (ضمن مهلة الإعفاء ${governanceSettings.gracePeriodHours} س).`
+                                    : `تنبيه غرامة: الانسحاب الآن قبل الرحلة بأقل من ${governanceSettings.gracePeriodHours} ساعة سيطبق غرامة (${governanceSettings.penaltyType === 'percentage' ? `${governanceSettings.penaltyValue}%` : `${governanceSettings.penaltyValue} ج.م`}).`}
+                                </span>
+                              </div>
+                              <input
+                                type="text"
+                                value={withdrawReasonText}
+                                onChange={(e) => setWithdrawReasonText(e.target.value)}
+                                placeholder="سبب الاعتذار بعد الموافقة..."
+                                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs"
+                              />
+                              <div className="flex justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setWithdrawingDispatchId(null)}
+                                  className="px-3 py-1 rounded-lg bg-slate-800 text-slate-300 cursor-pointer"
+                                >
+                                  تراجع
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const res = onWithdrawCoordinatorOffer?.(
+                                      dispatch.id,
+                                      myIdentifiers,
+                                      withdrawReasonText,
+                                      governanceSettings
+                                    );
+                                    setWithdrawingDispatchId(null);
+                                    setDispatchNotice({
+                                      type: res?.penalty ? 'error' : 'info',
+                                      text: res?.penalty
+                                        ? `تم الانسحاب وتوقيع غرامة بقيمة ${res.penalty.amountEGP} ج.م وإشعار المنسق.`
+                                        : 'تم تسجيل الاعتذار (معفى من الغرامة ضمن مهلة السماح) وإشعار المنسق.'
+                                    });
+                                  }}
+                                  className="px-3 py-1 rounded-lg bg-rose-600 text-white font-bold cursor-pointer"
+                                >
+                                  تأكيد الانسحاب
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {!isPendingForMe && !isAcceptedByMe && (
+                        <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-[11px] text-slate-400">
+                          {isTakenByOther
+                            ? `تم شغل الطلب بواسطة شريك آخر (${dispatch.winnerCandidateName || 'موافق أولاً'})`
+                            : myCandidate.status === 'rejected'
+                              ? 'قمت برفض هذا العرض مسبقاً'
+                              : myCandidate.status === 'withdrawn'
+                                ? 'قمت بالانسحاب من هذا التكليف'
+                                : 'تم إلغاء هذا التكليف من المنسق'}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {availableRequests.length === 0 ? (
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center text-xs text-slate-400">
-              لا توجد طلبات متوفرة مطابقة للفلتر المحدد حالياً.
+              {myCoordinatorDispatches.length > 0
+                ? 'تظهر عروض منسق الرحلات أعلاه.'
+                : 'لا توجد طلبات متوفرة مطابقة للفلتر المحدد حالياً.'}
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -975,7 +1632,7 @@ export const PartnerPortalHub: React.FC<PartnerPortalHubProps> = ({
                             );
                           })}
                         </div>
-                      ) : (
+                      ) : isEquipmentOwner ? (
                         <div className="grid grid-cols-3 gap-2">
                           {EQ_REQUEST_STEPS.map((st) => {
                             const active = req.equipmentStatus === st.key;
@@ -1004,6 +1661,30 @@ export const PartnerPortalHub: React.FC<PartnerPortalHubProps> = ({
                               </button>
                             );
                           })}
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] text-slate-400">
+                            {isTourGuide
+                              ? 'كشف الفوج ومتابعة تنفيذ البرنامج السياحي'
+                              : 'حجز مرتبط بكود الإحالة الخاص بك'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateRequestDecision(
+                                req.bookingId,
+                                req.equipmentStatus === 'completed' ? 'accepted' : 'completed'
+                              )
+                            }
+                            className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+                              req.equipmentStatus === 'completed'
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-cyan-600/20 border border-cyan-500/40 text-cyan-300'
+                            }`}
+                          >
+                            {req.equipmentStatus === 'completed' ? '✓ تم التأكيد' : 'تأكيد التنفيذ'}
+                          </button>
                         </div>
                       )}
                     </div>
@@ -1381,6 +2062,15 @@ export const PartnerPortalHub: React.FC<PartnerPortalHubProps> = ({
               <span>إضافة مستند جديد</span>
             </button>
           </div>
+
+          {partnerVerificationStatus === 'pending_review' && (
+            <div className="bg-amber-950/30 border border-amber-500/40 rounded-2xl p-4 flex items-center gap-3 text-xs text-amber-200">
+              <Clock className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>
+                جميع مستندات التسجيل المرفوعة بحالة <strong>«قيد المراجعة»</strong> لدى فريق التوثيق. يمكنك إضافة أو تحديث أي مستند في أي وقت.
+              </span>
+            </div>
+          )}
 
           {/* Quick Required Document Templates */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center gap-2 text-xs">

@@ -2,11 +2,13 @@ export type FixedRoleGroupId =
   | 'super_admin'
   | 'admin'
   | 'subscriber'
+  | 'trip_coordinator'
   | 'employee'
   | 'driver'
   | 'equipment_owner'
   | 'tour_guide'
   | 'delegate'
+  | 'bazaar_owner'
   | 'customer';
 
 export type SubscriptionTypeId =
@@ -14,10 +16,12 @@ export type SubscriptionTypeId =
   | 'silver_pro'
   | 'enterprise_fleet'
   | 'basic_partner'
+  | 'coordinator_seat'
   | 'driver_field'
   | 'equipment_owner_fleet'
   | 'guide_field'
   | 'delegate_sales'
+  | 'bazaar_partner'
   | 'employee_seat'
   | 'customer_free';
 
@@ -26,10 +30,12 @@ export const SUBSCRIPTION_TYPE_LABELS: Record<SubscriptionTypeId, string> = {
   silver_pro: 'باقة المحترفين الفضية',
   enterprise_fleet: 'باقة الشركات والأساطيل',
   basic_partner: 'الباقة الأساسية للشركاء',
+  coordinator_seat: 'اشتراك منسق رحلات وأنشطة',
   driver_field: 'اشتراك سائق نقل سياحي',
   equipment_owner_fleet: 'اشتراك صاحب معدة وتشغيل',
   guide_field: 'اشتراك مرشد / مرافق سياحي',
   delegate_sales: 'اشتراك مندوب مبيعات وعمولات',
+  bazaar_partner: 'اشتراك صاحب بازار سياحي',
   employee_seat: 'اشتراك موظف تشغيل',
   customer_free: 'حساب عميل / سائح'
 };
@@ -43,7 +49,7 @@ export interface FixedPermissionOption {
 export const FIXED_VISIBILITY_OPTIONS: FixedPermissionOption[] = [
   { id: 'view_dashboard', label: 'لوحة التحكم والإحصائيات', description: 'مشاهدة مؤشرات الأداء والإيرادات العامة' },
   { id: 'view_customer_store', label: 'بوابة العميل والمتجر', description: 'تصفح الأنشطة المنشورة والحجز المباشر' },
-  { id: 'view_unified_ref', label: 'المرجع الموحد', description: 'الوصول إلى بيانات الفئات والمواصفات والبلاد' },
+  { id: 'view_unified_ref', label: 'إدارة المرجع', description: 'الوصول إلى بيانات الفئات والمواصفات والشخصيات والبلاد' },
   { id: 'view_profiles', label: 'الملفات الشخصية والموردين', description: 'عرض جهات الاتصال وكشوف الحساب' },
   { id: 'view_activities', label: 'إدارة الأنشطة', description: 'مشاهدة الأنشطة والباقات والعروض والأسعار' },
   { id: 'view_equipments', label: 'إدارة المعدات والإشغال', description: 'رؤية المعدات وتقويم الصيانة والإشغال' },
@@ -51,7 +57,8 @@ export const FIXED_VISIBILITY_OPTIONS: FixedPermissionOption[] = [
   { id: 'view_finance', label: 'المعاملات المالية والتكلفة', description: 'رؤية المحافظ والتحصيل والتكاليف' },
   { id: 'view_trips', label: 'إدارة الرحلات', description: 'رؤية الرحلات المجمعة والمقارنات والمواعيد' },
   { id: 'view_bookings', label: 'إدارة الحجوزات', description: 'رؤية حجوزات الأنشطة والرحلات وطلبات التنفيذ' },
-  { id: 'view_governance', label: 'الاعتماد والتقارير والسجلات', description: 'رؤية تقارير الأرباح وسجل الرقابة والمظهر' },
+  { id: 'view_governance', label: 'الاعتماد والتقارير والسجلات', description: 'رؤية تقارير الأرباح وسجل الرقابة' },
+  { id: 'view_site_settings', label: 'إعدادات الموقع للمشترك', description: 'البيانات الأساسية للموقع والشعار والدومين والقوالب والألوان' },
   { id: 'view_user_management', label: 'إدارة المستخدمين والصلاحيات', description: 'الوصول إلى جدول المستخدمين ومصفوفة الصلاحيات' }
 ];
 
@@ -101,6 +108,7 @@ export const DEFAULT_FIXED_ROLE_TEMPLATES: Record<FixedRoleGroupId, FixedRoleTem
       'view_trips',
       'view_bookings',
       'view_governance',
+      'view_site_settings',
       'view_user_management'
     ],
     actionPermissions: [
@@ -115,7 +123,7 @@ export const DEFAULT_FIXED_ROLE_TEMPLATES: Record<FixedRoleGroupId, FixedRoleTem
   subscriber: {
     id: 'subscriber',
     label: 'مشترك',
-    summary: 'صاحب نشاط أو شركة سياحية يدير أنشطته ورحلاته ومعداته وحجوزاته.',
+    summary: 'صاحب نشاط أو شركة سياحية يدير أنشطته ورحلاته ومعداته وإعدادات موقعه.',
     defaultSubscription: 'silver_pro',
     viewPermissions: [
       'view_dashboard',
@@ -127,7 +135,8 @@ export const DEFAULT_FIXED_ROLE_TEMPLATES: Record<FixedRoleGroupId, FixedRoleTem
       'view_logistics',
       'view_finance',
       'view_trips',
-      'view_bookings'
+      'view_bookings',
+      'view_site_settings'
     ],
     actionPermissions: [
       'act_create',
@@ -137,6 +146,23 @@ export const DEFAULT_FIXED_ROLE_TEMPLATES: Record<FixedRoleGroupId, FixedRoleTem
       'act_pricing_edit',
       'act_export_print'
     ]
+  },
+  trip_coordinator: {
+    id: 'trip_coordinator',
+    label: 'منسق الرحلات / الأنشطة',
+    summary:
+      'تنسيق طاقم العمل (سائقين، مرشدين، غطاسين، معدات) للحجوزات الخاصة بالشركة أو المضافة بهامش ربح وعرض الأسعار واعتماد الاتفاق.',
+    defaultSubscription: 'coordinator_seat',
+    viewPermissions: [
+      'view_dashboard',
+      'view_bookings',
+      'view_trips',
+      'view_activities',
+      'view_profiles',
+      'view_finance',
+      'view_customer_store'
+    ],
+    actionPermissions: ['act_create', 'act_edit', 'act_approve', 'act_export_print']
   },
   employee: {
     id: 'employee',
@@ -186,6 +212,14 @@ export const DEFAULT_FIXED_ROLE_TEMPLATES: Record<FixedRoleGroupId, FixedRoleTem
     viewPermissions: ['view_activities', 'view_bookings', 'view_finance', 'view_profiles', 'view_customer_store'],
     actionPermissions: ['act_create', 'act_finance_collect', 'act_export_print']
   },
+  bazaar_owner: {
+    id: 'bazaar_owner',
+    label: 'صاحب بازار سياحي',
+    summary: 'بوابة صاحب البازار: كود الإحالة والخصم للسياح، عروض المنسقين، والمحفظة المالية.',
+    defaultSubscription: 'bazaar_partner',
+    viewPermissions: ['view_activities', 'view_finance', 'view_profiles', 'view_customer_store'],
+    actionPermissions: ['act_create', 'act_edit']
+  },
   customer: {
     id: 'customer',
     label: 'عميل',
@@ -221,8 +255,8 @@ export const DYNAMIC_DEPARTMENTS: DynamicDepartmentGroup[] = [
       { id: 'dyn_favorites_manage', label: 'المفضلة وقوائم الاختيار', navKey: 'activity_favorites', actionKind: 'operate' },
       { id: 'dyn_storefront_view', label: 'بوابة العميل والمتجر', navKey: 'customer_storefront', actionKind: 'view' },
       { id: 'dyn_pricing_tool', label: 'أداة التسعير والضرائب', navKey: 'pricing_tool', actionKind: 'edit' },
-      { id: 'dyn_unified_ref_view', label: 'عرض المرجع الموحد', navKey: 'unified_reference', actionKind: 'view' },
-      { id: 'dyn_unified_ref_edit', label: 'إضافة وتعديل المرجع الموحد', navKey: 'unified_reference', actionKind: 'edit' },
+      { id: 'dyn_unified_ref_view', label: 'عرض إدارة المرجع', navKey: 'unified_reference', actionKind: 'view' },
+      { id: 'dyn_unified_ref_edit', label: 'إضافة وتعديل إدارة المرجع', navKey: 'unified_reference', actionKind: 'edit' },
       { id: 'dyn_profiles_manage', label: 'الملفات الشخصية والموردين', navKey: 'person_profiles', actionKind: 'operate' }
     ]
   },
@@ -235,7 +269,7 @@ export const DYNAMIC_DEPARTMENTS: DynamicDepartmentGroup[] = [
       { id: 'dyn_act_create', label: 'إضافة نشاط', navKey: 'activity_add', actionKind: 'create' },
       { id: 'dyn_act_edit', label: 'تعديل نشاط', navKey: 'activity_manage', actionKind: 'edit' },
       { id: 'dyn_act_delete', label: 'حذف نشاط', navKey: 'activity_manage', actionKind: 'delete' },
-      { id: 'dyn_act_collections', label: 'إضافة مجموعات وباقات', navKey: 'activity_collections', actionKind: 'create' },
+      { id: 'dyn_act_collections', label: 'إدارة مجموعات الأنشطة والرحلات', navKey: 'activity_collections', actionKind: 'create' },
       { id: 'dyn_act_marketplace', label: 'متجر الأنشطة (السوق)', navKey: 'activity_marketplace', actionKind: 'view' },
       { id: 'dyn_act_offers', label: 'إدارة العروض الموسمية', navKey: 'activity_offers', actionKind: 'edit' },
       { id: 'dyn_act_discounts', label: 'التخفيضات والأسعار', navKey: 'activity_discounts', actionKind: 'edit' },
@@ -290,15 +324,16 @@ export const DYNAMIC_DEPARTMENTS: DynamicDepartmentGroup[] = [
       { id: 'dyn_trip_create', label: 'إنشاء رحلة', navKey: 'trip_add', actionKind: 'create' },
       { id: 'dyn_trip_edit', label: 'تعديل وحذف رحلة', navKey: 'trip_add', actionKind: 'edit' },
       { id: 'dyn_trip_compare', label: 'اختيار نشاط (مقارنة)', navKey: 'compare_activities', actionKind: 'view' },
-      { id: 'dyn_trip_combo', label: 'الرحلات المجمعة (Combo)', navKey: 'trips_combo', actionKind: 'create' },
+      { id: 'dyn_trip_combo', label: 'إدارة الباقات السياحية المخفضة (Packages)', navKey: 'trips_combo', actionKind: 'create' },
       { id: 'dyn_trip_schedule', label: 'جدول مواعيد الانطلاق', navKey: 'trips_schedule', actionKind: 'edit' }
     ]
   },
   {
     id: 'dept_bookings',
-    title: 'إدارة الحجوزات',
+    title: 'إدارة الحجوزات وتنسيق الرحلات',
     viewGroupId: 'view_bookings',
     items: [
+      { id: 'dyn_coordinator_dispatch', label: 'منسق الرحلات وتجهيز طاقم التشغيل', navKey: 'coordinator_dispatch', actionKind: 'operate' },
       { id: 'dyn_bk_act_view', label: 'عرض حجوزات الأنشطة', navKey: 'bookings_activities', actionKind: 'view' },
       { id: 'dyn_bk_act_approve', label: 'اعتماد ورفض الحجوزات', navKey: 'bookings_activities', actionKind: 'approve' },
       { id: 'dyn_bk_trip_view', label: 'عرض وإدارة حجوزات الرحلات', navKey: 'bookings_trips', actionKind: 'operate' },
@@ -316,10 +351,20 @@ export const DYNAMIC_DEPARTMENTS: DynamicDepartmentGroup[] = [
       { id: 'dyn_gov_approvals', label: 'الأداء واعتماد النشر', navKey: 'performance_approvals', actionKind: 'approve' },
       { id: 'dyn_gov_reports', label: 'التقارير المالية والتشغيلية', navKey: 'reports', actionKind: 'view' },
       { id: 'dyn_gov_audit', label: 'إدارة السجلات بالمنصة', navKey: 'platform_audit_logs', actionKind: 'view' },
+      { id: 'dyn_gov_schemas', label: 'عرض ونسخ مخططات قاعدة البيانات', navKey: 'database_schemas', actionKind: 'view' },
       { id: 'dyn_gov_users_view', label: 'عرض وإضافة المستخدمين', navKey: 'user_add', actionKind: 'view' },
       { id: 'dyn_gov_users_create', label: 'إضافة وتعديل بيانات المستخدمين', navKey: 'user_add', actionKind: 'create' },
-      { id: 'dyn_gov_users_edit', label: 'صلاحيات المستخدمين', navKey: 'user_permissions', actionKind: 'edit' },
-      { id: 'dyn_gov_themes', label: 'القوالب والألوان والخطوط', navKey: 'owner_theme_studio', actionKind: 'edit' }
+      { id: 'dyn_gov_users_edit', label: 'صلاحيات المستخدمين', navKey: 'user_permissions', actionKind: 'edit' }
+    ]
+  },
+  {
+    id: 'dept_site_settings',
+    title: 'إعدادات الموقع للمشترك',
+    viewGroupId: 'view_site_settings',
+    items: [
+      { id: 'dyn_site_basic_settings', label: 'البيانات الأساسية للموقع (الشعار والدومين والسياسة)', navKey: 'site_basic_settings', actionKind: 'edit' },
+      { id: 'dyn_gov_themes', label: 'القوالب والألوان والخطوط', navKey: 'owner_theme_studio', actionKind: 'edit' },
+      { id: 'dyn_site_template_designer', label: 'إضافة وتصميم قالب جديد', navKey: 'site_template_designer', actionKind: 'create' }
     ]
   }
 ];
@@ -392,6 +437,7 @@ export interface ManagedUserPermissionRecord {
   registeredCompanyId?: string;
   registeredCompanyName?: string;
   addedByUserId?: string;
+  parentSubscriberId?: string;
   registrationSource?: 'platform_signup' | 'company_page' | 'booking_clerk';
   fixedRole: FixedRoleGroupId;
   subscriptionType: SubscriptionTypeId;
@@ -474,13 +520,29 @@ export function computeEffectiveNavKeysForRecord(
     }
   }
 
-  if (record.fixedRole === 'driver' || record.fixedRole === 'equipment_owner') {
+  if (
+    record.fixedRole === 'trip_coordinator' ||
+    record.fixedRole === 'admin' ||
+    record.fixedRole === 'subscriber'
+  ) {
+    navSet.add('coordinator_dispatch');
+  }
+
+  if (
+    record.fixedRole === 'driver' ||
+    record.fixedRole === 'equipment_owner' ||
+    record.fixedRole === 'tour_guide' ||
+    record.fixedRole === 'delegate' ||
+    record.fixedRole === 'bazaar_owner'
+  ) {
     navSet.add('partner_portal_home');
     navSet.add('partner_portal_requests');
     navSet.add('partner_portal_wallet');
     navSet.add('partner_portal_profile');
-    navSet.add('partner_portal_assets');
     navSet.add('partner_portal_documents');
+    if (record.fixedRole === 'driver' || record.fixedRole === 'equipment_owner') {
+      navSet.add('partner_portal_assets');
+    }
   }
 
   return navSet;

@@ -37,6 +37,7 @@ interface PartnerEarningsPortalViewProps {
 
 const PARTNER_ROLE_LABELS: Record<BookingPayoutPartnerRole, string> = {
   activity_owner: 'عائد مالك النشاط',
+  creator_margin: 'هامش ربح مباشر (منشئ النشاط)',
   driver: 'مستحق توصيل / سائق',
   equipment_owner: 'حصة مالك المعدة',
   tour_guide: 'مستحق إرشاد سياحي',

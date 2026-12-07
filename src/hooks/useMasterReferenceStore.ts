@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { AppUser } from '../types/auth';
 import type {
+  AboutZanozaProfile,
   AssetCatalogScope,
   CityRecord,
   CostCatalogBaseCategory,
@@ -13,11 +14,21 @@ import type {
   InclusionKind,
   ManufacturerModelRecord,
   ManufacturerRecord,
+  MasterDocumentRefItem,
   MasterGroupScope,
   MeetingPointRecord,
+  PartnerCategoryScope,
+  PartnerOnboardingDocDef,
+  PartnerOnboardingFieldDef,
+  PartnerRoleTypeDefinition,
   SpecGroupRecord
 } from '../types/masterReference';
+import { getInclusionKindMeta } from '../types/masterReference';
 import {
+  buildInitialAboutZanozaProfile,
+  buildInitialMasterDocumentsCatalog,
+  loadAboutZanozaFromDb,
+  migrateAboutProfileToSanoSa,
   loadCitiesRefFromDb,
   loadCostCatalogCategoriesFromDb,
   loadCostCatalogRefFromDb,
@@ -26,8 +37,11 @@ import {
   loadInclusionsCatalogFromDb,
   loadManufacturerModelsFromDb,
   loadManufacturersFromDb,
+  loadMasterDocumentsCatalogFromDb,
   loadMeetingPointsRefFromDb,
+  loadPartnerRoleTypesFromDb,
   loadSpecGroupsFromDb,
+  resetAboutZanozaDb,
   resetAndReseedInclusionsCatalogDb,
   resetAndReseedSpecGroupsDb,
   resetCitiesRefDb,
@@ -37,7 +51,10 @@ import {
   resetEquipmentUnitKindsDb,
   resetManufacturerModelsDb,
   resetManufacturersDb,
+  resetMasterDocumentsCatalogDb,
   resetMeetingPointsRefDb,
+  resetPartnerRoleTypesDb,
+  saveAboutZanozaToDb,
   saveCitiesRefToDb,
   saveCostCatalogCategoriesToDb,
   saveCostCatalogRefToDb,
@@ -46,9 +63,12 @@ import {
   saveInclusionsCatalogToDb,
   saveManufacturerModelsToDb,
   saveManufacturersToDb,
+  saveMasterDocumentsCatalogToDb,
   saveMeetingPointsRefToDb,
+  savePartnerRoleTypesToDb,
   saveSpecGroupsToDb
 } from '../db/localMasterReferenceDb';
+import { fetchDomainStore, saveDomainStore } from '../services/serverStoreSync';
 import {
   buildCreateAuditTrail,
   buildUpdateAuditTrail,
@@ -95,6 +115,13 @@ export function useMasterReferenceStore(
   const [meetingPointsRef, setMeetingPointsRef] = useState<MeetingPointRecord[]>([]);
   const [costCatalogRef, setCostCatalogRef] = useState<CostCatalogRefItem[]>([]);
   const [costCatalogCategories, setCostCatalogCategories] = useState<CostCatalogCategoryOption[]>([]);
+  const [partnerRoleTypes, setPartnerRoleTypes] = useState<PartnerRoleTypeDefinition[]>([]);
+  const [masterDocumentsCatalog, setMasterDocumentsCatalog] = useState<MasterDocumentRefItem[]>(
+    () => buildInitialMasterDocumentsCatalog()
+  );
+  const [aboutZanoza, setAboutZanoza] = useState<AboutZanozaProfile>(() =>
+    buildInitialAboutZanozaProfile()
+  );
   const [hasLoadedMasterRef, setHasLoadedMasterRef] = useState(false);
 
   useEffect(() => {
@@ -109,22 +136,71 @@ export function useMasterReferenceStore(
       loadCitiesRefFromDb(),
       loadMeetingPointsRefFromDb(),
       loadCostCatalogRefFromDb(),
-      loadCostCatalogCategoriesFromDb()
+      loadCostCatalogCategoriesFromDb(),
+      loadPartnerRoleTypesFromDb(),
+      fetchDomainStore<PartnerRoleTypeDefinition[]>('partner_role_types').catch(() => null),
+      loadMasterDocumentsCatalogFromDb(),
+      fetchDomainStore<MasterDocumentRefItem[]>('master_documents_catalog').catch(() => null),
+      loadAboutZanozaFromDb(),
+      fetchDomainStore<AboutZanozaProfile>('about_zanoza').catch(() => null),
+      fetchDomainStore<Record<string, unknown>>('master_reference').catch(() => null)
     ])
-      .then(([groups, inclusions, unitKinds, mfgs, mdls, cnts, cts, mps, costCats, costCatOpts]) => {
-        if (!active) return;
-        setSpecGroups(groups);
-        setInclusionsCatalog(inclusions);
-        setEquipmentUnitKinds(unitKinds);
-        setManufacturers(mfgs);
-        setManufacturerModels(mdls);
-        setCountriesRef(cnts);
-        setCitiesRef(cts);
-        setMeetingPointsRef(mps);
-        setCostCatalogRef(costCats);
-        setCostCatalogCategories(costCatOpts);
-        setHasLoadedMasterRef(true);
-      })
+      .then(
+        ([
+          groups,
+          inclusions,
+          unitKinds,
+          mfgs,
+          mdls,
+          cnts,
+          cts,
+          mps,
+          costCats,
+          costCatOpts,
+          localPartnerRoles,
+          srvPartnerRoles,
+          localMasterDocs,
+          srvMasterDocs,
+          localAbout,
+          srvAbout,
+          srvMasterRef
+        ]) => {
+          if (!active) return;
+          const pickList = <T,>(localList: T[], key: string): T[] => {
+            const srvArr = srvMasterRef && Array.isArray(srvMasterRef[key]) ? (srvMasterRef[key] as T[]) : [];
+            return localList.length > 0 ? localList : srvArr;
+          };
+          setSpecGroups(pickList(groups, 'specGroups'));
+          setInclusionsCatalog(pickList(inclusions, 'inclusionsCatalog'));
+          setEquipmentUnitKinds(pickList(unitKinds, 'equipmentUnitKinds'));
+          setManufacturers(pickList(mfgs, 'manufacturers'));
+          setManufacturerModels(pickList(mdls, 'manufacturerModels'));
+          setCountriesRef(pickList(cnts, 'countriesRef'));
+          setCitiesRef(pickList(cts, 'citiesRef'));
+          setMeetingPointsRef(pickList(mps, 'meetingPointsRef'));
+          setCostCatalogRef(pickList(costCats, 'costCatalogRef'));
+          setCostCatalogCategories(pickList(costCatOpts, 'costCatalogCategories'));
+          const resolvedPartnerRoles =
+            Array.isArray(srvPartnerRoles) && srvPartnerRoles.length > 0
+              ? srvPartnerRoles
+              : localPartnerRoles;
+          setPartnerRoleTypes(
+            [...resolvedPartnerRoles].sort((a, b) => (a.order ?? 99) - (b.order ?? 99))
+          );
+          const resolvedMasterDocs =
+            Array.isArray(srvMasterDocs) && srvMasterDocs.length > 0
+              ? srvMasterDocs
+              : localMasterDocs;
+          setMasterDocumentsCatalog(
+            [...resolvedMasterDocs].sort((a, b) => (a.order ?? 99) - (b.order ?? 99))
+          );
+          const rawAbout =
+            srvAbout && typeof srvAbout === 'object' && srvAbout.id ? srvAbout : localAbout;
+          const resolvedAbout = migrateAboutProfileToSanoSa(rawAbout);
+          setAboutZanoza(resolvedAbout);
+          setHasLoadedMasterRef(true);
+        }
+      )
       .catch((err) => {
         console.error('Failed loading unified master reference catalogs:', err);
         if (active) setHasLoadedMasterRef(true);
@@ -183,6 +259,53 @@ export function useMasterReferenceStore(
     if (!hasLoadedMasterRef) return;
     void saveCostCatalogCategoriesToDb(costCatalogCategories);
   }, [costCatalogCategories, hasLoadedMasterRef]);
+
+  useEffect(() => {
+    if (!hasLoadedMasterRef) return;
+    void savePartnerRoleTypesToDb(partnerRoleTypes);
+    void saveDomainStore('partner_role_types', partnerRoleTypes);
+  }, [partnerRoleTypes, hasLoadedMasterRef]);
+
+  useEffect(() => {
+    if (!hasLoadedMasterRef) return;
+    void saveMasterDocumentsCatalogToDb(masterDocumentsCatalog);
+    void saveDomainStore('master_documents_catalog', masterDocumentsCatalog);
+  }, [masterDocumentsCatalog, hasLoadedMasterRef]);
+
+  useEffect(() => {
+    if (!hasLoadedMasterRef) return;
+    void saveAboutZanozaToDb(aboutZanoza);
+    void saveDomainStore('about_zanoza', aboutZanoza);
+  }, [aboutZanoza, hasLoadedMasterRef]);
+
+  useEffect(() => {
+    if (!hasLoadedMasterRef) return;
+    void saveDomainStore('master_reference', {
+      specGroups,
+      inclusionsCatalog,
+      equipmentUnitKinds,
+      manufacturers,
+      manufacturerModels,
+      countriesRef,
+      citiesRef,
+      meetingPointsRef,
+      costCatalogRef,
+      costCatalogCategories,
+      updatedAt: new Date().toISOString()
+    });
+  }, [
+    hasLoadedMasterRef,
+    specGroups,
+    inclusionsCatalog,
+    equipmentUnitKinds,
+    manufacturers,
+    manufacturerModels,
+    countriesRef,
+    citiesRef,
+    meetingPointsRef,
+    costCatalogRef,
+    costCatalogCategories
+  ]);
 
   const createSpecGroup = (input: {
     name: string;
@@ -286,8 +409,9 @@ export function useMasterReferenceStore(
 
     const nowIso = new Date().toISOString();
     const audit = buildCreateAuditTrail(currentUser);
+    const kindMeta = getInclusionKindMeta(input.kind);
     const created: InclusionCatalogItem = {
-      id: `${input.kind === 'included' ? 'inc' : 'exc'}-${Date.now().toString(36)}`,
+      id: `${kindMeta.idPrefix}-${Date.now().toString(36)}`,
       kind: input.kind,
       label: trimmed,
       isActive: true,
@@ -304,9 +428,7 @@ export function useMasterReferenceStore(
       domain: 'activity',
       entityId: created.id,
       entityName: created.label,
-      summary: `أضاف ${currentUser.name} بند ${
-        created.kind === 'included' ? 'مشمول' : 'غير مشمول'
-      } «${created.label}» إلى المرجع الموحد`
+      summary: `أضاف ${currentUser.name} بند (${kindMeta.shortLabelAr}) «${created.label}» إلى المرجع الموحد`
     });
     return created;
   };
@@ -322,6 +444,7 @@ export function useMasterReferenceStore(
       updatedAt: new Date().toISOString(),
       ...audit
     };
+    const kindMeta = getInclusionKindMeta(updated.kind);
     setInclusionsCatalog((prev) => prev.map((i) => (i.id === id ? updated : i)));
     onAuditLog({
       actor: currentUser,
@@ -329,9 +452,7 @@ export function useMasterReferenceStore(
       domain: 'activity',
       entityId: updated.id,
       entityName: updated.label,
-      summary: `عدّل ${currentUser.name} بند ${
-        updated.kind === 'included' ? 'المشمول' : 'غير المشمول'
-      } «${updated.label}»`
+      summary: `عدّل ${currentUser.name} بند (${kindMeta.shortLabelAr}) «${updated.label}»`
     });
   };
 
@@ -887,20 +1008,223 @@ export function useMasterReferenceStore(
     }
   };
 
+  const createPartnerRoleType = (input: {
+    name: string;
+    description: string;
+    categoryScope: PartnerCategoryScope;
+    authRoleKey:
+      | 'subscriber_owner'
+      | 'driver'
+      | 'equipment_owner'
+      | 'tour_guide'
+      | 'delegate'
+      | 'trip_coordinator'
+      | 'bazaar_owner';
+    personProfileRoles: PartnerRoleTypeDefinition['personProfileRoles'];
+    requiresAssetCreation?: 'none' | 'vehicle' | 'equipment';
+    onboardingFields?: PartnerOnboardingFieldDef[];
+    requiredDocuments?: PartnerOnboardingDocDef[];
+  }): PartnerRoleTypeDefinition => {
+    const trimmed = input.name.trim();
+    const nowIso = new Date().toISOString();
+    const audit = buildCreateAuditTrail(currentUser);
+    const created: PartnerRoleTypeDefinition = {
+      id: `prt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      code: `role_${Date.now().toString(36)}`,
+      name: trimmed,
+      description: input.description.trim(),
+      categoryScope: input.categoryScope,
+      authRoleKey: input.authRoleKey,
+      personProfileRoles:
+        input.personProfileRoles.length > 0 ? input.personProfileRoles : ['platform_member'],
+      requiresAssetCreation: input.requiresAssetCreation ?? 'none',
+      order: partnerRoleTypes.length + 1,
+      isActive: true,
+      onboardingFields: input.onboardingFields ?? [],
+      requiredDocuments: input.requiredDocuments ?? [
+        {
+          id: `doc-${Date.now().toString(36)}`,
+          docType: 'national_id',
+          dedupKey: 'national_id',
+          label: 'صورة بطاقة الرقم القومي أو جواز السفر',
+          description: 'مستند توثيق الهوية الأساسية',
+          required: true,
+          requiresDocNumber: true
+        }
+      ],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      ...audit
+    };
+    setPartnerRoleTypes((prev) => [...prev, created]);
+    onAuditLog({
+      actor: currentUser,
+      action: 'create',
+      domain: 'partner',
+      entityId: created.id,
+      entityName: created.name,
+      summary: `أضاف ${currentUser.name} صفة شريك/مشترك جديدة «${created.name}» في المرجع الموحد`
+    });
+    return created;
+  };
+
+  const updatePartnerRoleType = (id: string, patch: Partial<PartnerRoleTypeDefinition>) => {
+    const existing = partnerRoleTypes.find((r) => r.id === id);
+    if (!existing) return;
+    const audit = buildUpdateAuditTrail(currentUser, existing);
+    const updated: PartnerRoleTypeDefinition = {
+      ...existing,
+      ...patch,
+      id: existing.id,
+      updatedAt: new Date().toISOString(),
+      ...audit
+    };
+    setPartnerRoleTypes((prev) => prev.map((r) => (r.id === id ? updated : r)));
+  };
+
+  const deletePartnerRoleType = (id: string) => {
+    const target = partnerRoleTypes.find((r) => r.id === id);
+    setPartnerRoleTypes((prev) => prev.filter((r) => r.id !== id));
+    if (target) {
+      onAuditLog({
+        actor: currentUser,
+        action: 'delete',
+        domain: 'partner',
+        entityId: target.id,
+        entityName: target.name,
+        summary: `حذف ${currentUser.name} صفة الشريك «${target.name}» من المرجع الموحد`
+      });
+    }
+  };
+
+  const createMasterDocumentRef = (input: {
+    label: string;
+    docType: PartnerOnboardingDocDef['docType'];
+    dedupKey?: string;
+    description?: string;
+    defaultRequired?: boolean;
+    requiresDocNumber?: boolean;
+    requiresExpiryDate?: boolean;
+  }): MasterDocumentRefItem => {
+    const trimmed = input.label.trim();
+    const nowIso = new Date().toISOString();
+    const audit = buildCreateAuditTrail(currentUser);
+    const dedupKey =
+      (input.dedupKey || '').trim() ||
+      `doc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    const created: MasterDocumentRefItem = {
+      id: `mdoc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+      dedupKey,
+      docType: input.docType,
+      label: trimmed,
+      description: input.description?.trim() || undefined,
+      defaultRequired: input.defaultRequired ?? true,
+      requiresDocNumber: input.requiresDocNumber ?? true,
+      requiresExpiryDate: input.requiresExpiryDate ?? false,
+      isActive: true,
+      order: masterDocumentsCatalog.length + 1,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      ...audit
+    };
+    setMasterDocumentsCatalog((prev) => [...prev, created]);
+    onAuditLog({
+      actor: currentUser,
+      action: 'create',
+      domain: 'partner',
+      entityId: created.id,
+      entityName: created.label,
+      summary: `أضاف ${currentUser.name} مستنداً مرجعياً جديداً «${created.label}» في إدارة المرجع`
+    });
+    return created;
+  };
+
+  const updateMasterDocumentRef = (id: string, patch: Partial<MasterDocumentRefItem>) => {
+    const existing = masterDocumentsCatalog.find((d) => d.id === id);
+    if (!existing) return;
+    const audit = buildUpdateAuditTrail(currentUser, existing);
+    const updated: MasterDocumentRefItem = {
+      ...existing,
+      ...patch,
+      id: existing.id,
+      updatedAt: new Date().toISOString(),
+      ...audit
+    };
+    setMasterDocumentsCatalog((prev) => prev.map((d) => (d.id === id ? updated : d)));
+  };
+
+  const deleteMasterDocumentRef = (id: string) => {
+    const target = masterDocumentsCatalog.find((d) => d.id === id);
+    setMasterDocumentsCatalog((prev) => prev.filter((d) => d.id !== id));
+    if (target) {
+      onAuditLog({
+        actor: currentUser,
+        action: 'delete',
+        domain: 'partner',
+        entityId: target.id,
+        entityName: target.label,
+        summary: `حذف ${currentUser.name} المستند «${target.label}» من إدارة المرجع`
+      });
+    }
+  };
+
+  const updateAboutZanozaProfile = (patch: Partial<AboutZanozaProfile>) => {
+    setAboutZanoza((prev) => {
+      const audit = buildUpdateAuditTrail(currentUser, prev);
+      return {
+        ...prev,
+        ...patch,
+        id: prev.id || 'about-zanoza-main',
+        updatedAt: new Date().toISOString(),
+        ...audit
+      };
+    });
+    onAuditLog({
+      actor: currentUser,
+      action: 'update',
+      domain: 'activity',
+      entityId: 'about-zanoza-main',
+      entityName: 'من نحن — تعريف شركة SanoSa',
+      summary: `حدّث ${currentUser.name} بيانات بند «من نحن» ومميزات المشتركين في إدارة المرجع`
+    });
+  };
+
+  const resetAboutZanozaProfile = async () => {
+    const reset = await resetAboutZanozaDb();
+    setAboutZanoza(reset);
+    return reset;
+  };
+
   const resetGroupsAndInclusionsCatalogs = async () => {
-    const [groups, inclusions, unitKinds, mfgs, mdls, cnts, cts, mps, costCats, costCatOpts] =
-      await Promise.all([
-        resetAndReseedSpecGroupsDb(),
-        resetAndReseedInclusionsCatalogDb(),
-        resetEquipmentUnitKindsDb(),
-        resetManufacturersDb(),
-        resetManufacturerModelsDb(),
-        resetCountriesRefDb(),
-        resetCitiesRefDb(),
-        resetMeetingPointsRefDb(),
-        resetCostCatalogRefDb(),
-        resetCostCatalogCategoriesDb()
-      ]);
+    const [
+      groups,
+      inclusions,
+      unitKinds,
+      mfgs,
+      mdls,
+      cnts,
+      cts,
+      mps,
+      costCats,
+      costCatOpts,
+      prtRoles,
+      masterDocs,
+      aboutDefault
+    ] = await Promise.all([
+      resetAndReseedSpecGroupsDb(),
+      resetAndReseedInclusionsCatalogDb(),
+      resetEquipmentUnitKindsDb(),
+      resetManufacturersDb(),
+      resetManufacturerModelsDb(),
+      resetCountriesRefDb(),
+      resetCitiesRefDb(),
+      resetMeetingPointsRefDb(),
+      resetCostCatalogRefDb(),
+      resetCostCatalogCategoriesDb(),
+      resetPartnerRoleTypesDb(),
+      resetMasterDocumentsCatalogDb(),
+      resetAboutZanozaDb()
+    ]);
     setSpecGroups(groups);
     setInclusionsCatalog(inclusions);
     setEquipmentUnitKinds(unitKinds);
@@ -911,13 +1235,16 @@ export function useMasterReferenceStore(
     setMeetingPointsRef(mps);
     setCostCatalogRef(costCats);
     setCostCatalogCategories(costCatOpts);
+    setPartnerRoleTypes(prtRoles);
+    setMasterDocumentsCatalog(masterDocs);
+    setAboutZanoza(aboutDefault);
     onAuditLog({
       actor: currentUser,
       action: 'update',
       domain: 'activity',
       entityId: 'unified-master-reference',
-      entityName: 'المرجع الموحد',
-      summary: `أعاد ${currentUser.name} ضبط وتهيئة كافة جداول المرجع الموحد`
+      entityName: 'إدارة المرجع',
+      summary: `أعاد ${currentUser.name} ضبط وتهيئة كافة جداول إدارة المرجع`
     });
   };
 
@@ -934,6 +1261,9 @@ export function useMasterReferenceStore(
     meetingPointsRef,
     costCatalogRef,
     costCatalogCategories,
+    partnerRoleTypes,
+    masterDocumentsCatalog,
+    aboutZanoza,
     hasLoadedMasterRef,
     createSpecGroup,
     updateSpecGroup,
@@ -963,6 +1293,14 @@ export function useMasterReferenceStore(
     createCostCatalogRef,
     updateCostCatalogRef,
     deleteCostCatalogRef,
+    createPartnerRoleType,
+    updatePartnerRoleType,
+    deletePartnerRoleType,
+    createMasterDocumentRef,
+    updateMasterDocumentRef,
+    deleteMasterDocumentRef,
+    updateAboutZanozaProfile,
+    resetAboutZanozaProfile,
     resetGroupsAndInclusionsCatalogs
   };
 }

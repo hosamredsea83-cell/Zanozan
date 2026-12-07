@@ -18,7 +18,11 @@ import {
 } from '../types/permissions';
 import type { LogAuditEventInput } from './useAuditLogStore';
 import { fetchDomainStore, saveDomainStore } from '../services/serverStoreSync';
-import { normalizeCustomerLanguage } from '../utils/i18nJson';
+import {
+  normalizeCustomerLanguage,
+  resolveCustomerLanguageForNationality
+} from '../utils/i18nJson';
+import { isEgyptianNationality } from '../utils/customerEligibility';
 
 const USER_PERMISSIONS_STORAGE_KEY = 'zanoza_user_permissions_v1';
 const USER_PERMISSIONS_RESET_MARKER_KEY = 'zanoza_user_permissions_reset_v2';
@@ -34,22 +38,26 @@ const AVATAR_COLORS = [
 export function mapAuthRoleToFixedGroup(user: AppUser): FixedRoleGroupId {
   const rk = resolveUserRoleKey(user);
   if (rk === 'platform_admin') return 'super_admin';
+  if (rk === 'trip_coordinator') return 'trip_coordinator';
   if (rk === 'employee') return 'employee';
   if (rk === 'driver') return 'driver';
   if (rk === 'equipment_owner') return 'equipment_owner';
   if (rk === 'tour_guide') return 'tour_guide';
   if (rk === 'delegate') return 'delegate';
+  if (rk === 'bazaar_owner') return 'bazaar_owner';
   if (rk === 'customer') return 'customer';
   return 'subscriber';
 }
 
 export function mapFixedGroupToAuthRole(fixedRole: FixedRoleGroupId): UserRoleKey {
   if (fixedRole === 'super_admin' || fixedRole === 'admin') return 'platform_admin';
+  if (fixedRole === 'trip_coordinator') return 'trip_coordinator';
   if (fixedRole === 'employee') return 'employee';
   if (fixedRole === 'driver') return 'driver';
   if (fixedRole === 'equipment_owner') return 'equipment_owner';
   if (fixedRole === 'tour_guide') return 'tour_guide';
   if (fixedRole === 'delegate') return 'delegate';
+  if (fixedRole === 'bazaar_owner') return 'bazaar_owner';
   if (fixedRole === 'customer') return 'customer';
   return 'subscriber_owner';
 }
@@ -62,6 +70,8 @@ export function inferSubscriptionFromUser(
   if (tierText.includes('ذهبية') || tierText.includes('VIP')) return 'gold_vip';
   if (tierText.includes('فضية') || tierText.includes('محترفين')) return 'silver_pro';
   if (tierText.includes('أساطيل') || tierText.includes('شركات')) return 'enterprise_fleet';
+  if (tierText.includes('منسق')) return 'coordinator_seat';
+  if (tierText.includes('بازار')) return 'bazaar_partner';
   if (tierText.includes('موظف')) return 'employee_seat';
   if (tierText.includes('سائق')) return 'driver_field';
   if (tierText.includes('معدة')) return 'equipment_owner_fleet';
@@ -84,15 +94,16 @@ function buildRecordFromAppUser(
     personName: user.name,
     phone: user.phone || '+201000000000',
     email: user.email || '',
-    companyName: user.companyName || 'منصة ZanoZa',
+    companyName: user.companyName || 'منصة SanoSa',
     nationality: user.nationality,
     preferredLanguage:
       fixedRole === 'customer'
-        ? normalizeCustomerLanguage(user.preferredLanguage)
+        ? normalizeCustomerLanguage(user.preferredLanguage, user.nationality)
         : user.preferredLanguage,
     customerScope: user.customerScope || (fixedRole === 'customer' ? 'platform' : undefined),
     registeredCompanyId: user.registeredCompanyId,
     registeredCompanyName: user.registeredCompanyName,
+    parentSubscriberId: user.parentSubscriberId,
     registrationSource: user.registrationSource,
     fixedRole,
     subscriptionType: inferSubscriptionFromUser(user, fixedRole),
@@ -110,11 +121,13 @@ function createInitialState(): UserPermissionsStoreState {
     super_admin: { ...DEFAULT_FIXED_ROLE_TEMPLATES.super_admin },
     admin: { ...DEFAULT_FIXED_ROLE_TEMPLATES.admin },
     subscriber: { ...DEFAULT_FIXED_ROLE_TEMPLATES.subscriber },
+    trip_coordinator: { ...DEFAULT_FIXED_ROLE_TEMPLATES.trip_coordinator },
     employee: { ...DEFAULT_FIXED_ROLE_TEMPLATES.employee },
     driver: { ...DEFAULT_FIXED_ROLE_TEMPLATES.driver },
     equipment_owner: { ...DEFAULT_FIXED_ROLE_TEMPLATES.equipment_owner },
     tour_guide: { ...DEFAULT_FIXED_ROLE_TEMPLATES.tour_guide },
     delegate: { ...DEFAULT_FIXED_ROLE_TEMPLATES.delegate },
+    bazaar_owner: { ...DEFAULT_FIXED_ROLE_TEMPLATES.bazaar_owner },
     customer: { ...DEFAULT_FIXED_ROLE_TEMPLATES.customer }
   };
 
@@ -125,7 +138,7 @@ function createInitialState(): UserPermissionsStoreState {
       personNumber: 'USR-1004',
       personName: 'سلمى حسام الدين',
       phone: '+201022334455',
-      email: 'salma.ops@zanoza.com',
+      email: 'salma.ops@sanosa.com',
       companyName: 'إدارة الحجوزات والتشغيل',
       fixedRole: 'employee',
       subscriptionType: 'employee_seat',
@@ -141,7 +154,7 @@ function createInitialState(): UserPermissionsStoreState {
       personNumber: 'USR-1005',
       personName: 'كريم عبد العزيز',
       phone: '+201144556677',
-      email: 'karim.driver@zanoza.com',
+      email: 'karim.driver@sanosa.com',
       companyName: 'أسطول النقل السياحي',
       fixedRole: 'driver',
       subscriptionType: 'driver_field',
@@ -157,10 +170,10 @@ function createInitialState(): UserPermissionsStoreState {
       personNumber: 'USR-1006',
       personName: 'نور الهدى منصور',
       phone: '+201277889900',
-      email: 'nour.guest@zanoza.com',
+      email: 'nour.guest@sanosa.com',
       companyName: 'حساب عميل منصة (جميع الشركات)',
       nationality: 'مصر',
-      preferredLanguage: 'en',
+      preferredLanguage: 'ar',
       customerScope: 'platform',
       registrationSource: 'platform_signup',
       fixedRole: 'customer',
@@ -177,7 +190,7 @@ function createInitialState(): UserPermissionsStoreState {
       personNumber: 'USR-1007',
       personName: 'Max Müller (عميل شركة الشناوي)',
       phone: '+4915177429901',
-      email: 'max.muller@zanoza.com',
+      email: 'max.muller@sanosa.com',
       companyName: 'الشناوي مارين لليخوت والرحلات البحرية',
       nationality: 'ألمانيا',
       preferredLanguage: 'de',
@@ -199,7 +212,7 @@ function createInitialState(): UserPermissionsStoreState {
       personNumber: 'USR-1008',
       personName: 'حسن الشاذلي (مرشد سياحي)',
       phone: '+201033445566',
-      email: 'hassan.guide@zanoza.com',
+      email: 'hassan.guide@sanosa.com',
       companyName: 'فريق الإرشاد السياحي المعتمد',
       fixedRole: 'tour_guide',
       subscriptionType: 'guide_field',
@@ -215,7 +228,7 @@ function createInitialState(): UserPermissionsStoreState {
       personNumber: 'USR-1009',
       personName: 'يوسف المنصور (مندوب مبيعات)',
       phone: '+201066778899',
-      email: 'youssef.sales@zanoza.com',
+      email: 'youssef.sales@sanosa.com',
       companyName: 'شبكة مندوبي المبيعات والحجز',
       fixedRole: 'delegate',
       subscriptionType: 'delegate_sales',
@@ -223,6 +236,39 @@ function createInitialState(): UserPermissionsStoreState {
       customViewPermissions: [...fixedTemplates.delegate.viewPermissions],
       customActionPermissions: [...fixedTemplates.delegate.actionPermissions],
       dynamicPermissions: deriveDynamicIdsFromFixedTemplate(fixedTemplates.delegate),
+      isActive: true,
+      updatedAt: new Date().toISOString()
+    },
+    {
+      userId: 'user-omar-coordinator',
+      personNumber: 'USR-1010',
+      personName: 'عمر جمال (منسق الرحلات)',
+      phone: '+201088991122',
+      email: 'omar.coordinator@sanosa.com',
+      companyName: 'الشناوي مارين لليخوت والرحلات البحرية',
+      parentSubscriberId: 'user-ahmed',
+      fixedRole: 'trip_coordinator',
+      subscriptionType: 'coordinator_seat',
+      permissionMode: 'fixed_group',
+      customViewPermissions: [...fixedTemplates.trip_coordinator.viewPermissions],
+      customActionPermissions: [...fixedTemplates.trip_coordinator.actionPermissions],
+      dynamicPermissions: deriveDynamicIdsFromFixedTemplate(fixedTemplates.trip_coordinator),
+      isActive: true,
+      updatedAt: new Date().toISOString()
+    },
+    {
+      userId: 'user-khaled-bazaar',
+      personNumber: 'USR-1011',
+      personName: 'خالد الشريف (بازار خان الخليج)',
+      phone: '+201044332211',
+      email: 'khaled.bazaar@sanosa.com',
+      companyName: 'بازار خان الخليج السياحي — الغردقة',
+      fixedRole: 'bazaar_owner',
+      subscriptionType: 'bazaar_partner',
+      permissionMode: 'fixed_group',
+      customViewPermissions: [...fixedTemplates.bazaar_owner.viewPermissions],
+      customActionPermissions: [...fixedTemplates.bazaar_owner.actionPermissions],
+      dynamicPermissions: deriveDynamicIdsFromFixedTemplate(fixedTemplates.bazaar_owner),
       isActive: true,
       updatedAt: new Date().toISOString()
     }
@@ -293,13 +339,22 @@ function normalizeStoreState(raw: unknown): UserPermissionsStoreState {
           };
           return;
         }
+        const normalizedViews = Array.isArray(incoming.viewPermissions)
+          ? [...incoming.viewPermissions]
+          : [...initial.fixedTemplates[roleId].viewPermissions];
+        if (
+          (roleId === 'admin' || roleId === 'subscriber') &&
+          !normalizedViews.includes('view_site_settings') &&
+          (typeof window === 'undefined' ||
+            !window.localStorage.getItem('zanoza_site_settings_perm_migrated_v1'))
+        ) {
+          normalizedViews.push('view_site_settings');
+        }
         fixedTemplates[roleId] = {
           ...initial.fixedTemplates[roleId],
           ...incoming,
           id: roleId,
-          viewPermissions: Array.isArray(incoming.viewPermissions)
-            ? incoming.viewPermissions
-            : initial.fixedTemplates[roleId].viewPermissions,
+          viewPermissions: normalizedViews,
           actionPermissions: Array.isArray(incoming.actionPermissions)
             ? incoming.actionPermissions
             : initial.fixedTemplates[roleId].actionPermissions
@@ -307,6 +362,10 @@ function normalizeStoreState(raw: unknown): UserPermissionsStoreState {
       }
     });
   }
+
+  const shouldGrantSiteSettingsMigration =
+    typeof window !== 'undefined' &&
+    !window.localStorage.getItem('zanoza_template_designer_perm_migrated_v1');
 
   const rawList = Array.isArray(candidate.managedUsers)
     ? candidate.managedUsers.filter((u): u is ManagedUserPermissionRecord =>
@@ -329,11 +388,36 @@ function normalizeStoreState(raw: unknown): UserPermissionsStoreState {
         dynamicPermissions: deriveDynamicIdsFromFixedTemplate(eqTpl)
       };
     }
+    if (
+      shouldGrantSiteSettingsMigration &&
+      (u.fixedRole === 'subscriber' || u.fixedRole === 'admin')
+    ) {
+      const nextViews = Array.isArray(u.customViewPermissions)
+        ? u.customViewPermissions.includes('view_site_settings')
+          ? u.customViewPermissions
+          : [...u.customViewPermissions, 'view_site_settings']
+        : [...fixedTemplates[u.fixedRole].viewPermissions];
+      const nextDyn = Array.isArray(u.dynamicPermissions)
+        ? Array.from(
+            new Set([
+              ...u.dynamicPermissions,
+              'dyn_site_basic_settings',
+              'dyn_gov_themes',
+              'dyn_site_template_designer'
+            ])
+          )
+        : deriveDynamicIdsFromFixedTemplate(fixedTemplates[u.fixedRole]);
+      return {
+        ...u,
+        customViewPermissions: nextViews,
+        dynamicPermissions: nextDyn
+      };
+    }
     if (u.userId === 'user-nour-customer' && !u.nationality) {
       return {
         ...u,
         nationality: 'مصر',
-        preferredLanguage: normalizeCustomerLanguage(u.preferredLanguage),
+        preferredLanguage: normalizeCustomerLanguage(u.preferredLanguage, 'مصر'),
         customerScope: u.customerScope || ('platform' as const),
         registrationSource: u.registrationSource || ('platform_signup' as const)
       };
@@ -341,13 +425,27 @@ function normalizeStoreState(raw: unknown): UserPermissionsStoreState {
     if (u.fixedRole === 'customer' && !u.preferredLanguage) {
       return {
         ...u,
-        preferredLanguage: u.userId === 'user-max-company-customer' ? 'de' : 'en'
+        preferredLanguage:
+          u.userId === 'user-max-company-customer'
+            ? 'de'
+            : isEgyptianNationality(u.nationality)
+              ? 'ar'
+              : 'en'
       };
     }
     return u;
   });
 
-  ['user-max-company-customer', 'user-karim-driver', 'user-hassan-guide', 'user-youssef-delegate'].forEach(
+  if (shouldGrantSiteSettingsMigration && typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem('zanoza_site_settings_perm_migrated_v1', 'done');
+      window.localStorage.setItem('zanoza_template_designer_perm_migrated_v1', 'done');
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  ['user-max-company-customer', 'user-karim-driver', 'user-hassan-guide', 'user-youssef-delegate', 'user-omar-coordinator', 'user-khaled-bazaar'].forEach(
     (seedId) => {
       if (!managedUsers.some((u) => u.userId === seedId)) {
         const seedRecord = initial.managedUsers.find((u) => u.userId === seedId);
@@ -381,6 +479,11 @@ function buildDefaultFixedTemplatesMap(): Record<FixedRoleGroupId, FixedRoleTemp
       viewPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.subscriber.viewPermissions],
       actionPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.subscriber.actionPermissions]
     },
+    trip_coordinator: {
+      ...DEFAULT_FIXED_ROLE_TEMPLATES.trip_coordinator,
+      viewPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.trip_coordinator.viewPermissions],
+      actionPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.trip_coordinator.actionPermissions]
+    },
     employee: {
       ...DEFAULT_FIXED_ROLE_TEMPLATES.employee,
       viewPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.employee.viewPermissions],
@@ -405,6 +508,11 @@ function buildDefaultFixedTemplatesMap(): Record<FixedRoleGroupId, FixedRoleTemp
       ...DEFAULT_FIXED_ROLE_TEMPLATES.delegate,
       viewPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.delegate.viewPermissions],
       actionPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.delegate.actionPermissions]
+    },
+    bazaar_owner: {
+      ...DEFAULT_FIXED_ROLE_TEMPLATES.bazaar_owner,
+      viewPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.bazaar_owner.viewPermissions],
+      actionPermissions: [...DEFAULT_FIXED_ROLE_TEMPLATES.bazaar_owner.actionPermissions]
     },
     customer: {
       ...DEFAULT_FIXED_ROLE_TEMPLATES.customer,
@@ -593,7 +701,7 @@ export function useUserPermissionsStore(
         nationality: input.nationality?.trim() || undefined,
         preferredLanguage:
           input.fixedRole === 'customer'
-            ? normalizeCustomerLanguage(input.preferredLanguage)
+            ? resolveCustomerLanguageForNationality(input.nationality, input.preferredLanguage)
             : input.preferredLanguage,
         customerScope: input.customerScope,
         registeredCompanyId: input.registeredCompanyId,
@@ -801,8 +909,8 @@ export function useUserPermissionsStore(
         return {
           id: r.userId,
           name: r.personName,
-          email: r.email || existingSys?.email || `${r.personNumber.toLowerCase()}@zanoza.com`,
-          companyName: r.companyName || existingSys?.companyName || 'منصة ZanoZa',
+          email: r.email || existingSys?.email || `${r.personNumber.toLowerCase()}@sanosa.com`,
+          companyName: r.companyName || existingSys?.companyName || 'منصة SanoSa',
           phone: r.phone,
           role: tpl.label,
           roleKey: existingSys?.roleKey || mapFixedGroupToAuthRole(r.fixedRole),
@@ -813,11 +921,12 @@ export function useUserPermissionsStore(
           nationality: r.nationality,
           preferredLanguage:
             r.fixedRole === 'customer'
-              ? normalizeCustomerLanguage(r.preferredLanguage)
+              ? normalizeCustomerLanguage(r.preferredLanguage, r.nationality)
               : r.preferredLanguage,
           customerScope: r.customerScope,
           registeredCompanyId: r.registeredCompanyId,
           registeredCompanyName: r.registeredCompanyName,
+          parentSubscriberId: r.parentSubscriberId,
           registrationSource: r.registrationSource
         };
       });
@@ -840,7 +949,8 @@ export function useUserPermissionsStore(
           (u.registeredCompanyId === input.companyUser.id ||
             u.addedByUserId === input.companyUser.id)
       );
-      const nextPreferredLanguage = normalizeCustomerLanguage(
+      const nextPreferredLanguage = resolveCustomerLanguageForNationality(
+        input.nationality,
         input.preferredLanguage || existing?.preferredLanguage
       );
       if (existing) {

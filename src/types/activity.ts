@@ -264,6 +264,14 @@ export interface DynamicPricingRuleEntry {
   config: Record<string, any>;
 }
 
+export interface ExternalOwnerProfitMargin {
+  profitType: 'percentage' | 'fixed_amount';
+  profitValueEGP: number;
+  profitValueEUR: number;
+  calculationBasis?: 'deduct_from_selling_price' | 'added_to_supplier_price';
+  updatedAt?: string;
+}
+
 export interface SupplierCustodyMeta {
   isExternalSupplier: boolean;
   supplierId: string;
@@ -273,6 +281,7 @@ export interface SupplierCustodyMeta {
   addedByCompanyName?: string;
   claimedUserId?: string;
   claimedAt?: string;
+  creatorProfitMargin?: ExternalOwnerProfitMargin;
 }
 
 export interface Activity {
@@ -280,42 +289,27 @@ export interface Activity {
   name: string;
   summary?: string;
   highlights?: string[];
-  translations: Record<
+  importantInfo?: string[];
+  whatToBring?: string[];
+  notAllowed?: string[];
+  knowBeforeYouGo?: string[];
+  notSuitableFor?: string[];
+  translations?: Record<
     string,
     {
       name?: string;
       description?: string;
       summary?: string;
       highlights?: string[];
+      importantInfo?: string[];
+      whatToBring?: string[];
+      notAllowed?: string[];
+      knowBeforeYouGo?: string[];
+      notSuitableFor?: string[];
       locationCity?: string;
       locationSite?: string;
     }
-  > & {
-    en: {
-      name: string;
-      description: string;
-      summary?: string;
-      highlights?: string[];
-      locationCity?: string;
-      locationSite?: string;
-    };
-    ru?: {
-      name: string;
-      description: string;
-      summary?: string;
-      highlights?: string[];
-      locationCity?: string;
-      locationSite?: string;
-    };
-    de?: {
-      name: string;
-      description: string;
-      summary?: string;
-      highlights?: string[];
-      locationCity?: string;
-      locationSite?: string;
-    };
-  };
+  >;
   description: string;
   categoryPath: string[]; // e.g. ["الأنشطة السياحية", "الأنشطة البحرية", "رحلات اليخوت", "يخوت خاصة"]
   primaryCategory: CentralCategoryType;
@@ -405,6 +399,7 @@ export interface Activity {
     mobileApp?: boolean;
     b2bAgencies: boolean;
     b2cCustomers: boolean;
+    customChannelIds?: string[];
   };
   createdAt: string;
   updatedAt: string;

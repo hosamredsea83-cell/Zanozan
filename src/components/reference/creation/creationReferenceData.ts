@@ -419,7 +419,7 @@ export const buildLocalizedChannels = (
   },
   {
     id: 'tourismMarketplace',
-    name: 'داخل المنصة (سوق ZanoZa)',
+    name: 'داخل المنصة (سوق SanoSa)',
     description: terms.channelMarketplaceDesc,
     badge: 'سوق عام',
     active: defaultActive
@@ -451,7 +451,7 @@ export const INITIAL_STORED_CHANNELS: StoredChannelItem[] = [
   },
   {
     id: 'tourismMarketplace',
-    name: 'داخل المنصة (سوق ZanoZa)',
+    name: 'داخل المنصة (سوق SanoSa)',
     description: 'عرض النشاط في متجر الأنشطة العام بالمنصة للشركات السياحية والوكلاء وجميع الزوار.',
     badge: 'سوق عام',
     active: true

@@ -6,10 +6,14 @@ import {
   Building2,
   Check,
   CheckCircle2,
+  Clock,
   Coins,
   Compass,
+  Copy,
   CreditCard,
   Edit3,
+  ExternalLink,
+  FileText,
   Lock,
   Phone,
   Plus,
@@ -24,9 +28,10 @@ import {
   X
 } from 'lucide-react';
 import type { Activity } from '../../types/activity';
-import type { AppUser } from '../../types/auth';
+import { type AppUser, resolveUserRoleKey } from '../../types/auth';
 import type { EquipmentItem } from '../../types/equipment';
 import { LOGISTICS_CATEGORY_LABELS, type LogisticsVehicle } from '../../types/logistics';
+import type { PartnerDocumentItem } from '../../types/partnerPortal';
 import type { SupplierPricingJournalEntry } from '../../types/supplierJournal';
 import type { TripRecord } from '../../types/trip';
 import {
@@ -94,6 +99,12 @@ interface PersonProfilesHubProps {
   onOpenAddVehicleForProfile?: (profile: PersonProfile) => void;
   onSwitchUser?: (user: AppUser) => void;
   onNavigate?: (key: NavigationItemKey) => void;
+  partnerDocuments?: PartnerDocumentItem[];
+  onApprovePartnerVerification?: (
+    profile: PersonProfile,
+    nextStatus: 'verified' | 'rejected'
+  ) => Promise<void> | void;
+  onOpenPartnerWelcomePreview?: (inviteSubscriberId?: string) => void;
 }
 
 type DetailTab = 'overview' | 'assets' | 'ledger';
@@ -128,8 +139,12 @@ export const PersonProfilesHub: React.FC<PersonProfilesHubProps> = ({
   onOpenAddEquipmentForProfile,
   onOpenAddVehicleForProfile,
   onSwitchUser,
-  onNavigate
+  onNavigate,
+  partnerDocuments = [],
+  onApprovePartnerVerification,
+  onOpenPartnerWelcomePreview
 }) => {
+  const isPlatformAdmin = resolveUserRoleKey(currentUser) === 'platform_admin';
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<PersonProfileRole | 'all'>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -474,6 +489,33 @@ export const PersonProfilesHub: React.FC<PersonProfilesHubProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {onOpenPartnerWelcomePreview && (
+            <button
+              type="button"
+              onClick={() => onOpenPartnerWelcomePreview(currentUser.id)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>بوابة استقبال ودعوة الشركاء</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              const url =
+                typeof window !== 'undefined'
+                  ? `${window.location.origin}/?portal=partner&invite=${encodeURIComponent(currentUser.id)}`
+                  : '';
+              if (url && typeof navigator !== 'undefined' && navigator.clipboard) {
+                void navigator.clipboard.writeText(url);
+                notify('تم نسخ رابط دعوة الشركاء الخاص بشركتك');
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-cyan-300 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span>نسخ رابط الدعوة</span>
+          </button>
           <button
             type="button"
             onClick={() => setShowPhoneSignupModal(true)}
@@ -676,7 +718,15 @@ export const PersonProfilesHub: React.FC<PersonProfilesHubProps> = ({
                         {profile.roles.map((r) => PERSON_ROLE_LABELS[r]).join(' · ')}
                       </span>
                       <span className="font-mono tabular-nums text-slate-300 shrink-0">
-                        {eqCount + vehCount > 0 ? `${eqCount + vehCount} أصل` : PERSON_STATUS_LABELS[profile.subscriptionStatus]}
+                        {profile.verificationStatus === 'pending_review' ? (
+                          <span className="text-amber-300 font-bold">قيد المراجعة</span>
+                        ) : profile.verificationStatus === 'verified' ? (
+                          <span className="text-emerald-400 font-bold">موثق</span>
+                        ) : eqCount + vehCount > 0 ? (
+                          `${eqCount + vehCount} أصل`
+                        ) : (
+                          PERSON_STATUS_LABELS[profile.subscriptionStatus]
+                        )}
                         {net !== 0 && ` · صافي ${net.toLocaleString()} ج.م`}
                       </span>
                     </div>
@@ -718,6 +768,31 @@ export const PersonProfilesHub: React.FC<PersonProfilesHubProps> = ({
                     >
                       {PERSON_STATUS_LABELS[selectedProfile.subscriptionStatus]}
                     </span>
+                    {selectedProfile.verificationStatus && (
+                      <>
+                        <span className="text-slate-600">·</span>
+                        <span
+                          className={`inline-flex items-center gap-1 text-xs font-bold ${
+                            selectedProfile.verificationStatus === 'verified'
+                              ? 'text-emerald-400'
+                              : selectedProfile.verificationStatus === 'rejected'
+                                ? 'text-rose-400'
+                                : 'text-amber-300'
+                          }`}
+                        >
+                          {selectedProfile.verificationStatus === 'pending_review' && (
+                            <Clock className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span>
+                            {selectedProfile.verificationStatus === 'verified'
+                              ? 'توثيق معتمد'
+                              : selectedProfile.verificationStatus === 'rejected'
+                                ? 'يتطلب استكمال المستندات'
+                                : 'التوثيق: قيد المراجعة'}
+                          </span>
+                        </span>
+                      </>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
                     <span>{selectedProfile.companyName}</span>
@@ -865,6 +940,97 @@ export const PersonProfilesHub: React.FC<PersonProfilesHubProps> = ({
                     <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-4 text-xs text-slate-300">
                       <span className="text-slate-500 block text-[11px] mb-1">ملاحظات الملف</span>
                       {selectedProfile.notes}
+                    </div>
+                  )}
+
+                  {(selectedProfile.verificationStatus === 'pending_review' ||
+                    selectedProfile.verificationStatus === 'verified' ||
+                    selectedProfile.verificationStatus === 'rejected' ||
+                    (selectedProfile.partnerOnboardingFields &&
+                      Object.keys(selectedProfile.partnerOnboardingFields).length > 0)) && (
+                    <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-4 space-y-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-bold text-cyan-300 flex items-center gap-1.5">
+                          <FileText className="w-4 h-4" />
+                          <span>بيانات ومستندات التوثيق المقدمة عبر بوابة الشركاء</span>
+                        </div>
+                        {isPlatformAdmin &&
+                          onApprovePartnerVerification &&
+                          selectedProfile.verificationStatus === 'pending_review' && (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await onApprovePartnerVerification(selectedProfile, 'verified');
+                                  notify(`تم اعتماد توثيق الشريك «${selectedProfile.name}»`);
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-1 cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>اعتماد التوثيق</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await onApprovePartnerVerification(selectedProfile, 'rejected');
+                                  notify(`تم طلب استكمال مستندات «${selectedProfile.name}»`);
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900 border border-rose-500/40 text-rose-200 font-bold cursor-pointer"
+                              >
+                                طلب استكمال
+                              </button>
+                            </div>
+                          )}
+                      </div>
+
+                      {selectedProfile.partnerOnboardingFields &&
+                        Object.keys(selectedProfile.partnerOnboardingFields).length > 0 && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                            {Object.entries(selectedProfile.partnerOnboardingFields).map(([k, v]) => (
+                              <div
+                                key={k}
+                                className="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 flex items-center justify-between gap-2"
+                              >
+                                <span className="text-slate-400 font-mono text-[11px]">{k}</span>
+                                <span className="font-bold text-white">{v}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                      {(() => {
+                        const targetUserId = selectedProfile.linkedUserId;
+                        const docs = targetUserId
+                          ? partnerDocuments.filter((d) => d.ownerUserId === targetUserId)
+                          : [];
+                        if (docs.length === 0) return null;
+                        return (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                            {docs.map((doc) => (
+                              <div
+                                key={doc.id}
+                                className="bg-slate-900 border border-slate-800 rounded-lg p-2.5 flex items-center gap-2.5"
+                              >
+                                {doc.fileDataUrl && doc.fileDataUrl.startsWith('data:image/') ? (
+                                  <img
+                                    src={doc.fileDataUrl}
+                                    alt={doc.title}
+                                    className="w-10 h-10 rounded object-cover border border-slate-700 shrink-0"
+                                  />
+                                ) : (
+                                  <FileText className="w-8 h-8 text-cyan-400 shrink-0" />
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  <div className="font-bold text-white truncate">{doc.title}</div>
+                                  <div className="text-[10px] text-slate-400 font-mono truncate">
+                                    {doc.documentNumber} · {doc.status === 'pending_review' ? 'قيد المراجعة' : 'معتمد'}
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
 

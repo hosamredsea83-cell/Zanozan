@@ -3,6 +3,8 @@ import { CUSTOMER_NATIONALITY_OPTIONS } from './customerEligibility';
 const DE_UI_MAP: Record<string, string> = {
   // CustomerMasterLayout
   'Explore Activities': 'Aktivitäten entdecken',
+  'Collections': 'Sammlungen',
+  'Discounted Packages': 'Sparpakete',
   'Packages & Bundles': 'Pakete & Angebote',
   'Seasonal Offers': 'Saisonale Angebote',
   'My Bookings': 'Meine Buchungen',
@@ -30,7 +32,7 @@ const DE_UI_MAP: Record<string, string> = {
   'Manage Verified Session': 'Verifizierte Sitzung verwalten',
   'Sign In / Create Account': 'Anmelden / Konto erstellen',
   'Switch Account': 'Konto wechseln',
-  'ZanoZa · Direct Tourist Booking Portal': 'ZanoZa · Direktbuchungsportal für Touristen',
+  'SanoSa · Direct Tourist Booking Portal': 'SanoSa · Direktbuchungsportal für Touristen',
   'Transparent sea cruises, desert safaris, and diving bookings with verified e-tickets and 7-day support.':
     'Transparente Bootstouren, Wüstensafaris und Tauchbuchungen mit verifizierten E-Tickets und 7-Tage-Support.',
   'Quick Customer Links': 'Schnellzugriff',
@@ -150,6 +152,19 @@ const DE_UI_MAP: Record<string, string> = {
   'No packages available right now.': 'Derzeit sind keine Pakete verfügbar.',
   'experiences': 'Erlebnisse',
   'Included in this bundle:': 'In diesem Paket enthalten:',
+  'Categories': 'Kategorien',
+  'Activity Attributes': 'Aktivitätsmerkmale',
+  'Important Information': 'Wichtige Informationen',
+  'What to Bring': 'Mitzubringen',
+  'Not Allowed': 'Nicht erlaubt',
+  'Know Before You Go': 'Gut zu wissen vorab',
+  'Not Suitable For': 'Nicht geeignet für',
+  'Inclusions & Exclusions': 'Inklusiv- & Exklusivleistungen',
+  'Full Description': 'Vollständige Beschreibung',
+  'Key Landmarks & Destinations': 'Wichtigste Sehenswürdigkeiten & Ziele',
+  'Primary Destination': 'Hauptziel',
+  'Equipped Gear': 'Zugewiesene Ausrüstung',
+  'Trip Nature': 'Art des Ausflugs',
 
   // My Bookings
   'My Bookings & Ticket Tracking (Privacy Protected)':
@@ -312,6 +327,8 @@ const DE_UI_MAP: Record<string, string> = {
 const RU_UI_MAP: Record<string, string> = {
   // CustomerMasterLayout
   'Explore Activities': 'Все активности',
+  'Collections': 'Подборки',
+  'Discounted Packages': 'Пакеты со скидкой',
   'Packages & Bundles': 'Пакеты и наборы',
   'Seasonal Offers': 'Сезонные акции',
   'My Bookings': 'Мои бронирования',
@@ -339,7 +356,7 @@ const RU_UI_MAP: Record<string, string> = {
   'Manage Verified Session': 'Управление сессией',
   'Sign In / Create Account': 'Войти / Регистрация',
   'Switch Account': 'Сменить аккаунт',
-  'ZanoZa · Direct Tourist Booking Portal': 'ZanoZa · Портал прямого бронирования',
+  'SanoSa · Direct Tourist Booking Portal': 'SanoSa · Портал прямого бронирования',
   'Transparent sea cruises, desert safaris, and diving bookings with verified e-tickets and 7-day support.':
     'Прозрачные морские прогулки, сафари и дайвинг с электронными билетами и поддержкой 7 дней в неделю.',
   'Quick Customer Links': 'Быстрые ссылки',
@@ -459,6 +476,19 @@ const RU_UI_MAP: Record<string, string> = {
   'No packages available right now.': 'Сейчас нет доступных пакетов.',
   'experiences': 'активностей',
   'Included in this bundle:': 'Включено в пакет:',
+  'Categories': 'Категории',
+  'Activity Attributes': 'Характеристики активности',
+  'Important Information': 'Важная информация',
+  'What to Bring': 'Что взять с собой',
+  'Not Allowed': 'Запрещено',
+  'Know Before You Go': 'Полезно знать заранее',
+  'Not Suitable For': 'Не подходит для',
+  'Inclusions & Exclusions': 'Что включено и не включено',
+  'Full Description': 'Полное описание',
+  'Key Landmarks & Destinations': 'Ключевые места и маршруты',
+  'Primary Destination': 'Основное направление',
+  'Equipped Gear': 'Назначенное снаряжение',
+  'Trip Nature': 'Формат поездки',
 
   // My Bookings
   'My Bookings & Ticket Tracking (Privacy Protected)':
@@ -657,11 +687,411 @@ const RU_NATIONALITIES: Record<string, string> = {
   أخرى: 'Другое гражданство'
 };
 
-export function getCustomerNationalityOptionLabel(value: string, lang: string): string {
-  const opt = CUSTOMER_NATIONALITY_OPTIONS.find((o) => o.value === value);
-  if (!opt) return value;
-  if (lang === 'ar') return opt.labelAr;
-  if (lang === 'de') return DE_NATIONALITIES[opt.value] || opt.labelEn;
-  if (lang === 'ru') return RU_NATIONALITIES[opt.value] || opt.labelEn;
-  return opt.labelEn;
+function normalizeArabicLookupKey(input: string): string {
+  return input
+    .trim()
+    .toLowerCase()
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة\b/g, 'ه')
+    .replace(/ى\b/g, 'ي')
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/\s+/g, ' ');
 }
+
+interface MultiLangLabel {
+  ar: string;
+  en: string;
+  de: string;
+  ru: string;
+}
+
+const EXTRA_NATIONALITY_MAP: Record<string, MultiLangLabel> = {
+  // Aliases for CUSTOMER_NATIONALITY_OPTIONS
+  'مصر (مصري / مقيم)': {
+    ar: 'مصر (مصري / مقيم)',
+    en: 'Egypt (Egyptian / Resident)',
+    de: 'Ägypten (Ägypter / Resident)',
+    ru: 'Египет (резидент / гражданин)'
+  },
+  مصري: {
+    ar: 'مصري',
+    en: 'Egyptian',
+    de: 'Ägypter',
+    ru: 'Египтянин'
+  },
+  مصريه: {
+    ar: 'مصرية',
+    en: 'Egyptian',
+    de: 'Ägypterin',
+    ru: 'Египтянка'
+  },
+  'جمهوريه مصر العربيه': {
+    ar: 'جمهورية مصر العربية',
+    en: 'Egypt',
+    de: 'Ägypten',
+    ru: 'Египет'
+  },
+  سعودي: { ar: 'سعودي', en: 'Saudi', de: 'Saudi-Arabisch', ru: 'Саудовская Аравия' },
+  سعوديه: { ar: 'سعودية', en: 'Saudi', de: 'Saudi-Arabisch', ru: 'Саудовская Аравия' },
+  'المملكه العربيه السعوديه': {
+    ar: 'المملكة العربية السعودية',
+    en: 'Saudi Arabia',
+    de: 'Saudi-Arabien',
+    ru: 'Саудовская Аравия'
+  },
+  اماراتي: { ar: 'إماراتي', en: 'Emirati', de: 'Emiratisch', ru: 'ОАЭ' },
+  اماراتيه: { ar: 'إماراتية', en: 'Emirati', de: 'Emiratisch', ru: 'ОАЭ' },
+  'الامارات العربيه المتحده': {
+    ar: 'الإمارات العربية المتحدة',
+    en: 'United Arab Emirates',
+    de: 'Vereinigte Arabische Emirate',
+    ru: 'ОАЭ'
+  },
+  كويتي: { ar: 'كويتي', en: 'Kuwaiti', de: 'Kuwaitisch', ru: 'Кувейт' },
+  كويتيه: { ar: 'كويتية', en: 'Kuwaiti', de: 'Kuwaitisch', ru: 'Кувейт' },
+  الماني: { ar: 'ألماني', en: 'German', de: 'Deutsch', ru: 'Немецкий (Германия)' },
+  المانيه: { ar: 'ألمانية', en: 'German', de: 'Deutsch', ru: 'Немецкий (Германия)' },
+  المانيا: { ar: 'ألمانيا', en: 'Germany', de: 'Deutschland', ru: 'Германия' },
+  بريطاني: { ar: 'بريطاني', en: 'British', de: 'Britisch', ru: 'Великобритания' },
+  بريطانيه: { ar: 'بريطانية', en: 'British', de: 'Britisch', ru: 'Великобритания' },
+  انجليزي: { ar: 'إنجليزي', en: 'British', de: 'Britisch', ru: 'Великобритания' },
+  'المملكه المتحده (بريطانيا)': {
+    ar: 'المملكة المتحدة (بريطانيا)',
+    en: 'United Kingdom',
+    de: 'Vereinigtes Königreich',
+    ru: 'Великобритания'
+  },
+  'المملكه المتحده': {
+    ar: 'المملكة المتحدة',
+    en: 'United Kingdom',
+    de: 'Vereinigtes Königreich',
+    ru: 'Великобритания'
+  },
+  روسي: { ar: 'روسي', en: 'Russian', de: 'Russisch', ru: 'Россия' },
+  روسيه: { ar: 'روسية', en: 'Russian', de: 'Russisch', ru: 'Россия' },
+  فرنسي: { ar: 'فرنسي', en: 'French', de: 'Französisch', ru: 'Франция' },
+  فرنسيه: { ar: 'فرنسية', en: 'French', de: 'Französisch', ru: 'Франция' },
+  ايطالي: { ar: 'إيطالي', en: 'Italian', de: 'Italienisch', ru: 'Италия' },
+  ايطاليه: { ar: 'إيطالية', en: 'Italian', de: 'Italienisch', ru: 'Италия' },
+  ايطاليا: { ar: 'إيطاليا', en: 'Italy', de: 'Italien', ru: 'Италия' },
+  بولندي: { ar: 'بولندي', en: 'Polish', de: 'Polnisch', ru: 'Польша' },
+  بولنديه: { ar: 'بولندية', en: 'Polish', de: 'Polnisch', ru: 'Польша' },
+  هولندي: { ar: 'هولندي', en: 'Dutch', de: 'Niederländisch', ru: 'Нидерланды' },
+  هولنديه: { ar: 'هولندية', en: 'Dutch', de: 'Niederländisch', ru: 'Нидерланды' },
+  امريكي: { ar: 'أمريكي', en: 'American', de: 'Amerikanisch', ru: 'США' },
+  امريكيه: { ar: 'أمريكية', en: 'American', de: 'Amerikanisch', ru: 'США' },
+  امريكا: { ar: 'أمريكا', en: 'United States', de: 'Vereinigte Staaten', ru: 'США' },
+  'الولايات المتحده الامريكيه': {
+    ar: 'الولايات المتحدة الأمريكية',
+    en: 'United States',
+    de: 'Vereinigte Staaten',
+    ru: 'США'
+  },
+  'الولايات المتحده': {
+    ar: 'الولايات المتحدة',
+    en: 'United States',
+    de: 'Vereinigte Staaten',
+    ru: 'США'
+  },
+  'جنسيه اخري': {
+    ar: 'جنسية أخرى',
+    en: 'Other Nationality',
+    de: 'Andere Nationalität',
+    ru: 'Другое гражданство'
+  },
+  اخري: {
+    ar: 'أخرى',
+    en: 'Other Nationality',
+    de: 'Andere Nationalität',
+    ru: 'Другое гражданство'
+  },
+
+  // Additional common countries / nationalities
+  قطر: { ar: 'قطر', en: 'Qatar', de: 'Katar', ru: 'Катар' },
+  قطري: { ar: 'قطري', en: 'Qatari', de: 'Katarisch', ru: 'Катар' },
+  البحرين: { ar: 'البحرين', en: 'Bahrain', de: 'Bahrain', ru: 'Бахрейн' },
+  بحريني: { ar: 'بحريني', en: 'Bahraini', de: 'Bahrainisch', ru: 'Бахрейн' },
+  عمان: { ar: 'عُمان', en: 'Oman', de: 'Oman', ru: 'Оман' },
+  عماني: { ar: 'عماني', en: 'Omani', de: 'Omanisch', ru: 'Оман' },
+  الاردن: { ar: 'الأردن', en: 'Jordan', de: 'Jordanien', ru: 'Иордания' },
+  اردني: { ar: 'أردني', en: 'Jordanian', de: 'Jordanisch', ru: 'Иордания' },
+  لبنان: { ar: 'لبنان', en: 'Lebanon', de: 'Libanon', ru: 'Ливан' },
+  لبناني: { ar: 'لبناني', en: 'Lebanese', de: 'Libanesisch', ru: 'Ливан' },
+  المغرب: { ar: 'المغرب', en: 'Morocco', de: 'Marokko', ru: 'Марокко' },
+  مغربي: { ar: 'مغربي', en: 'Moroccan', de: 'Marokkanisch', ru: 'Марокко' },
+  تونس: { ar: 'تونس', en: 'Tunisia', de: 'Tunesien', ru: 'Тунис' },
+  تونسي: { ar: 'تونسي', en: 'Tunisian', de: 'Tunesisch', ru: 'Тунис' },
+  الجزائر: { ar: 'الجزائر', en: 'Algeria', de: 'Algerien', ru: 'Алжир' },
+  جزائري: { ar: 'جزائري', en: 'Algerian', de: 'Algerisch', ru: 'Алжир' },
+  العراق: { ar: 'العراق', en: 'Iraq', de: 'Irak', ru: 'Ирак' },
+  عراقي: { ar: 'عراقي', en: 'Iraqi', de: 'Irakisch', ru: 'Ирак' },
+  سوريا: { ar: 'سوريا', en: 'Syria', de: 'Syrien', ru: 'Сирия' },
+  سوري: { ar: 'سوري', en: 'Syrian', de: 'Syrisch', ru: 'Сирия' },
+  فلسطين: { ar: 'فلسطين', en: 'Palestine', de: 'Palästina', ru: 'Палестина' },
+  فلسطيني: { ar: 'فلسطيني', en: 'Palestinian', de: 'Palästinensisch', ru: 'Палестина' },
+  ليبيا: { ar: 'ليبيا', en: 'Libya', de: 'Libyen', ru: 'Ливия' },
+  السودان: { ar: 'السودان', en: 'Sudan', de: 'Sudan', ru: 'Судан' },
+  اسبانيا: { ar: 'إسبانيا', en: 'Spain', de: 'Spanien', ru: 'Испания' },
+  اسباني: { ar: 'إسباني', en: 'Spanish', de: 'Spanisch', ru: 'Испания' },
+  سويسرا: { ar: 'سويسرا', en: 'Switzerland', de: 'Schweiz', ru: 'Швейцария' },
+  سويسري: { ar: 'سويسري', en: 'Swiss', de: 'Schweizerisch', ru: 'Швейцария' },
+  النمسا: { ar: 'النمسا', en: 'Austria', de: 'Österreich', ru: 'Австрия' },
+  نمساوي: { ar: 'نمساوي', en: 'Austrian', de: 'Österreichisch', ru: 'Австрия' },
+  بلجيكا: { ar: 'بلجيكا', en: 'Belgium', de: 'Belgien', ru: 'Бельгия' },
+  بلجيكي: { ar: 'بلجيكي', en: 'Belgian', de: 'Belgisch', ru: 'Бельгия' },
+  التشيك: { ar: 'التشيك', en: 'Czech Republic', de: 'Tschechien', ru: 'Чехия' },
+  تشيكي: { ar: 'تشيكي', en: 'Czech', de: 'Tschechisch', ru: 'Чехия' },
+  السويد: { ar: 'السويد', en: 'Sweden', de: 'Schweden', ru: 'Швеция' },
+  سويدي: { ar: 'سويدي', en: 'Swedish', de: 'Schwedisch', ru: 'Швеция' },
+  النرويج: { ar: 'النرويج', en: 'Norway', de: 'Norwegen', ru: 'Норвегия' },
+  الدنمارك: { ar: 'الدنمارك', en: 'Denmark', de: 'Dänemark', ru: 'Дания' },
+  اوكرانيا: { ar: 'أوكرانيا', en: 'Ukraine', de: 'Ukraine', ru: 'Украина' },
+  اوكراني: { ar: 'أوكراني', en: 'Ukrainian', de: 'Ukrainisch', ru: 'Украина' },
+  بيلاروسيا: { ar: 'بيلاروسيا', en: 'Belarus', de: 'Belarus', ru: 'Беларусь' },
+  كازاخستان: { ar: 'كازاخستان', en: 'Kazakhstan', de: 'Kasachstan', ru: 'Казахстан' },
+  تركيا: { ar: 'تركيا', en: 'Turkey', de: 'Türkei', ru: 'Турция' },
+  تركي: { ar: 'تركي', en: 'Turkish', de: 'Türkisch', ru: 'Турция' },
+  كندا: { ar: 'كندا', en: 'Canada', de: 'Kanada', ru: 'Канада' },
+  كندي: { ar: 'كندي', en: 'Canadian', de: 'Kanadisch', ru: 'Канада' },
+  استراليا: { ar: 'أستراليا', en: 'Australia', de: 'Australien', ru: 'Австралия' },
+  الصين: { ar: 'الصين', en: 'China', de: 'China', ru: 'Китай' },
+  الهند: { ar: 'الهند', en: 'India', de: 'Indien', ru: 'Индия' }
+};
+
+function pickByLang(entry: MultiLangLabel, lang: string): string {
+  if (lang === 'ar') return entry.ar;
+  if (lang === 'de') return entry.de;
+  if (lang === 'ru') return entry.ru;
+  return entry.en;
+}
+
+export function getCustomerNationalityOptionLabel(value: string, lang: string): string {
+  const clean = (value || '').trim();
+  if (!clean) return value;
+
+  const opt = CUSTOMER_NATIONALITY_OPTIONS.find((o) => o.value === clean);
+  if (opt) {
+    if (lang === 'ar') return opt.labelAr;
+    if (lang === 'de') return DE_NATIONALITIES[opt.value] || opt.labelEn;
+    if (lang === 'ru') return RU_NATIONALITIES[opt.value] || opt.labelEn;
+    return opt.labelEn;
+  }
+
+  const norm = normalizeArabicLookupKey(clean);
+  const optByNorm = CUSTOMER_NATIONALITY_OPTIONS.find(
+    (o) =>
+      normalizeArabicLookupKey(o.value) === norm ||
+      normalizeArabicLookupKey(o.labelAr) === norm ||
+      o.labelEn.toLowerCase() === norm ||
+      (DE_NATIONALITIES[o.value] || '').toLowerCase() === norm ||
+      (RU_NATIONALITIES[o.value] || '').toLowerCase() === norm
+  );
+  if (optByNorm) {
+    if (lang === 'ar') return optByNorm.labelAr;
+    if (lang === 'de') return DE_NATIONALITIES[optByNorm.value] || optByNorm.labelEn;
+    if (lang === 'ru') return RU_NATIONALITIES[optByNorm.value] || optByNorm.labelEn;
+    return optByNorm.labelEn;
+  }
+
+  const extra = EXTRA_NATIONALITY_MAP[norm];
+  if (extra) {
+    return pickByLang(extra, lang);
+  }
+
+  // Match English/German/Russian aliases from EXTRA_NATIONALITY_MAP
+  const extraByForeign = Object.values(EXTRA_NATIONALITY_MAP).find(
+    (item) =>
+      item.en.toLowerCase() === norm ||
+      item.de.toLowerCase() === norm ||
+      item.ru.toLowerCase() === norm
+  );
+  if (extraByForeign) {
+    return pickByLang(extraByForeign, lang);
+  }
+
+  return clean;
+}
+
+const CATEGORY_LABEL_MAP: Record<string, MultiLangLabel> = {
+  'الانشطه البحريه واليخوت': {
+    ar: 'الأنشطة البحرية واليخوت',
+    en: 'Marine & Yachts',
+    de: 'Meer & Yachten',
+    ru: 'Море и яхты'
+  },
+  'رحلات اليخوت الخاصه vip': {
+    ar: 'رحلات اليخوت الخاصة VIP',
+    en: 'VIP Private Yachts',
+    de: 'VIP-Privatjachten',
+    ru: 'Частные VIP-яхты'
+  },
+  'رحلات اليخوت والجزر المشتركه': {
+    ar: 'رحلات اليخوت والجزر المشتركة',
+    en: 'Shared Yachts & Islands',
+    de: 'Geteilte Jachten & Inseln',
+    ru: 'Групповые яхты и острова'
+  },
+  'القوارب السريعه والجولات البحريه': {
+    ar: 'القوارب السريعة والجولات البحرية',
+    en: 'Speedboats & Sea Tours',
+    de: 'Schnellboote & Meerestouren',
+    ru: 'Скоростные катера и туры'
+  },
+  'شبه الغواصه والقارب الزجاجي': {
+    ar: 'شبه الغواصة والقارب الزجاجي',
+    en: 'Semi-Submarine & Glass Boat',
+    de: 'Halb-U-Boot & Glasbodenboot',
+    ru: 'Полуподводная лодка и стеклянное дно'
+  },
+  'الغوص والسنوركلينج': {
+    ar: 'الغوص والسنوركلينج',
+    en: 'Diving & Snorkeling',
+    de: 'Tauchen & Schnorcheln',
+    ru: 'Дайвинг и снорклинг'
+  },
+  'الغوص والانشطه المائيه': {
+    ar: 'الغوص والأنشطة المائية',
+    en: 'Diving & Water Activities',
+    de: 'Tauchen & Wassersport',
+    ru: 'Дайвинг и водные развлечения'
+  },
+  'غوص تمهيدي للمبتدئين (intro)': {
+    ar: 'غوص تمهيدي للمبتدئين (Intro)',
+    en: 'Intro Diving (Beginners)',
+    de: 'Schnuppertauchen (Anfänger)',
+    ru: 'Пробный дайвинг (для новичков)'
+  },
+  'غوص اعماق معتمد (padi / ssi)': {
+    ar: 'غوص أعماق معتمد (PADI / SSI)',
+    en: 'Certified Diving (PADI / SSI)',
+    de: 'Zertifiziertes Tauchen (PADI / SSI)',
+    ru: 'Сертифицированный дайвинг (PADI / SSI)'
+  },
+  'غوص سكوبا احترافي': {
+    ar: 'غوص سكوبا احترافي',
+    en: 'Pro Scuba Diving',
+    de: 'Profi-Scuba-Tauchen',
+    ru: 'Профессиональный скуба-дайвинг'
+  },
+  'رحلات السنوركلينج والشعاب المرجانيه': {
+    ar: 'رحلات السنوركلينج والشعاب المرجانية',
+    en: 'Reef Snorkeling Trips',
+    de: 'Riff-Schnorchelausflüge',
+    ru: 'Снорклинг у коралловых рифов'
+  },
+  'السفاري والمغامرات الصحراويه': {
+    ar: 'السفاري والمغامرات الصحراوية',
+    en: 'Desert Safari & Adventures',
+    de: 'Wüstensafari & Abenteuer',
+    ru: 'Сафари и приключения в пустыне'
+  },
+  'سفاري والصحراء': {
+    ar: 'سفاري والصحراء',
+    en: 'Desert Safari',
+    de: 'Wüstensafari',
+    ru: 'Сафари в пустыне'
+  },
+  'سفاري بيتش باجي وكواد': {
+    ar: 'سفاري بيتش باجي وكواد',
+    en: 'Quad Bike Safari',
+    de: 'Quad-Bike-Safari',
+    ru: 'Сафари на квадроциклах'
+  },
+  'رحلات بيتش باجي وغروب': {
+    ar: 'رحلات بيتش باجي وغروب',
+    en: 'Quad Bike & Sunset Safari',
+    de: 'Quad- & Sonnenuntergangs-Safari',
+    ru: 'Квадроциклы и закат в пустыне'
+  },
+  'سفاري سيارات الدفع الرباعي 4×4': {
+    ar: 'سفاري سيارات الدفع الرباعي 4×4',
+    en: '4×4 Jeep Safari',
+    de: '4×4-Jeep-Safari',
+    ru: 'Джип-сафари 4×4'
+  },
+  'المخيمات البدويه والعشاء ورصد النجوم': {
+    ar: 'المخيمات البدوية والعشاء ورصد النجوم',
+    en: 'Bedouin Camp, Dinner & Stargazing',
+    de: 'Beduinencamp, Abendessen & Sterne',
+    ru: 'Бедуинский лагерь, ужин и звёзды'
+  },
+  'الجولات الترفيهيه والنيليه والمائيه': {
+    ar: 'الجولات الترفيهية والنيلية والمائية',
+    en: 'Leisure, Nile & Water Tours',
+    de: 'Freizeit-, Nil- & Wassertouren',
+    ru: 'Развлекательные и водные туры'
+  },
+  'الغواصات والمراكب الزجاجيه': {
+    ar: 'الغواصات والمراكب الزجاجية',
+    en: 'Submarines & Glass Boats',
+    de: 'U-Boote & Glasbodenboote',
+    ru: 'Подводные лодки и стеклянные катера'
+  },
+  'الالعاب المائيه والباراشوت البحري': {
+    ar: 'الألعاب المائية والباراشوت البحري',
+    en: 'Water Sports & Parasailing',
+    de: 'Wassersport & Parasailing',
+    ru: 'Водные виды спорта и парасейлинг'
+  },
+  'الفروسيه الشاطئيه ورحلات الفلوكه': {
+    ar: 'الفروسية الشاطئية ورحلات الفلوكة',
+    en: 'Beach Horseback & Felucca',
+    de: 'Strandausritte & Felukenfahrten',
+    ru: 'Конные прогулки и фелюка'
+  },
+  'فروسيه وركوب خيل': {
+    ar: 'فروسية وركوب خيل',
+    en: 'Horseback Riding Tours',
+    de: 'Reittouren & Pferdeausflüge',
+    ru: 'Конные прогулки'
+  },
+  'الرحلات البحريه المنظمه': {
+    ar: 'الرحلات البحرية المنظمة',
+    en: 'Organized Sea Cruises',
+    de: 'Organisierte Seetouren',
+    ru: 'Организованные морские круизы'
+  },
+  'رحلات الجزر البحريه': {
+    ar: 'رحلات الجزر البحرية',
+    en: 'Island Boat Trips',
+    de: 'Insel-Bootsausflüge',
+    ru: 'Морские туры на острова'
+  },
+  'رحله بيت الدلافين': {
+    ar: 'رحلة بيت الدلافين',
+    en: 'Dolphin House Trip',
+    de: 'Dolphin House Tour',
+    ru: 'Тур в Дом Дельфинов'
+  },
+  'رحلات اليخوت': {
+    ar: 'رحلات اليخوت',
+    en: 'Yacht Cruises',
+    de: 'Jachtfahrten',
+    ru: 'Яхт-туры'
+  },
+  عام: {
+    ar: 'عام',
+    en: 'General',
+    de: 'Allgemein',
+    ru: 'Общее'
+  },
+  مخصصه: {
+    ar: 'مخصصة',
+    en: 'Custom',
+    de: 'Benutzerdefiniert',
+    ru: 'Особое'
+  }
+};
+
+export function getLocalizedCategoryLabel(rawCategory: string, lang: string): string {
+  const clean = (rawCategory || '').trim();
+  if (!clean) return clean;
+  if (lang === 'ar') return clean;
+  const norm = normalizeArabicLookupKey(clean);
+  const match = CATEGORY_LABEL_MAP[norm];
+  if (match) {
+    return pickByLang(match, lang);
+  }
+  return clean;
+}
+

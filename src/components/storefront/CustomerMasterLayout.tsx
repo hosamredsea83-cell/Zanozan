@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -7,24 +7,39 @@ import {
   Heart,
   Layers,
   Menu,
+  Package,
   PanelRightClose,
   PanelRightOpen,
   ShieldCheck,
   Star,
   Ticket,
   User,
-  X
+  X,
+  Globe,
+  Phone,
+  Mail,
+  MapPin
 } from 'lucide-react';
-import type { AppUser } from '../../types/auth';
+import { resolveUserRoleKey, type AppUser } from '../../types/auth';
+import type { SubscriberSiteSettings } from '../../types/theme';
 import {
   getNationalityDisplayLabel,
   isEgyptianNationality
 } from '../../utils/customerEligibility';
-import { STOREFRONT_LANGUAGES } from '../../utils/i18nJson';
+import {
+  ALL_CUSTOMER_LANGUAGE_OPTIONS,
+  getCachedDynamicTranslation,
+  hasArabicChars,
+  IS_TRANSLATION_API_PAUSED,
+  STOREFRONT_LANGUAGES,
+  translateDynamicTexts
+} from '../../utils/i18nJson';
+import { tCustomerUi } from '../../utils/customerUiI18n';
 
 export type CustomerPortalSection =
   | 'catalog'
   | 'collections'
+  | 'packages'
   | 'offers'
   | 'my_bookings'
   | 'favorites'
@@ -40,6 +55,7 @@ interface CustomerMasterLayoutProps {
   onChangeLang: (lang: string) => void;
   catalogCount: number;
   collectionsCount: number;
+  packagesCount?: number;
   offersCount: number;
   myBookingsCount: number;
   favoritesCount: number;
@@ -49,6 +65,7 @@ interface CustomerMasterLayoutProps {
   onSwitchUser?: (user: AppUser) => void;
   onOpenAuthModal?: () => void;
   isAuthenticatedSession?: boolean;
+  siteSettings?: SubscriberSiteSettings;
   children: React.ReactNode;
 }
 
@@ -59,6 +76,7 @@ export const CustomerMasterLayout: React.FC<CustomerMasterLayoutProps> = ({
   onChangeLang,
   catalogCount,
   collectionsCount,
+  packagesCount = 0,
   offersCount,
   myBookingsCount,
   favoritesCount,
@@ -68,13 +86,51 @@ export const CustomerMasterLayout: React.FC<CustomerMasterLayoutProps> = ({
   onSwitchUser,
   onOpenAuthModal,
   isAuthenticatedSession = false,
+  siteSettings,
   children
 }) => {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
+  const [dynamicNatTick, setDynamicNatTick] = useState(0);
 
-  const isEn = lang !== 'ar';
+  const isRtl = lang === 'ar';
+  const isCustomerAccount = resolveUserRoleKey(currentUser) === 'customer';
+  const t = (enText: string, arText: string) => tCustomerUi(lang, enText, arText);
+
+  useEffect(() => {
+    if (IS_TRANSLATION_API_PAUSED) return;
+    const nat = (currentUser.nationality || '').trim();
+    if (!nat || lang === 'ar') return;
+    const base = getNationalityDisplayLabel(nat, lang);
+    if (!hasArabicChars(base) || getCachedDynamicTranslation(nat, lang)) return;
+    let cancelled = false;
+    void translateDynamicTexts([nat], lang).then((res) => {
+      if (!cancelled && Object.keys(res).length > 0) {
+        setDynamicNatTick((v) => v + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser.nationality, lang]);
+
+  const resolvedSidebarNationality = (() => {
+    const nat = (currentUser.nationality || '').trim();
+    if (!nat) return '';
+    const base = getNationalityDisplayLabel(nat, lang);
+    if (lang === 'ar' || !hasArabicChars(base)) return base;
+    void dynamicNatTick;
+    return getCachedDynamicTranslation(nat, lang) || base;
+  })();
+
+  const languageOptions = isCustomerAccount
+    ? ALL_CUSTOMER_LANGUAGE_OPTIONS.map((o) => ({
+        code: o.code,
+        nativeLabel: o.nativeLabel,
+        label: o.labelEn
+      }))
+    : STOREFRONT_LANGUAGES;
 
   const navItems: {
     id: CustomerPortalSection;
@@ -84,53 +140,60 @@ export const CustomerMasterLayout: React.FC<CustomerMasterLayoutProps> = ({
   }[] = [
     {
       id: 'catalog',
-      label: isEn ? 'Explore Activities' : 'استكشاف الأنشطة',
+      label: t('Explore Activities', 'استكشاف الأنشطة'),
       icon: Compass,
       count: catalogCount
     },
     {
       id: 'collections',
-      label: isEn ? 'Packages & Bundles' : 'المجموعات والباقات',
+      label: t('Collections', 'المجموعات'),
       icon: Layers,
       count: collectionsCount
     },
     {
+      id: 'packages',
+      label: t('Discounted Packages', 'الباقات المخفضة'),
+      icon: Package,
+      count: packagesCount
+    },
+    {
       id: 'offers',
-      label: isEn ? 'Seasonal Offers' : 'العروض والخصومات',
+      label: t('Seasonal Offers', 'العروض والخصومات'),
       icon: Gift,
       count: offersCount
     },
     {
       id: 'my_bookings',
-      label: isEn ? 'My Bookings' : 'حجوزاتي وتذاكري',
+      label: t('My Bookings', 'حجوزاتي وتذاكري'),
       icon: Ticket,
       count: myBookingsCount
     },
     {
       id: 'favorites',
-      label: isEn ? 'Saved Favorites' : 'المفضلة المحفوظة',
+      label: t('Saved Favorites', 'المفضلة المحفوظة'),
       icon: Heart,
       count: favoritesCount
     },
     {
       id: 'reviews',
-      label: isEn ? 'Guest Reviews' : 'تقييمات السياح',
+      label: t('Guest Reviews', 'تقييمات السياح'),
       icon: Star,
       count: reviewsCount
     },
     {
       id: 'account',
-      label: isEn ? 'My Account & Help' : 'حسابي والدعم',
+      label: t('My Account & Help', 'حسابي والدعم'),
       icon: User
     }
   ];
 
   const headerLinks: { id: CustomerPortalSection; label: string }[] = [
-    { id: 'catalog', label: isEn ? 'Experiences' : 'الأنشطة' },
-    { id: 'collections', label: isEn ? 'Packages' : 'الباقات' },
-    { id: 'offers', label: isEn ? 'Offers' : 'العروض' },
-    { id: 'my_bookings', label: isEn ? 'My Tickets' : 'تذاكري' },
-    { id: 'reviews', label: isEn ? 'Reviews' : 'التقييمات' }
+    { id: 'catalog', label: t('Experiences', 'الأنشطة') },
+    { id: 'collections', label: t('Collections', 'المجموعات') },
+    { id: 'packages', label: t('Packages', 'الباقات') },
+    { id: 'offers', label: t('Offers', 'العروض') },
+    { id: 'my_bookings', label: t('My Tickets', 'تذاكري') },
+    { id: 'reviews', label: t('Reviews', 'التقييمات') }
   ];
 
   const handleSelect = (section: CustomerPortalSection) => {
@@ -140,7 +203,7 @@ export const CustomerMasterLayout: React.FC<CustomerMasterLayoutProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col" dir={isEn ? 'ltr' : 'rtl'}>
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col" dir={isRtl ? 'rtl' : 'ltr'}>
       {/* Mobile Sidebar Backdrop */}
       {isMobileSidebarOpen && (
         <div
@@ -151,14 +214,14 @@ export const CustomerMasterLayout: React.FC<CustomerMasterLayoutProps> = ({
 
       {/* Customer-Only Sidebar (Dedicated Customer Navigation & Preferences) */}
       <aside
-        className={`fixed top-0 bottom-0 ${isEn ? 'left-0' : 'right-0'} z-50 bg-slate-950 border-${
-          isEn ? 'r' : 'l'
+        className={`fixed top-0 bottom-0 ${isRtl ? 'right-0' : 'left-0'} z-50 bg-slate-950 border-${
+          isRtl ? 'l' : 'r'
         } border-slate-800/80 flex flex-col justify-between transition-all duration-300 ${
           isMobileSidebarOpen
             ? 'translate-x-0'
-            : isEn
-              ? '-translate-x-full lg:translate-x-0'
-              : 'translate-x-full lg:translate-x-0'
+            : isRtl
+              ? 'translate-x-full lg:translate-x-0'
+              : '-translate-x-full lg:translate-x-0'
         } ${isSidebarCollapsed ? 'w-20' : 'w-68'}`}
       >
         {/* Sidebar Top Brand & Collapse */}
@@ -169,23 +232,35 @@ export const CustomerMasterLayout: React.FC<CustomerMasterLayoutProps> = ({
             }`}
           >
             {!isSidebarCollapsed && (
-              <span className="text-base font-bold text-white tracking-tight whitespace-nowrap">
-                ZanoZa Travel
-              </span>
+              <div className="flex items-center gap-2.5 min-w-0">
+                {siteSettings?.logoUrl && (
+                  <img
+                    src={siteSettings.logoUrl}
+                    alt={siteSettings.siteName}
+                    className="w-8 h-8 rounded-lg object-contain bg-white p-0.5 border border-slate-700 shrink-0"
+                  />
+                )}
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-white tracking-tight truncate">
+                    {siteSettings?.siteName || 'SanoSa Travel'}
+                  </div>
+                  {siteSettings?.domain && (
+                    <div className="text-[10px] text-cyan-300 font-mono truncate" dir="ltr">
+                      {siteSettings.domain}
+                    </div>
+                  )}
+                </div>
+              </div>
             )}
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={() => setIsSidebarCollapsed((prev) => !prev)}
                 className="hidden lg:flex p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-900 transition-colors"
                 title={
                   isSidebarCollapsed
-                    ? isEn
-                      ? 'Expand menu'
-                      : 'توسيع القائمة'
-                    : isEn
-                      ? 'Collapse menu'
-                      : 'طي القائمة'
+                    ? t('Expand menu', 'توسيع القائمة')
+                    : t('Collapse menu', 'طي القائمة')
                 }
               >
                 {isSidebarCollapsed ? (
@@ -250,49 +325,39 @@ export const CustomerMasterLayout: React.FC<CustomerMasterLayoutProps> = ({
             <div className="mx-3 mt-2 pt-3 border-t border-slate-800/80 space-y-3 text-xs">
               <div className="bg-slate-900 border border-slate-800 rounded-xl p-2.5 space-y-1.5">
                 <div className="text-[11px] text-slate-400">
-                  {isEn ? 'Auto Pricing by Nationality' : 'التسعير التلقائي حسب الجنسية'}
+                  {t('Auto Pricing by Nationality', 'التسعير التلقائي حسب الجنسية')}
                 </div>
                 <div className="font-bold text-white">
                   {currentUser.nationality
-                    ? getNationalityDisplayLabel(currentUser.nationality, lang)
-                    : isEn
-                      ? 'Pending nationality setup'
-                      : 'بانتظار تحديد الجنسية'}
+                    ? resolvedSidebarNationality
+                    : t('Pending nationality setup', 'بانتظار تحديد الجنسية')}
                 </div>
                 <div className="text-[11px] text-emerald-300 font-medium">
                   {currentUser.nationality
                     ? isEgyptianNationality(currentUser.nationality)
-                      ? isEn
-                        ? 'Egyptian Rate (EGP)'
-                        : 'السعر المصري فقط (ج.م)'
-                      : isEn
-                        ? 'Foreigner Rate (EUR €)'
-                        : 'السعر الأجنبي فقط (€)'
-                    : isEn
-                      ? 'Set nationality to unlock prices'
-                      : 'حدد الجنسية لعرض الأسعار'}
+                      ? t('Egyptian Rate (EGP)', 'السعر المصري فقط (ج.م)')
+                      : t('Foreigner Rate (EUR €)', 'السعر الأجنبي فقط (€)')
+                    : t('Set nationality to unlock prices', 'حدد الجنسية لعرض الأسعار')}
                 </div>
                 <div className="pt-1 border-t border-slate-800 text-[11px] text-cyan-300">
                   {currentUser.customerScope === 'company'
-                    ? `${isEn ? 'Company Client:' : 'عميل شركة:'} ${
+                    ? `${t('Company Client:', 'عميل شركة:')} ${
                         currentUser.registeredCompanyName || currentUser.companyName
                       }`
-                    : isEn
-                      ? 'Platform Client · All Companies'
-                      : 'عميل منصة · جميع الشركات'}
+                    : t('Platform Client · All Companies', 'عميل منصة · جميع الشركات')}
                 </div>
               </div>
 
               <div>
                 <div className="text-[11px] text-slate-400 mb-1.5">
-                  {isEn ? 'Language' : 'لغة العرض (ترجمة تلقائية)'}
+                  {t('Language', 'لغة العرض (ترجمة تلقائية)')}
                 </div>
                 <select
                   value={lang}
                   onChange={(e) => onChangeLang(e.target.value)}
                   className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white font-semibold focus:outline-none focus:border-cyan-500"
                 >
-                  {STOREFRONT_LANGUAGES.map((opt) => (
+                  {languageOptions.map((opt) => (
                     <option key={opt.code} value={opt.code}>
                       {opt.nativeLabel} ({opt.label})
                     </option>
@@ -309,7 +374,7 @@ export const CustomerMasterLayout: React.FC<CustomerMasterLayoutProps> = ({
             type="button"
             onClick={() => handleSelect('account')}
             className={`w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-slate-900 transition-colors ${
-              isSidebarCollapsed ? 'justify-center' : 'text-right'
+              isSidebarCollapsed ? 'justify-center' : isRtl ? 'text-right' : 'text-left'
             }`}
           >
             <div className="w-8 h-8 rounded-full bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 flex items-center justify-center text-xs font-bold shrink-0">
@@ -330,13 +395,13 @@ export const CustomerMasterLayout: React.FC<CustomerMasterLayoutProps> = ({
       {/* Main Column */}
       <div
         className={`${
-          isEn
+          isRtl
             ? isSidebarCollapsed
-              ? 'lg:ml-20'
-              : 'lg:ml-68'
-            : isSidebarCollapsed
               ? 'lg:mr-20'
               : 'lg:mr-68'
+            : isSidebarCollapsed
+              ? 'lg:ml-20'
+              : 'lg:ml-68'
         } min-h-screen flex flex-col transition-all duration-300`}
       >
         {/* Customer-Only Top Header (Strict 3-Zone Top Bar Contract) */}
@@ -348,16 +413,34 @@ export const CustomerMasterLayout: React.FC<CustomerMasterLayoutProps> = ({
                 type="button"
                 onClick={() => setIsMobileSidebarOpen(true)}
                 className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-white lg:hidden"
-                aria-label={isEn ? 'Open customer menu' : 'فتح قائمة العميل'}
+                aria-label={t('Open customer menu', 'فتح قائمة العميل')}
               >
                 <Menu className="w-5 h-5" />
               </button>
               <button
                 type="button"
                 onClick={() => handleSelect('catalog')}
-                className="text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0"
+                className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 cursor-pointer"
               >
-                ZanoZa
+                {siteSettings?.logoUrl && (
+                  <img
+                    src={siteSettings.logoUrl}
+                    alt={siteSettings.siteName}
+                    className="w-8 h-8 rounded-lg object-contain bg-white p-0.5 border border-slate-700 shrink-0"
+                  />
+                )}
+                <span className="max-w-[200px] sm:max-w-[260px] truncate">
+                  {siteSettings?.siteName || 'SanoSa'}
+                </span>
+                {siteSettings?.domain && (
+                  <span
+                    className="hidden xl:inline-flex items-center gap-1 text-[10px] font-mono font-semibold text-cyan-300 bg-cyan-950/50 border border-cyan-500/30 px-2 py-0.5 rounded-md"
+                    dir="ltr"
+                  >
+                    <Globe className="w-2.5 h-2.5" />
+                    {siteSettings.domain}
+                  </span>
+                )}
               </button>
             </div>
 
@@ -399,13 +482,13 @@ export const CustomerMasterLayout: React.FC<CustomerMasterLayoutProps> = ({
                   />
                   <div
                     className={`absolute ${
-                      isEn ? 'right-0' : 'left-0'
+                      isRtl ? 'left-0' : 'right-0'
                     } top-full mt-2 w-72 bg-slate-900 border border-slate-800 rounded-xl shadow-2xl p-2 z-50 text-xs`}
                   >
                     <div className="px-2.5 py-2 border-b border-slate-800 mb-1.5">
                       <div className="font-bold text-white">{currentUser.name}</div>
                       <div className="text-[11px] text-slate-400 mt-0.5">
-                        {isEn ? 'Customer Account' : 'حساب عميل · بوابة الحجز المباشر'}
+                        {t('Customer Account', 'حساب عميل · بوابة الحجز المباشر')}
                       </div>
                     </div>
 
@@ -417,7 +500,7 @@ export const CustomerMasterLayout: React.FC<CustomerMasterLayoutProps> = ({
                       }}
                       className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-slate-200 hover:bg-slate-800 transition-colors"
                     >
-                      <span>{isEn ? 'My Bookings & Tickets' : 'حجوزاتي وتذاكري'}</span>
+                      <span>{t('My Bookings & Tickets', 'حجوزاتي وتذاكري')}</span>
                       <span className="font-mono tabular-nums text-cyan-300">
                         {myBookingsCount}
                       </span>
@@ -431,7 +514,7 @@ export const CustomerMasterLayout: React.FC<CustomerMasterLayoutProps> = ({
                       }}
                       className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-slate-200 hover:bg-slate-800 transition-colors"
                     >
-                      <span>{isEn ? 'Saved Favorites' : 'المفضلة المحفوظة'}</span>
+                      <span>{t('Saved Favorites', 'المفضلة المحفوظة')}</span>
                       <span className="font-mono tabular-nums text-rose-300">
                         {favoritesCount}
                       </span>
@@ -448,12 +531,8 @@ export const CustomerMasterLayout: React.FC<CustomerMasterLayoutProps> = ({
                       >
                         <span>
                           {isAuthenticatedSession
-                            ? isEn
-                              ? 'Manage Verified Session'
-                              : 'إدارة الجلسة الموثقة'
-                            : isEn
-                              ? 'Sign In / Create Account'
-                              : 'تسجيل الدخول / إنشاء حساب'}
+                            ? t('Manage Verified Session', 'إدارة الجلسة الموثقة')
+                            : t('Sign In / Create Account', 'تسجيل الدخول / إنشاء حساب')}
                         </span>
                         <ShieldCheck className="w-3.5 h-3.5" />
                       </button>
@@ -462,7 +541,7 @@ export const CustomerMasterLayout: React.FC<CustomerMasterLayoutProps> = ({
                     {onSwitchUser && allUsers.length > 0 && (
                       <div className="mt-2 pt-2 border-t border-slate-800 space-y-1">
                         <div className="px-2 text-[11px] text-slate-400">
-                          {isEn ? 'Switch Account' : 'التبديل السريع للحسابات'}
+                          {t('Switch Account', 'التبديل السريع للحسابات')}
                         </div>
                         <div className="max-h-40 overflow-y-auto space-y-0.5">
                           {allUsers.map((u) => (
@@ -503,22 +582,61 @@ export const CustomerMasterLayout: React.FC<CustomerMasterLayoutProps> = ({
         {/* Customer-Only Dedicated Footer */}
         <footer className="border-t border-slate-800/80 bg-slate-950 py-8 text-xs text-slate-400">
           <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="space-y-2">
-              <div className="text-sm font-bold text-white">
-                {isEn
-                  ? 'ZanoZa · Direct Tourist Booking Portal'
-                  : 'ZanoZa · بوابة السائح والحجز المباشر'}
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-2.5">
+                {siteSettings?.logoUrl && (
+                  <img
+                    src={siteSettings.logoUrl}
+                    alt={siteSettings.siteName}
+                    className="w-9 h-9 rounded-lg object-contain bg-white p-0.5 border border-slate-700 shrink-0"
+                  />
+                )}
+                <div>
+                  <div className="text-sm font-bold text-white">
+                    {siteSettings?.siteName ||
+                      t('SanoSa · Direct Tourist Booking Portal', 'SanoSa · بوابة السائح والحجز المباشر')}
+                  </div>
+                  {siteSettings?.domain && (
+                    <div className="text-[11px] font-mono text-cyan-300" dir="ltr">
+                      {siteSettings.domain}
+                    </div>
+                  )}
+                </div>
               </div>
               <p className="leading-relaxed text-slate-400">
-                {isEn
-                  ? 'Transparent sea cruises, desert safaris, and diving bookings with verified e-tickets and 7-day support.'
-                  : 'منصة حجز الرحلات البحرية والسفاري والغوص بأسعار شفافة وتذاكر إلكترونية معتمدة مع دعم مباشر طوال أيام الأسبوع.'}
+                {siteSettings?.siteTagline ||
+                  t(
+                    'Transparent sea cruises, desert safaris, and diving bookings with verified e-tickets and 7-day support.',
+                    'منصة حجز الرحلات البحرية والسفاري والغوص بأسعار شفافة وتذاكر إلكترونية معتمدة مع دعم مباشر طوال أيام الأسبوع.'
+                  )}
               </p>
+              {(siteSettings?.contactPhone || siteSettings?.contactEmail || siteSettings?.city) && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300 pt-1">
+                  {siteSettings.contactPhone && (
+                    <span className="inline-flex items-center gap-1 font-mono" dir="ltr">
+                      <Phone className="w-3 h-3 text-cyan-400" />
+                      {siteSettings.contactPhone}
+                    </span>
+                  )}
+                  {siteSettings.contactEmail && (
+                    <span className="inline-flex items-center gap-1 font-mono" dir="ltr">
+                      <Mail className="w-3 h-3 text-cyan-400" />
+                      {siteSettings.contactEmail}
+                    </span>
+                  )}
+                  {siteSettings.city && (
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin className="w-3 h-3 text-cyan-400" />
+                      {siteSettings.address || siteSettings.city}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="space-y-2">
               <div className="font-bold text-slate-200">
-                {isEn ? 'Quick Customer Links' : 'روابط العميل السريعة'}
+                {t('Quick Customer Links', 'روابط العميل السريعة')}
               </div>
               <div className="flex flex-wrap gap-x-4 gap-y-1.5">
                 <button
@@ -526,55 +644,69 @@ export const CustomerMasterLayout: React.FC<CustomerMasterLayoutProps> = ({
                   onClick={() => handleSelect('catalog')}
                   className="hover:text-cyan-300 transition-colors"
                 >
-                  {isEn ? 'Explore Activities' : 'تصفح الأنشطة'}
+                  {t('Explore Activities', 'تصفح الأنشطة')}
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSelect('collections')}
                   className="hover:text-cyan-300 transition-colors"
                 >
-                  {isEn ? 'Packages & Bundles' : 'المجموعات والباقات'}
+                  {t('Collections', 'المجموعات')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelect('packages')}
+                  className="hover:text-cyan-300 transition-colors"
+                >
+                  {t('Packages', 'الباقات')}
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSelect('offers')}
                   className="hover:text-cyan-300 transition-colors"
                 >
-                  {isEn ? 'Seasonal Offers' : 'العروض والخصومات'}
+                  {t('Seasonal Offers', 'العروض والخصومات')}
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSelect('my_bookings')}
                   className="hover:text-cyan-300 transition-colors"
                 >
-                  {isEn ? 'Track My Booking' : 'تتبع حجزي'}
+                  {t('Track My Booking', 'تتبع حجزي')}
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSelect('reviews')}
                   className="hover:text-cyan-300 transition-colors"
                 >
-                  {isEn ? 'Guest Reviews' : 'تقييمات السياح'}
+                  {t('Guest Reviews', 'تقييمات السياح')}
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSelect('account')}
                   className="hover:text-cyan-300 transition-colors"
                 >
-                  {isEn ? 'Cancellation Policy & Help' : 'سياسة الإلغاء والمساعدة'}
+                  {t('Site Policy & Help', 'سياسة الموقع والإلغاء')}
                 </button>
               </div>
             </div>
 
             <div className="space-y-2">
               <div className="font-bold text-slate-200">
-                {isEn ? 'Booking Protection & Privacy' : 'ضمان الحجز والخصوصية'}
+                {t('Site Policy & Booking Protection', 'سياسة الموقع وضمان الحجز')}
               </div>
               <p className="text-slate-400 leading-relaxed">
-                {isEn
-                  ? 'Your tickets and bookings are protected and accessible only via your verified phone + booking code or personal account.'
-                  : 'بيانات حجوزاتك وتذاكرك محمية ولا تُعرض إلا برقم الهاتف وكود الحجز أو من خلال حسابك الشخصي.'}
+                {siteSettings?.sitePolicy ||
+                  t(
+                    'Your tickets and bookings are protected and accessible only via your verified phone + booking code or personal account.',
+                    'بيانات حجوزاتك وتذاكرك محمية ولا تُعرض إلا برقم الهاتف وكود الحجز أو من خلال حسابك الشخصي.'
+                  )}
               </p>
+              {siteSettings?.privacyPolicySummary && (
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  {siteSettings.privacyPolicySummary}
+                </p>
+              )}
             </div>
           </div>
         </footer>

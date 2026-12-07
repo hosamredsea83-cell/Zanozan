@@ -5,13 +5,12 @@ import {
   deleteActivityFromDb,
   loadAllActivitiesFromDb,
   loadCompanyActivitiesFromDb,
-  patchActivityTranslationsInDb,
   saveActivityToDb
 } from '../db/localActivitiesDb';
 import { saveWaypointsToBankDb } from '../db/localWaypointsDb';
 import type { LogAuditEventInput } from './useAuditLogStore';
 import { buildCreateAuditTrail, buildUpdateAuditTrail } from './useAuditLogStore';
-import { buildMergedJsonTranslationsOnSave } from '../utils/i18nJson';
+import type { TranslationEntityType } from '../types/translations';
 
 export function buildBlankActivityForUser(currentUser: AppUser): Activity {
   const todayIso = new Date().toISOString().split('T')[0];
@@ -19,13 +18,13 @@ export function buildBlankActivityForUser(currentUser: AppUser): Activity {
   return {
     id: `act-${Date.now()}`,
     name: '',
+    summary: '',
     highlights: [],
-    translations: {
-      en: {
-        name: '',
-        description: ''
-      }
-    },
+    importantInfo: [],
+    whatToBring: [],
+    notAllowed: [],
+    knowBeforeYouGo: [],
+    notSuitableFor: [],
     description: '',
     categoryPath: [],
     primaryCategory: 'general',
@@ -124,9 +123,21 @@ export function buildBlankActivityForUser(currentUser: AppUser): Activity {
   };
 }
 
+export interface EntityTranslationHooks {
+  onSyncEntityTranslations?: (
+    entity: Activity,
+    entityType: TranslationEntityType
+  ) => Promise<void>;
+  onRemoveEntityTranslations?: (
+    entityType: TranslationEntityType,
+    activityId: string
+  ) => Promise<void>;
+}
+
 export function useActivitiesStore(
   currentUser: AppUser,
-  onAuditLog?: (input: LogAuditEventInput) => void
+  onAuditLog?: (input: LogAuditEventInput) => void,
+  translationHooks?: EntityTranslationHooks
 ) {
   const [activities, setActivities] = useState<Activity[]>([]);
   const [hasLoadedActivitiesFromDb, setHasLoadedActivitiesFromDb] = useState(false);
@@ -184,13 +195,8 @@ export function useActivitiesStore(
       tier: updatedActivity.owner?.tier || currentUser.tier
     };
 
-    const mergedTranslations = await buildMergedJsonTranslationsOnSave(updatedActivity, {
-      previousEntity: existing
-    });
-
     const persisted = await saveActivityToDb({
       ...updatedActivity,
-      translations: mergedTranslations as Activity['translations'],
       owner: normalizedOwner,
       ...audit
     });
@@ -217,6 +223,8 @@ export function useActivitiesStore(
       return [persisted, ...prev];
     });
 
+    await translationHooks?.onSyncEntityTranslations?.(persisted, 'activity');
+
     onAuditLog?.({
       actor: currentUser,
       action: isNew ? 'create' : 'update',
@@ -235,6 +243,7 @@ export function useActivitiesStore(
   const deleteActivity = (activityId: string) => {
     const target = activities.find((a) => a.id === activityId);
     void deleteActivityFromDb(activityId);
+    void translationHooks?.onRemoveEntityTranslations?.('activity', activityId);
     setActivities((prev) => prev.filter((a) => a.id !== activityId));
     onAuditLog?.({
       actor: currentUser,
@@ -411,22 +420,11 @@ export function useActivitiesStore(
     );
   };
 
-  const persistActivityTranslations = async (
-    activityId: string,
-    translations: Activity['translations']
-  ) => {
-    setActivities((prev) =>
-      prev.map((a) => (a.id === activityId ? { ...a, translations } : a))
-    );
-    await patchActivityTranslationsInDb(activityId, translations);
-  };
-
   return {
     activities,
     setActivities,
     hasLoadedActivitiesFromDb,
     saveActivity,
-    persistActivityTranslations,
     deleteActivity,
     toggleActivityStatus,
     applyOfferToActivity,

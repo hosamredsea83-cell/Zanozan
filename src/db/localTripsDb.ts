@@ -4,8 +4,17 @@ import {
   TRIPS_STORE_NAME as STORE_NAME,
   openUnifiedLocalDb as openTripsDb
 } from './unifiedLocalDb';
+import { deleteTranslationsForEntityFromDb } from './localTranslationsDb';
 
 const LS_FALLBACK_KEY = 'zanoza_local_trips_v1';
+
+function stripEmbeddedTripTranslations(trip: TripRecord): TripRecord {
+  if (!('translations' in trip) || trip.translations === undefined) {
+    return trip;
+  }
+  const { translations: _stripped, ...clean } = trip;
+  return clean;
+}
 
 async function readTripsFromLocalDb(): Promise<TripRecord[]> {
   try {
@@ -227,13 +236,13 @@ export async function loadCompanyTripsFromDb(user: AppUser): Promise<TripRecord[
 export async function saveTripToDb(trip: TripRecord): Promise<TripRecord> {
   const persistedMedia = await persistTripMediaItems(trip.media);
   const nowDate = new Date().toISOString().split('T')[0];
-  const record: TripRecord = {
+  const record: TripRecord = stripEmbeddedTripTranslations({
     ...trip,
     entityKind: 'trip',
     media: persistedMedia,
     createdAt: trip.createdAt || nowDate,
     updatedAt: nowDate
-  };
+  });
 
   await putTripInLocalDb(record);
 
@@ -246,8 +255,9 @@ export async function saveTripToDb(trip: TripRecord): Promise<TripRecord> {
     if (res.ok) {
       const data = (await res.json()) as { trip?: TripRecord };
       if (data.trip) {
-        await putTripInLocalDb(data.trip);
-        return data.trip;
+        const cleanServer = stripEmbeddedTripTranslations(data.trip);
+        await putTripInLocalDb(cleanServer);
+        return cleanServer;
       }
     }
   } catch {
@@ -257,33 +267,9 @@ export async function saveTripToDb(trip: TripRecord): Promise<TripRecord> {
   return record;
 }
 
-export async function patchTripTranslationsInDb(
-  tripId: string,
-  translations: TripRecord['translations']
-): Promise<void> {
-  try {
-    const existing = await readTripsFromLocalDb();
-    const target = existing.find((t) => t.id === tripId);
-    if (target) {
-      await putTripInLocalDb({ ...target, translations });
-    }
-  } catch {
-    // ignore local DB read error
-  }
-
-  try {
-    await fetch(`/api/trips/${encodeURIComponent(tripId)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ translations })
-    });
-  } catch {
-    // Local IndexedDB already updated
-  }
-}
-
 export async function deleteTripFromDb(tripId: string): Promise<void> {
   await deleteTripFromLocalDb(tripId);
+  void deleteTranslationsForEntityFromDb('trip', tripId);
   try {
     await fetch(`/api/trips/${encodeURIComponent(tripId)}`, {
       method: 'DELETE'

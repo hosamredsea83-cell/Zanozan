@@ -161,7 +161,7 @@ export const ActivityCardMediaGallery: React.FC<ActivityCardMediaGalleryProps> =
   return (
     <div className="bg-slate-950 border-b border-slate-800">
       {/* Main Media Frame */}
-      <div className={`relative ${aspectClass} w-full bg-slate-950 overflow-hidden group`}>
+      <div className={`relative ${aspectClass} w-full bg-slate-950 overflow-hidden group zanoza-media-overlay`}>
         {activeMedia ? (
           activeMedia.type === 'image' ? (
             <img
@@ -531,15 +531,15 @@ export const ActivityCardAllProperties: React.FC<ActivityCardAllPropertiesProps>
         </p>
 
         {highlightsList.length > 0 && (
-          <div className="bg-amber-950/20 border border-amber-500/25 rounded-lg p-3 space-y-2">
-            <div className="flex items-center gap-1.5 text-amber-300 font-bold text-xs">
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+          <div className="bg-slate-900/70 border border-slate-800 rounded-lg p-3 space-y-2">
+            <div className="flex items-center gap-1.5 text-cyan-300 font-bold text-xs">
+              <Sparkles className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
               <span>أبرز النقاط</span>
             </div>
             <ul className="space-y-1.5 text-[11px] text-slate-200">
               {highlightsList.map((item, idx) => (
                 <li key={`card-hl-${idx}`} className="flex items-start gap-2">
-                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  <Check className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
                   <span>{item}</span>
                 </li>
               ))}
@@ -959,21 +959,21 @@ export const ActivityCardAllProperties: React.FC<ActivityCardAllPropertiesProps>
       {/* 5. المشمولات وغير المشمولات والإضافات المدفوعة */}
       <div className="bg-slate-950/60 border border-slate-800/80 rounded-xl p-3 space-y-3">
         <span className="font-bold text-white text-xs flex items-center gap-1.5">
-          <Check className="w-3.5 h-3.5 text-emerald-400" />
+          <Check className="w-3.5 h-3.5 text-cyan-400" />
           <span>يشمل السعر وغير المشمول</span>
         </span>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
           {/* يشمل السعر (قائمة بعلامة صح) */}
-          <div className="bg-emerald-950/15 border border-emerald-900/35 rounded-lg p-2.5 space-y-2">
-            <span className="text-emerald-300 font-bold flex items-center gap-1.5 text-xs">
-              <Check className="w-3.5 h-3.5 text-emerald-400" /> يشمل السعر:
+          <div className="bg-slate-900/70 border border-slate-800 rounded-lg p-2.5 space-y-2">
+            <span className="text-cyan-300 font-bold flex items-center gap-1.5 text-xs">
+              <Check className="w-3.5 h-3.5 text-cyan-400" /> يشمل السعر:
             </span>
             {includedItems.length > 0 ? (
               <ul className="space-y-1.5 text-slate-200">
                 {includedItems.map((incItem, idx) => (
                   <li key={`inc-${idx}`} className="flex items-start gap-2">
-                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                    <Check className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
                     <span>{incItem}</span>
                   </li>
                 ))}
@@ -981,7 +981,7 @@ export const ActivityCardAllProperties: React.FC<ActivityCardAllPropertiesProps>
             ) : (
               <ul className="space-y-1.5 text-slate-300">
                 <li className="flex items-start gap-2">
-                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  <Check className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
                   <span>البرنامج الكامل والمعدات الأساسية للنشاط</span>
                 </li>
               </ul>
@@ -989,15 +989,15 @@ export const ActivityCardAllProperties: React.FC<ActivityCardAllPropertiesProps>
           </div>
 
           {/* غير مشمول في السعر (قائمة بعلامة X) */}
-          <div className="bg-rose-950/20 border border-rose-900/30 rounded-lg p-2.5 space-y-2">
-            <span className="text-rose-300 font-bold flex items-center gap-1.5 text-xs">
-              <X className="w-3.5 h-3.5 text-rose-400" /> غير مشمول في السعر:
+          <div className="bg-slate-900/70 border border-slate-800 rounded-lg p-2.5 space-y-2">
+            <span className="text-cyan-300 font-bold flex items-center gap-1.5 text-xs">
+              <X className="w-3.5 h-3.5 text-cyan-400" /> غير مشمول في السعر:
             </span>
             {excludedItems.length > 0 ? (
               <ul className="space-y-1.5 text-slate-200">
                 {excludedItems.map((excItem, idx) => (
                   <li key={`exc-${idx}`} className="flex items-start gap-2">
-                    <X className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                    <X className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
                     <span>{excItem}</span>
                   </li>
                 ))}
@@ -1005,7 +1005,7 @@ export const ActivityCardAllProperties: React.FC<ActivityCardAllPropertiesProps>
             ) : (
               <ul className="space-y-1.5 text-slate-400">
                 <li className="flex items-start gap-2">
-                  <X className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                  <X className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
                   <span>{terms.notIncludedFallbackText}</span>
                 </li>
               </ul>

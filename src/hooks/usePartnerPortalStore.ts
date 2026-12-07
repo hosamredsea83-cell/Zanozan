@@ -125,17 +125,18 @@ export function usePartnerPortalStore(
       input: Omit<
         PartnerDocumentItem,
         'id' | 'ownerUserId' | 'createdAt' | 'updatedAt' | 'status'
-      > & { status?: PartnerDocumentStatus }
+      > & { status?: PartnerDocumentStatus; ownerUserId?: string }
     ) => {
       const today = new Date().toISOString().split('T')[0];
       const computedStatus = resolveDocumentExpiryStatus(
         input.expiryDate,
         input.status || 'valid'
       );
+      const { ownerUserId: explicitOwnerId, ...rest } = input;
       const item: PartnerDocumentItem = {
-        ...input,
+        ...rest,
         id: `doc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-        ownerUserId: currentUser.id,
+        ownerUserId: explicitOwnerId || currentUser.id,
         status: computedStatus,
         createdAt: today,
         updatedAt: today
@@ -152,6 +153,24 @@ export function usePartnerPortalStore(
       return item;
     },
     [currentUser, onAuditLog]
+  );
+
+  const updatePartnerDocumentsStatusForUser = useCallback(
+    (ownerUserId: string, nextStatus: PartnerDocumentStatus) => {
+      const today = new Date().toISOString().split('T')[0];
+      setDocuments((prev) =>
+        prev.map((d) =>
+          d.ownerUserId === ownerUserId
+            ? {
+                ...d,
+                status: resolveDocumentExpiryStatus(d.expiryDate, nextStatus),
+                updatedAt: today
+              }
+            : d
+        )
+      );
+    },
+    []
   );
 
   const updatePartnerDocument = useCallback(
@@ -236,6 +255,7 @@ export function usePartnerPortalStore(
     partnerRequestDecisions: requestDecisions,
     addPartnerDocument,
     updatePartnerDocument,
+    updatePartnerDocumentsStatusForUser,
     deletePartnerDocument,
     updateRequestDecision
   };

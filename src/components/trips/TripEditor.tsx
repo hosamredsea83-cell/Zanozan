@@ -69,6 +69,7 @@ interface TripEditorProps {
   }) => InclusionCatalogItem;
   onNavigateToCustomSpecs?: () => void;
   onNavigateToAddonsLibrary?: () => void;
+  onNavigateToAddSubscriberUser?: () => void;
   categoryTree?: CategoryNode[];
   onAddCategoryToTree?: (path: string[], newName: string) => void;
   isNewTrip?: boolean;
@@ -142,6 +143,7 @@ export const TripEditor: React.FC<TripEditorProps> = ({
   onCreateInclusionItem,
   onNavigateToCustomSpecs,
   onNavigateToAddonsLibrary,
+  onNavigateToAddSubscriberUser,
   categoryTree,
   onAddCategoryToTree,
   isNewTrip,
@@ -195,6 +197,7 @@ export const TripEditor: React.FC<TripEditorProps> = ({
       onCreateInclusionItem={onCreateInclusionItem}
       onNavigateToCustomSpecs={onNavigateToCustomSpecs}
       onNavigateToAddonsLibrary={onNavigateToAddonsLibrary}
+      onNavigateToAddSubscriberUser={onNavigateToAddSubscriberUser}
       categoryTree={categoryTree}
       onAddCategoryToTree={onAddCategoryToTree}
       isNewActivity={isNewTrip}

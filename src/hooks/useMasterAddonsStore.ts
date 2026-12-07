@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { MasterAddonItem } from '../types/addon';
 import type { AppUser } from '../types/auth';
 import { ensureOneTimeV6CleanReset } from '../db/unifiedLocalDb';
+import { loadMasterAddonsFromDb, saveMasterAddonsToDb } from '../db/localPlatformExtrasDb';
+import { fetchDomainStore, saveDomainStore } from '../services/serverStoreSync';
 import {
   buildCreateAuditTrail,
   buildUpdateAuditTrail,
@@ -290,12 +292,43 @@ export function useMasterAddonsStore(
   const [masterAddons, setMasterAddons] = useState<MasterAddonItem[]>(() =>
     readStoredMasterAddons()
   );
+  const hasHydratedRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    const defaults = buildInitialMasterAddons();
+    Promise.all([
+      loadMasterAddonsFromDb(defaults),
+      fetchDomainStore<MasterAddonItem[]>('master_addons').catch(() => null)
+    ])
+      .then(([localData, srvData]) => {
+        if (!active) return;
+        if (Array.isArray(srvData) && srvData.length > 0) {
+          setMasterAddons(srvData);
+          void saveMasterAddonsToDb(srvData);
+        } else if (Array.isArray(localData) && localData.length > 0) {
+          setMasterAddons(localData);
+          void saveDomainStore('master_addons', localData);
+        }
+        hasHydratedRef.current = true;
+      })
+      .catch(() => {
+        if (active) hasHydratedRef.current = true;
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     try {
       window.localStorage.setItem(MASTER_ADDONS_STORAGE_KEY, JSON.stringify(masterAddons));
     } catch {
       // ignore storage errors
+    }
+    if (hasHydratedRef.current) {
+      void saveMasterAddonsToDb(masterAddons);
+      void saveDomainStore('master_addons', masterAddons);
     }
   }, [masterAddons]);
 

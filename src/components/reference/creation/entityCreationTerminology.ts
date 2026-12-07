@@ -184,7 +184,7 @@ export const ACTIVITY_TERMINOLOGY: EntityTerminologyConfig = {
 
   emptyPreviewReturnLabel: 'العودة لسجل الأنشطة',
   emptyBadgeLabel: 'بند إضافة نشاط سياحي',
-  emptyHeroTitle: 'ابدأ بإضافة أول نشاط سياحي لك على منصة ZanoZa',
+  emptyHeroTitle: 'ابدأ بإضافة أول نشاط سياحي لك على منصة SanoSa',
   emptyHeroDescription:
     'صفحتك فارغة حالياً ولم تقم بإضافة أي أنشطة بعد. أنشئ نشاطك السياحي الآن وحدد مواعيد الانطلاق والأسعار والصور ليظهر فوراً للسياح ووكلاء السفر.',
   emptyPrimaryCta: 'زر إضافة نشاط جديد الآن',
@@ -215,7 +215,7 @@ export const ACTIVITY_TERMINOLOGY: EntityTerminologyConfig = {
   hubFooterSubtext: 'أضف رحلات بحرية أو سفاري أو غوص جديدة لجذب المزيد من العملاء.',
   hubFooterCta: '+ إضافة نشاط سياحي جديد',
 
-  editorSystemLabel: 'نظام إدارة الأنشطة المعتمد منصة ZanoZa',
+  editorSystemLabel: 'نظام إدارة الأنشطة المعتمد منصة SanoSa',
   editorIdLabel: 'معرف النشاط',
   editorDefaultNewTitle: 'نشاط سياحي جديد',
   validationMediaError: 'إضافة صورة واحدة على الأقل للنشاط',
@@ -337,7 +337,7 @@ export const TRIP_TERMINOLOGY: EntityTerminologyConfig = {
 
   emptyPreviewReturnLabel: 'العودة لسجل الرحلات',
   emptyBadgeLabel: 'بند إنشاء رحلة سياحية',
-  emptyHeroTitle: 'ابدأ بإنشاء أول رحلة سياحية لك على منصة ZanoZa',
+  emptyHeroTitle: 'ابدأ بإنشاء أول رحلة سياحية لك على منصة SanoSa',
   emptyHeroDescription:
     'صفحتك فارغة حالياً ولم تقم بإنشاء أي رحلات بعد. أنشئ رحلتك السياحية الآن وحدد مواعيد الانطلاق والأسعار والصور لتظهر فوراً للسياح ووكلاء السفر.',
   emptyPrimaryCta: 'إنشاء رحلة جديدة الآن',
@@ -368,7 +368,7 @@ export const TRIP_TERMINOLOGY: EntityTerminologyConfig = {
   hubFooterSubtext: 'أضف رحلات بحرية أو سفاري أو غوص جديدة لجذب المزيد من العملاء.',
   hubFooterCta: '+ إنشاء رحلة سياحية جديدة',
 
-  editorSystemLabel: 'نظام إدارة الرحلات المعتمد منصة ZanoZa',
+  editorSystemLabel: 'نظام إدارة الرحلات المعتمد منصة SanoSa',
   editorIdLabel: 'معرف الرحلة',
   editorDefaultNewTitle: 'رحلة سياحية جديدة',
   validationMediaError: 'إضافة صورة واحدة على الأقل للرحلة',

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Activity, CentralCategoryType } from '../../types/activity';
+import type { ActivityTranslationRecord } from '../../types/translations';
 import { EquipmentItem, EquipmentTypeDefinition } from '../../types/equipment';
 import { LOGISTICS_CATEGORY_LABELS, LogisticsVehicle } from '../../types/logistics';
 import { AppUser } from '../../types/auth';
@@ -48,6 +49,7 @@ type FavoriteItemKind = 'activity' | 'resource' | 'equipment' | 'logistics';
 interface FavoritesHubProps {
   currentUser?: AppUser;
   activities: Activity[];
+  translationRecords?: ActivityTranslationRecord[];
   favoriteActivityIds: string[];
   onToggleFavoriteActivity: (activityId: string) => void;
   onPreviewActivity?: (activity: Activity) => void;
@@ -203,6 +205,7 @@ const getFolderColorStyle = (color: FavoriteFolderColor) =>
 export const FavoritesHub: React.FC<FavoritesHubProps> = ({
   currentUser,
   activities,
+  translationRecords = [],
   favoriteActivityIds,
   onToggleFavoriteActivity,
   onPreviewActivity,
@@ -282,9 +285,13 @@ export const FavoritesHub: React.FC<FavoritesHubProps> = ({
   // Compute unified activity representation when filtering/displaying
   const activityLanguages = (act: Activity): string[] => {
     const langs = ['العربية'];
-    if (act.translations?.en?.name) langs.push('الإنجليزية');
-    if (act.translations?.de?.name) langs.push('الألمانية');
-    if (act.translations?.ru?.name) langs.push('الروسية');
+    const rows = translationRecords.filter((r) => r.activityId === act.id);
+    const hasEn = rows.some((r) => r.languageCode === 'en') || Boolean(act.translations?.en?.name);
+    const hasDe = rows.some((r) => r.languageCode === 'de') || Boolean(act.translations?.de?.name);
+    const hasRu = rows.some((r) => r.languageCode === 'ru') || Boolean(act.translations?.ru?.name);
+    if (hasEn) langs.push('الإنجليزية');
+    if (hasDe) langs.push('الألمانية');
+    if (hasRu) langs.push('الروسية');
     return langs;
   };
 

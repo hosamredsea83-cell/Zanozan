@@ -6,6 +6,7 @@ import type {
   PricingPropertyItem
 } from '../../types/activity';
 import type { TripRecord, TripStatus } from '../../types/trip';
+import type { TourPackage } from '../../types/package';
 import type { AppUser } from '../../types/auth';
 import type {
   EquipmentItem,
@@ -124,6 +125,9 @@ interface TripsSectionProps {
     computedItems: Array<{ item: OperationalCostLineItem; impactEGP: number }>;
   }) => Promise<number>;
   onOpenOperationalCosts?: (entityType: CostEntityType, entityId: string) => void;
+  packages?: TourPackage[];
+  onSavePackage?: (pkg: TourPackage) => void;
+  onDeletePackage?: (packageId: string) => void;
 }
 
 export const TripsSection: React.FC<TripsSectionProps> = ({
@@ -177,7 +181,10 @@ export const TripsSection: React.FC<TripsSectionProps> = ({
   platformPricingSettings,
   onSaveCostProfile,
   onSyncCostItemsToLedger,
-  onOpenOperationalCosts
+  onOpenOperationalCosts,
+  packages = [],
+  onSavePackage,
+  onDeletePackage
 }) => {
   return (
     <>
@@ -215,6 +222,7 @@ export const TripsSection: React.FC<TripsSectionProps> = ({
             onCreateInclusionItem={onCreateInclusionItem}
             onNavigateToCustomSpecs={() => onNavigate('unified_reference')}
             onNavigateToAddonsLibrary={() => onNavigate('unified_reference')}
+            onNavigateToAddSubscriberUser={() => onNavigate('user_add')}
             categoryTree={categoryTree}
             onAddCategoryToTree={onAddCategoryToTree}
             registeredSuppliers={registeredSuppliers}
@@ -265,8 +273,11 @@ export const TripsSection: React.FC<TripsSectionProps> = ({
       {currentNavKey === 'trips_combo' && (
         <ComboTripsManager
           activities={activities}
+          trips={trips}
+          packages={packages}
+          onSavePackage={onSavePackage}
+          onDeletePackage={onDeletePackage}
           currentUser={currentUser}
-          onAuditLog={onAuditLog}
         />
       )}
 

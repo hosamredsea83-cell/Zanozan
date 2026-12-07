@@ -24,7 +24,7 @@ export interface PromoCodeDefinition {
 
 export const PROMO_CODE_CATALOG: PromoCodeDefinition[] = [
   {
-    code: 'ZANOZA10',
+    code: 'SANOSA10',
     titleAr: 'كود ترحيبي - خصم 10%',
     titleEn: 'Welcome Code - 10% Off',
     discountType: 'percentage',
@@ -129,7 +129,8 @@ export function validatePromoCodeForBooking(params: {
   const clean = (params.code || '').trim().toUpperCase();
   if (!clean) return { valid: false };
 
-  const found = PROMO_CODE_CATALOG.find((p) => p.code.toUpperCase() === clean);
+  const normalizedCode = clean === 'ZANOZA10' ? 'SANOSA10' : clean;
+  const found = PROMO_CODE_CATALOG.find((p) => p.code.toUpperCase() === normalizedCode);
   if (!found) {
     return {
       valid: false,
@@ -175,15 +176,45 @@ export function validatePromoCodeForBooking(params: {
   return { valid: true, promo: found };
 }
 
+export function resolvePrivateMaxPax(
+  item: Pick<Activity, 'pricing' | 'maxPax' | 'dynamicPricing'>,
+  audience: 'egyptian' | 'foreigner',
+  fallbackCap = 10
+): number {
+  const tier: PriceTier | undefined =
+    audience === 'egyptian' ? item.pricing?.egyptianB2C : item.pricing?.foreignerB2C;
+  const privateRule = item.dynamicPricing?.activeRules?.find(
+    (r) => r.is_active && r.rule_type === 'private_charter'
+  );
+  const fromTier = Number(tier?.privateMaxPax || 0);
+  const fromRule = Number(privateRule?.config?.maxPax || 0);
+  const fromItem = Number(item.maxPax || 0);
+  return Math.max(1, fromTier || fromRule || fromItem || fallbackCap || 10);
+}
+
 export function supportsPrivateGroupOption(
-  item: Pick<Activity, 'pricing' | 'tripNature' | 'categoryPath'>,
+  item: Pick<Activity, 'pricing' | 'tripNature' | 'categoryPath' | 'dynamicPricing'>,
   audience: 'egyptian' | 'foreigner'
 ): boolean {
   const tier: PriceTier | undefined =
     audience === 'egyptian' ? item.pricing?.egyptianB2C : item.pricing?.foreignerB2C;
-  if (!tier) return false;
-  const totalPriv = audience === 'egyptian' ? Number(tier.privateTotalEGP || 0) : Number(tier.privateTotalEUR || 0);
-  return totalPriv > 0;
+  const privateRule = item.dynamicPricing?.activeRules?.find(
+    (r) => r.is_active && r.rule_type === 'private_charter'
+  );
+  const totalPriv =
+    audience === 'egyptian'
+      ? Number(tier?.privateTotalEGP || privateRule?.config?.totalPriceLocal || 0)
+      : Number(tier?.privateTotalEUR || privateRule?.config?.totalPriceForeign || 0);
+  if (totalPriv > 0) return true;
+  const pricingType = tier?.privatePricingType || privateRule?.config?.pricingType;
+  if (pricingType === 'per_person_min') {
+    const perPersonPriv =
+      audience === 'egyptian'
+        ? Number(tier?.privatePerPersonEGP || privateRule?.config?.perPersonPriceLocal || 0)
+        : Number(tier?.privatePerPersonEUR || privateRule?.config?.perPersonPriceForeign || 0);
+    return perPersonPriv > 0;
+  }
+  return false;
 }
 
 export function supportsPerPersonOption(
@@ -198,7 +229,7 @@ export function supportsPerPersonOption(
 }
 
 export function resolveDefaultBookingMode(
-  item: Pick<Activity, 'pricing' | 'tripNature' | 'categoryPath'>,
+  item: Pick<Activity, 'pricing' | 'tripNature' | 'categoryPath' | 'dynamicPricing'>,
   audience: 'egyptian' | 'foreigner'
 ): 'per_person' | 'private_group' {
   const hasPerPerson = supportsPerPersonOption(item, audience);
@@ -335,7 +366,10 @@ export interface AuthoritativePricingBreakdown {
 }
 
 export function computeAuthoritativeBookingBreakdown(params: {
-  item: Pick<Activity, 'pricing' | 'seasonalDiscounts' | 'tripNature' | 'categoryPath' | 'inclusions'>;
+  item: Pick<
+    Activity,
+    'pricing' | 'seasonalDiscounts' | 'tripNature' | 'categoryPath' | 'inclusions' | 'dynamicPricing'
+  >;
   audience: 'egyptian' | 'foreigner';
   tripDate: string;
   adultsCount: number;
@@ -357,10 +391,29 @@ export function computeAuthoritativeBookingBreakdown(params: {
         ? 'per_person'
         : resolveDefaultBookingMode(params.item, params.audience);
 
+  const privateRule = params.item.dynamicPricing?.activeRules?.find(
+    (r) => r.is_active && r.rule_type === 'private_charter'
+  );
   let rawBase = 0;
   if (resolvedMode === 'private_group') {
-    rawBase =
-      currency === 'EGP' ? Number(tier.privateTotalEGP || 0) : Number(tier.privateTotalEUR || 0);
+    const totalPriv =
+      currency === 'EGP'
+        ? Number(tier.privateTotalEGP || privateRule?.config?.totalPriceLocal || 0)
+        : Number(tier.privateTotalEUR || privateRule?.config?.totalPriceForeign || 0);
+    if (totalPriv > 0) {
+      rawBase = totalPriv;
+    } else {
+      const perPersonPriv =
+        currency === 'EGP'
+          ? Number(tier.privatePerPersonEGP || privateRule?.config?.perPersonPriceLocal || 0)
+          : Number(tier.privatePerPersonEUR || privateRule?.config?.perPersonPriceForeign || 0);
+      const minPaxPriv = Math.max(
+        1,
+        Number(tier.privatePerPersonMinPax || privateRule?.config?.perPersonMinPax || 1)
+      );
+      const effectivePax = Math.max(minPaxPriv, Math.max(1, params.adultsCount + params.childrenCount));
+      rawBase = effectivePax * perPersonPriv;
+    }
   } else {
     const adultRate = currency === 'EGP' ? Number(tier.adultEGP || 0) : Number(tier.adultEUR || 0);
     const childRate = currency === 'EGP' ? Number(tier.childEGP || 0) : Number(tier.childEUR || 0);

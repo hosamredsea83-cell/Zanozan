@@ -82,7 +82,7 @@ export const OffersManager: React.FC<OffersManagerProps> = ({
             <span>إدارة العروض الموسمية والباقات الخاصة</span>
           </h3>
           <p className="text-xs text-slate-400 mt-1">
-            البند 14 و 20 من وثيقة ZanoZa: إنشاء وإدارة العروض الصيفية والشتوية وعروض الأعياد لفترات محددة.
+            البند 14 و 20 من وثيقة SanoSa: إنشاء وإدارة العروض الصيفية والشتوية وعروض الأعياد لفترات محددة.
           </p>
         </div>
 

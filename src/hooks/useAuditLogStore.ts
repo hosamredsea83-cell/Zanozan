@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AppUser } from '../types/auth';
 import {
   AuditActionType,
@@ -7,6 +7,7 @@ import {
   EntityAuditTrail,
   formatAuditTimestamp
 } from '../types/audit';
+import { fetchDomainStore, saveDomainStore } from '../services/serverStoreSync';
 
 const AUDIT_LOGS_STORAGE_KEY = 'zanoza_platform_audit_logs_v1';
 const MAX_AUDIT_LOG_ENTRIES = 1000;
@@ -66,12 +67,44 @@ export interface LogAuditEventInput {
 
 export function useAuditLogStore() {
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(() => readStoredAuditLogs());
+  const hasHydratedRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchDomainStore<AuditLogEntry[]>('audit_logs')
+      .then((srvLogs) => {
+        if (!active) return;
+        if (Array.isArray(srvLogs) && srvLogs.length > 0) {
+          setAuditLogs((prev) => {
+            const mergedMap = new Map<string, AuditLogEntry>();
+            for (const item of [...prev, ...srvLogs]) {
+              if (item?.id && !mergedMap.has(item.id)) {
+                mergedMap.set(item.id, item);
+              }
+            }
+            return Array.from(mergedMap.values())
+              .sort((a, b) => (b.timestampIso || '').localeCompare(a.timestampIso || ''))
+              .slice(0, MAX_AUDIT_LOG_ENTRIES);
+          });
+        }
+        hasHydratedRef.current = true;
+      })
+      .catch(() => {
+        if (active) hasHydratedRef.current = true;
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     try {
       window.localStorage.setItem(AUDIT_LOGS_STORAGE_KEY, JSON.stringify(auditLogs));
     } catch {
       // ignore storage quota errors
+    }
+    if (hasHydratedRef.current) {
+      void saveDomainStore('audit_logs', auditLogs);
     }
   }, [auditLogs]);
 

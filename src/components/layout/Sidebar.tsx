@@ -4,7 +4,7 @@ import {
   CreditCard, Wallet, ReceiptText, GitCompare, ShieldCheck, 
   BarChart3, ChevronDown, ChevronLeft, ChevronRight, Anchor, MapPin, Layers, Map, Clock, Store, PanelRightClose, PanelRightOpen, Wrench, SlidersHorizontal,
   CalendarCheck, Ship, ClipboardList, Heart, FolderTree, Calculator, ListChecks, Users, Truck, ShieldAlert, Sparkles, Palette, Coins, Utensils, Globe, Navigation, CalendarRange, UserCog, UserPlus,
-  FileText, UserCheck, FolderPlus, Settings, CalendarPlus, FileSpreadsheet
+  FileText, UserCheck, FolderPlus, Settings, CalendarPlus, FileSpreadsheet, Building2, Database
 } from 'lucide-react';
 import { AppUser, canUserAccessNavKey, isDriverOrEquipmentOwnerRole, resolveUserRoleKey } from '../../types/auth';
 
@@ -13,6 +13,7 @@ export type NavigationItemKey =
   | 'additions_hub'
   | 'customer_storefront'
   | 'unified_reference'
+  | 'database_schemas'
   | 'activity_add'
   | 'activity_collections'
   | 'activity_manage'
@@ -46,13 +47,16 @@ export type NavigationItemKey =
   | 'bookings_activities'
   | 'bookings_trips'
   | 'bookings_in_trip_requests'
+  | 'coordinator_dispatch'
   | 'performance_approvals'
   | 'reports'
   | 'platform_audit_logs'
   | 'user_management'
   | 'user_add'
   | 'user_permissions'
+  | 'site_basic_settings'
   | 'owner_theme_studio'
+  | 'site_template_designer'
   | 'partner_portal_home'
   | 'partner_portal_requests'
   | 'partner_portal_wallet'
@@ -82,6 +86,7 @@ interface SidebarProps {
   partnerRequestsCount?: number;
   partnerAssetsCount?: number;
   partnerDocumentsCount?: number;
+  coordinatorUnreadCount?: number;
   primaryAssetCodeLabel?: string;
   onQuickAddPartnerAsset?: () => void;
   currentUser?: AppUser;
@@ -112,6 +117,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   partnerRequestsCount = 0,
   partnerAssetsCount = 0,
   partnerDocumentsCount = 0,
+  coordinatorUnreadCount = 0,
   primaryAssetCodeLabel,
   onQuickAddPartnerAsset,
   currentUser,
@@ -127,11 +133,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [tripsOpen, setTripsOpen] = useState(true);
   const [bookingsOpen, setBookingsOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(true);
+  const [siteSettingsOpen, setSiteSettingsOpen] = useState(true);
   const [userManagementOpen, setUserManagementOpen] = useState(true);
   const [partnerManagementOpen, setPartnerManagementOpen] = useState(true);
 
   const isDriverOrEquipmentPartner = isDriverOrEquipmentOwnerRole(currentUser);
   const partnerRoleKey = resolveUserRoleKey(currentUser);
+  const partnerUsesAssets = partnerRoleKey === 'driver' || partnerRoleKey === 'equipment_owner';
 
   const handleItemClick = (key: NavigationItemKey) => {
     onSelectKey(key);
@@ -166,7 +174,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {!isCollapsed && (
               <div className="flex flex-col min-w-0">
                 <span className="text-base font-bold text-white tracking-tight truncate">
-                  ZanoZa · Siyahia
+                  SanoSa · Siyahia
                 </span>
                 <span className="text-[11px] text-slate-400 font-medium truncate">
                   منظومة إدارة الأنشطة السياحية
@@ -201,7 +209,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {!isCollapsed && (
                 <div className="px-3 pb-2 mb-1 border-b border-slate-800/80">
                   <div className="text-[11px] font-bold text-cyan-300">
-                    {partnerRoleKey === 'driver' ? 'بوابة السائق الميداني' : 'بوابة صاحب المعدة'}
+                    {partnerRoleKey === 'driver'
+                      ? 'بوابة السائق الميداني'
+                      : partnerRoleKey === 'equipment_owner'
+                        ? 'بوابة صاحب المعدة'
+                        : partnerRoleKey === 'tour_guide'
+                          ? 'بوابة المرشد والغطاس'
+                          : partnerRoleKey === 'bazaar_owner'
+                            ? 'بوابة صاحب البازار السياحي'
+                            : 'بوابة المندوب وشريك التشغيل'}
                   </div>
                   <div className="text-[10px] text-slate-400 truncate mt-0.5">
                     {currentUser?.name} · قائمة التشغيل والإدارة
@@ -308,58 +324,62 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       </div>
                     </button>
 
-                    {/* وسيلة التنقل (رقم السيارة - المعدة / زر إضافة وسيلة أخرى) */}
-                    <div className={isCollapsed ? '' : 'space-y-1'}>
-                      <button
-                        type="button"
-                        onClick={() => handleItemClick('partner_portal_assets')}
-                        title="وسيلة التنقل (رقم السيارة / المعدة)"
-                        className={`flex items-center ${isCollapsed ? 'justify-center w-10 h-10 p-0' : 'w-full justify-between px-3 py-2'} rounded-lg transition-colors ${
-                          currentKey === 'partner_portal_assets'
-                            ? 'bg-cyan-500/15 text-cyan-300 font-bold border border-cyan-500/20'
-                            : 'text-slate-400 hover:text-slate-100 hover:bg-slate-900/60'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          {partnerRoleKey === 'driver' ? (
-                            <Truck className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                          ) : (
-                            <Wrench className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                          )}
-                          {!isCollapsed && (
-                            <div className="flex flex-col text-right min-w-0">
-                              <span className="truncate">وسيلة التنقل</span>
-                              <span className="text-[10px] text-slate-500 font-mono truncate">
-                                {primaryAssetCodeLabel || 'رقم السيارة / المعدة'}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                        {!isCollapsed && (
-                          <span className="text-[10px] bg-slate-800 text-cyan-300 px-1.5 py-0.5 rounded font-mono tabular-nums font-bold shrink-0">
-                            {partnerAssetsCount}
-                          </span>
-                        )}
-                      </button>
-
-                      {!isCollapsed && (
+                    {/* وسيلة التنقل (تظهر فقط للسائق وصاحب المعدة) */}
+                    {partnerUsesAssets && (
+                      <div className={isCollapsed ? '' : 'space-y-1'}>
                         <button
                           type="button"
-                          onClick={() => {
-                            if (onQuickAddPartnerAsset) {
-                              onQuickAddPartnerAsset();
-                            } else {
-                              onSelectKey('partner_portal_assets');
-                            }
-                            onCloseMobile();
-                          }}
-                          className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-cyan-600/20 border border-slate-800 hover:border-cyan-500/40 text-[11px] font-semibold text-cyan-300 transition-colors cursor-pointer"
+                          onClick={() => handleItemClick('partner_portal_assets')}
+                          title={partnerRoleKey === 'driver' ? 'وسيلة التنقل (رقم السيارة)' : 'المعدات والأصول المربوطة'}
+                          className={`flex items-center ${isCollapsed ? 'justify-center w-10 h-10 p-0' : 'w-full justify-between px-3 py-2'} rounded-lg transition-colors ${
+                            currentKey === 'partner_portal_assets'
+                              ? 'bg-cyan-500/15 text-cyan-300 font-bold border border-cyan-500/20'
+                              : 'text-slate-400 hover:text-slate-100 hover:bg-slate-900/60'
+                          }`}
                         >
-                          <PlusCircle className="w-3.5 h-3.5 shrink-0" />
-                          <span>إضافة وسيلة أخرى</span>
+                          <div className="flex items-center gap-2 min-w-0">
+                            {partnerRoleKey === 'driver' ? (
+                              <Truck className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                            ) : (
+                              <Wrench className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                            )}
+                            {!isCollapsed && (
+                              <div className="flex flex-col text-right min-w-0">
+                                <span className="truncate">
+                                  {partnerRoleKey === 'driver' ? 'وسيلة التنقل' : 'معداتي وأصولي'}
+                                </span>
+                                <span className="text-[10px] text-slate-500 font-mono truncate">
+                                  {primaryAssetCodeLabel || (partnerRoleKey === 'driver' ? 'رقم السيارة' : 'المعدات')}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                          {!isCollapsed && (
+                            <span className="text-[10px] bg-slate-800 text-cyan-300 px-1.5 py-0.5 rounded font-mono tabular-nums font-bold shrink-0">
+                              {partnerAssetsCount}
+                            </span>
+                          )}
                         </button>
-                      )}
-                    </div>
+
+                        {!isCollapsed && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (onQuickAddPartnerAsset) {
+                                onQuickAddPartnerAsset();
+                              } else {
+                                onSelectKey('partner_portal_assets');
+                              }
+                              onCloseMobile();
+                            }}
+                            className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-cyan-600/20 border border-slate-800 hover:border-cyan-500/40 text-[11px] font-semibold text-cyan-300 transition-colors cursor-pointer"
+                          >
+                            <PlusCircle className="w-3.5 h-3.5 shrink-0" />
+                            <span>{partnerRoleKey === 'driver' ? 'إضافة سيارة أخرى' : 'إضافة معدة أخرى'}</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
 
                     {/* المستندات */}
                     <button
@@ -478,6 +498,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           )}
 
+          {/* منسق الرحلات وتجهيز الطاقم */}
+          {navVisible('coordinator_dispatch') && (
+            <button
+              onClick={() => handleItemClick('coordinator_dispatch')}
+              title="منسق الرحلات وتجهيز الطاقم وإرسال عروض الأسعار"
+              className={`w-full flex items-center ${isCollapsed ? 'justify-center px-0' : 'justify-between px-3'} py-2.5 rounded-xl transition-all ${
+                currentKey === 'coordinator_dispatch'
+                  ? 'bg-cyan-600/20 text-cyan-300 font-bold border border-cyan-500/30 shadow-sm'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-900'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <ListChecks className="w-4 h-4 text-amber-400 shrink-0" />
+                {!isCollapsed && <span className="truncate">منسق الرحلات والطاقم</span>}
+              </div>
+              {!isCollapsed && (
+                coordinatorUnreadCount > 0 ? (
+                  <span className="text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30 px-1.5 py-0.5 rounded font-mono tabular-nums font-bold shrink-0">
+                    {coordinatorUnreadCount}
+                  </span>
+                ) : (
+                  <span className="text-[9px] bg-slate-800 text-cyan-300 px-1.5 py-0.5 rounded font-mono shrink-0">
+                    تشغيل
+                  </span>
+                )
+              )}
+            </button>
+          )}
+
           {/* 2. إدارة نشاط (Accordion / Stacked in collapsed mode) */}
           {(['activity_add', 'activity_collections', 'activity_manage', 'activity_marketplace', 'activity_offers', 'activity_discounts'] as NavigationItemKey[]).some(navVisible) && (
           <div className="pt-2">
@@ -524,7 +573,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {navVisible('activity_collections') && (
                 <button
                   onClick={() => handleItemClick('activity_collections')}
-                  title="إضافة مجموعات وباقات سياحية"
+                  title="إضافة مجموعات الأنشطة والرحلات"
                   className={`flex items-center ${isCollapsed ? 'justify-center w-10 h-10 p-0' : 'w-full gap-2 px-3 py-2'} rounded-lg transition-colors ${
                     currentKey === 'activity_collections'
                       ? 'bg-cyan-500/15 text-cyan-300 font-bold border border-cyan-500/20'
@@ -536,7 +585,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <div className="flex items-center justify-between w-full">
                       <span>إضافة مجموعات</span>
                       <span className="text-[9px] bg-cyan-950 text-cyan-300 border border-cyan-800/40 px-1.5 py-0.2 rounded font-mono">
-                        باقات
+                        تصنيف
                       </span>
                     </div>
                   )}
@@ -1045,11 +1094,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </button>
                 )}
 
-                {/* الرحلات المجمعة */}
+                {/* إدارة الباقات السياحية المخفضة */}
                 {navVisible('trips_combo') && (
                 <button
                   onClick={() => handleItemClick('trips_combo')}
-                  title="الرحلات المجمعة (Combo)"
+                  title="إدارة الباقات السياحية المخفضة (Packages)"
                   className={`flex items-center ${isCollapsed ? 'justify-center w-10 h-10 p-0' : 'w-full justify-between px-3 py-2'} rounded-lg transition-colors ${
                     currentKey === 'trips_combo'
                       ? 'bg-cyan-500/15 text-cyan-300 font-bold border border-cyan-500/20'
@@ -1058,11 +1107,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 >
                   <div className="flex items-center gap-2">
                     <Layers className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    {!isCollapsed && <span>الرحلات المجمعة (Combo)</span>}
+                    {!isCollapsed && <span>إدارة الباقات المخفضة</span>}
                   </div>
                   {!isCollapsed && (
-                    <span className="text-[9px] bg-slate-800 text-slate-300 px-1 py-0.2 rounded font-mono">
-                      بند 12
+                    <span className="text-[9px] bg-amber-950 text-amber-300 border border-amber-700/50 px-1.5 py-0.2 rounded font-mono">
+                      باقات
                     </span>
                   )}
                 </button>
@@ -1245,8 +1294,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           )}
 
-          {/* 6B. الإعدادات (تجمع إدارة التسعير وخصائص السعر والمرجع الموحد والملفات الشخصية) */}
-          {(['pricing_tool', 'activity_pricing_properties', 'unified_reference', 'person_profiles'] as NavigationItemKey[]).some(navVisible) && (
+          {/* 6B. الإعدادات (تجمع إدارة التسعير وخصائص السعر والمرجع الموحد والملفات الشخصية والمخططات) */}
+          {(['pricing_tool', 'activity_pricing_properties', 'unified_reference', 'person_profiles', 'database_schemas'] as NavigationItemKey[]).some(navVisible) && (
           <div className="pt-2">
             {!isCollapsed ? (
               <button
@@ -1305,11 +1354,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </button>
                 )}
 
-                {/* المرجع الموحد */}
+                {/* إدارة المرجع */}
                 {navVisible('unified_reference') && (
                 <button
                   onClick={() => handleItemClick('unified_reference')}
-                  title="المرجع الموحد"
+                  title="إدارة المرجع"
                   className={`flex items-center ${isCollapsed ? 'justify-center w-10 h-10 p-0' : 'w-full gap-2 px-3 py-2'} rounded-lg transition-colors ${
                     currentKey === 'unified_reference'
                       ? 'bg-cyan-500/15 text-cyan-300 font-bold border border-cyan-500/20'
@@ -1317,7 +1366,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   }`}
                 >
                   <FolderTree className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                  {!isCollapsed && <span>المرجع الموحد</span>}
+                  {!isCollapsed && <span>إدارة المرجع</span>}
                 </button>
                 )}
 
@@ -1351,13 +1400,127 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   )}
                 </button>
                 )}
+
+                {/* المخططات (للقراءة والنسخ فقط) */}
+                {navVisible('database_schemas') && (
+                <button
+                  onClick={() => handleItemClick('database_schemas')}
+                  title="المخططات — عرض ونسخ مخططات قاعدة البيانات (للقراءة فقط)"
+                  className={`flex items-center ${isCollapsed ? 'justify-center w-10 h-10 p-0' : 'w-full justify-between px-3 py-2'} rounded-lg transition-colors ${
+                    currentKey === 'database_schemas'
+                      ? 'bg-cyan-500/15 text-cyan-300 font-bold border border-cyan-500/20'
+                      : 'text-slate-400 hover:text-slate-100 hover:bg-slate-900/60'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Database className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                    {!isCollapsed && <span className="truncate">المخططات</span>}
+                  </div>
+                </button>
+                )}
               </div>
             )}
           </div>
           )}
 
-          {/* 7. إدارة المستخدمين (قائمة منسدلة: إضافة مستخدم + صلاحيات المستخدمين) والسجلات والمظهر */}
-          {(navVisible('user_management') || navVisible('user_add') || navVisible('user_permissions') || navVisible('platform_audit_logs') || navVisible('owner_theme_studio')) && (
+          {/* 6C. إعدادات الموقع للمشترك (البيانات الأساسية للموقع + القوالب والألوان والخطوط + إضافة قالب) */}
+          {(navVisible('site_basic_settings') ||
+            navVisible('owner_theme_studio') ||
+            navVisible('site_template_designer')) && (
+            <div className="pt-2">
+              {!isCollapsed ? (
+                <button
+                  type="button"
+                  onClick={() => setSiteSettingsOpen(!siteSettingsOpen)}
+                  className={`w-full flex items-center justify-between px-3 py-2 transition-colors uppercase tracking-wider text-[11px] font-semibold rounded-xl ${
+                    currentKey === 'site_basic_settings' ||
+                    currentKey === 'owner_theme_studio' ||
+                    currentKey === 'site_template_designer'
+                      ? 'text-cyan-300 bg-slate-900/70'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <Globe className="w-4 h-4 text-cyan-400 shrink-0" />
+                    <span>إعدادات الموقع</span>
+                  </div>
+                  {siteSettingsOpen ? (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              ) : (
+                <div className="w-full flex justify-center py-1">
+                  <span className="w-6 h-[1px] bg-slate-800" />
+                </div>
+              )}
+
+              {(siteSettingsOpen || isCollapsed) && (
+                <div className={`space-y-1 ${!isCollapsed ? 'pr-3 pt-1 mr-2' : 'flex flex-col items-center'}`}>
+                  {/* البيانات الأساسية للموقع */}
+                  {navVisible('site_basic_settings') && (
+                    <button
+                      type="button"
+                      onClick={() => handleItemClick('site_basic_settings')}
+                      title="البيانات الأساسية للموقع (اللوجو، الصورة، الاسم، الدومين، السياسة)"
+                      className={`flex items-center ${isCollapsed ? 'justify-center w-10 h-10 p-0' : 'w-full justify-between px-3 py-2'} rounded-lg transition-colors ${
+                        currentKey === 'site_basic_settings'
+                          ? 'bg-cyan-500/15 text-cyan-300 font-bold border border-cyan-500/20'
+                          : 'text-slate-400 hover:text-slate-100 hover:bg-slate-900/60'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <Building2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                        {!isCollapsed && <span>البيانات الأساسية للموقع</span>}
+                      </div>
+                    </button>
+                  )}
+
+                  {/* القوالب والألوان والخطوط (اختيار القالب وتطبيقه) */}
+                  {navVisible('owner_theme_studio') && (
+                    <button
+                      type="button"
+                      onClick={() => handleItemClick('owner_theme_studio')}
+                      title="اختيار القالب والألوان والخطوط لصفحة العملاء"
+                      className={`flex items-center ${isCollapsed ? 'justify-center w-10 h-10 p-0' : 'w-full justify-between px-3 py-2'} rounded-lg transition-colors ${
+                        currentKey === 'owner_theme_studio'
+                          ? 'bg-cyan-500/15 text-cyan-300 font-bold border border-cyan-500/20'
+                          : 'text-slate-400 hover:text-slate-100 hover:bg-slate-900/60'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <Palette className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                        {!isCollapsed && <span>القوالب والألوان والخطوط</span>}
+                      </div>
+                    </button>
+                  )}
+
+                  {/* إضافة قالب (لوحة تصميم قالب مستقل) */}
+                  {navVisible('site_template_designer') && (
+                    <button
+                      type="button"
+                      onClick={() => handleItemClick('site_template_designer')}
+                      title="تصميم وإنشاء قالب جديد (الخطوط، الحدود، الألوان، والخلفيات)"
+                      className={`flex items-center ${isCollapsed ? 'justify-center w-10 h-10 p-0' : 'w-full justify-between px-3 py-2'} rounded-lg transition-colors ${
+                        currentKey === 'site_template_designer'
+                          ? 'bg-cyan-500/15 text-cyan-300 font-bold border border-cyan-500/20'
+                          : 'text-slate-400 hover:text-slate-100 hover:bg-slate-900/60'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        {!isCollapsed && <span>إضافة قالب</span>}
+                      </div>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 7. إدارة المستخدمين (قائمة منسدلة: إضافة مستخدم + صلاحيات المستخدمين) والسجلات */}
+          {(navVisible('user_management') || navVisible('user_add') || navVisible('user_permissions') || navVisible('platform_audit_logs')) && (
             <div className="pt-2 mt-2 border-t border-slate-800/70 space-y-1.5">
               {(navVisible('user_add') || navVisible('user_permissions') || navVisible('user_management')) && (
                 <div>
@@ -1457,25 +1620,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   )}
                 </button>
               )}
-
-              {/* 8. تخصيص القوالب والألوان والخطوط */}
-              {navVisible('owner_theme_studio') && (
-                <button
-                  onClick={() => handleItemClick('owner_theme_studio')}
-                  title="القوالب والألوان والخطوط"
-                  className={`w-full flex items-center ${isCollapsed ? 'justify-center px-0' : 'justify-between px-3'} py-2.5 rounded-xl transition-all ${
-                    currentKey === 'owner_theme_studio'
-                      ? 'bg-cyan-600/20 text-cyan-300 font-bold border border-cyan-500/30 shadow-sm'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-900'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <Palette className="w-4 h-4 text-cyan-400 shrink-0" />
-                    {!isCollapsed && <span>القوالب والألوان والخطوط</span>}
-                  </div>
-                  {!isCollapsed && <span className="text-[10px] text-slate-500 font-mono">تصميمي</span>}
-                </button>
-              )}
             </div>
           )}
             </>
@@ -1487,14 +1631,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="flex items-center gap-3">
             <div 
               className="w-8 h-8 rounded-full bg-cyan-600/20 border border-cyan-500/40 text-cyan-400 flex items-center justify-center font-bold text-xs font-mono shrink-0"
-              title={currentUser ? `${currentUser.name} - ${currentUser.companyName}` : 'إدارة منصة زانوزا'}
+              title={currentUser ? `${currentUser.name} - ${currentUser.companyName}` : 'إدارة منصة SanoSa'}
             >
-              {currentUser?.avatarInitials || 'ZA'}
+              {currentUser?.avatarInitials || 'SS'}
             </div>
             {!isCollapsed && (
               <div className="flex flex-col min-w-0 flex-1">
                 <span className="text-xs font-bold text-slate-200 truncate">
-                  {currentUser?.name || 'إدارة منصة زانوزا'}
+                  {currentUser?.name || 'إدارة منصة SanoSa'}
                 </span>
                 <span className="text-[10px] text-cyan-400 font-mono truncate">
                   {currentUser?.companyName || 'المسؤول المالي والتشغيلي'}

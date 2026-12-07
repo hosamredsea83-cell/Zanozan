@@ -25,6 +25,7 @@ interface ActivityEquipmentSelectorProps {
   compatibleEquipmentUnitKindNames?: string[];
   selectedCategoryName?: string;
   terms?: EntityTerminologyConfig;
+  embedded?: boolean;
 }
 
 const STATUS_LABELS: Record<EquipmentStatus, { label: string; color: string }> = {
@@ -46,7 +47,8 @@ export const ActivityEquipmentSelector: React.FC<ActivityEquipmentSelectorProps>
   compatibleEquipmentIds,
   compatibleEquipmentUnitKindNames = [],
   selectedCategoryName,
-  terms = ACTIVITY_TERMINOLOGY
+  terms = ACTIVITY_TERMINOLOGY,
+  embedded = false
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('all');
@@ -125,31 +127,51 @@ export const ActivityEquipmentSelector: React.FC<ActivityEquipmentSelectorProps>
   };
 
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+    <div
+      className={
+        embedded
+          ? 'space-y-4'
+          : 'bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4'
+      }
+    >
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
-        <div>
-          <h3 className="text-base font-bold text-white flex flex-wrap items-center gap-2">
-            <Wrench className="w-4 h-4 text-cyan-400" />
-            <span>{terms.equipmentSectionTitle}</span>
-            <span className="text-[11px] font-mono text-cyan-300 bg-cyan-950/60 border border-cyan-800/40 px-2 py-0.5 rounded">
-              {selectedIds.length} مرتبطة
-            </span>
-            {hasCategorySelected && selectedCategoryName && (
-              <span className="text-[10px] font-semibold text-emerald-300 bg-emerald-950/50 border border-emerald-500/40 px-2 py-0.5 rounded">
-                متوافقة مع: {selectedCategoryName}
+      <div
+        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+          embedded ? '' : 'border-b border-slate-800 pb-3'
+        }`}
+      >
+        {!embedded ? (
+          <div>
+            <h3 className="text-base font-bold text-white flex flex-wrap items-center gap-2">
+              <Wrench className="w-4 h-4 text-cyan-400" />
+              <span>{terms.equipmentSectionTitle}</span>
+              <span className="text-[11px] font-mono text-cyan-300 bg-cyan-950/60 border border-cyan-800/40 px-2 py-0.5 rounded">
+                {selectedIds.length} مرتبطة
               </span>
-            )}
-          </h3>
-          <p className="text-xs text-slate-400 mt-0.5">
-            تظهر فقط المعدات المتوافقة مع التصنيف المختار من المرجع الموحد. يتم الربط عبر المعرّف المرجعي فقط.
-          </p>
-          {hasCategorySelected && compatibleEquipmentUnitKindNames.length > 0 && (
-            <p className="text-[11px] text-cyan-300/90 mt-1">
-              أنواع المعدات المعتمدة للفئة: {compatibleEquipmentUnitKindNames.join(' · ')}
+              {hasCategorySelected && selectedCategoryName && (
+                <span className="text-[10px] font-semibold text-emerald-300 bg-emerald-950/50 border border-emerald-500/40 px-2 py-0.5 rounded">
+                  متوافقة مع: {selectedCategoryName}
+                </span>
+              )}
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              تظهر فقط المعدات المتوافقة مع التصنيف المختار من المرجع الموحد. يتم الربط عبر المعرّف المرجعي فقط.
             </p>
-          )}
-        </div>
+            {hasCategorySelected && compatibleEquipmentUnitKindNames.length > 0 && (
+              <p className="text-[11px] text-cyan-300/90 mt-1">
+                أنواع المعدات المعتمدة للفئة: {compatibleEquipmentUnitKindNames.join(' · ')}
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="text-xs text-slate-400">
+            {hasCategorySelected && compatibleEquipmentUnitKindNames.length > 0 && (
+              <p className="text-[11px] text-cyan-300/90">
+                أنواع المعدات المعتمدة للفئة: {compatibleEquipmentUnitKindNames.join(' · ')}
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-2">
           <button

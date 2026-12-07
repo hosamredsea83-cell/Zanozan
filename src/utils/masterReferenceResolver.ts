@@ -52,6 +52,12 @@ export interface CategoryCompatibilityResult {
   compatibleLibraryGroups: ResolvedEquipmentLibGroup[];
   compatibleInclusions: Array<InclusionCatalogItem & { inheritance: InheritanceResolution }>;
   compatibleExclusions: Array<InclusionCatalogItem & { inheritance: InheritanceResolution }>;
+  compatibleHighlights: Array<InclusionCatalogItem & { inheritance: InheritanceResolution }>;
+  compatibleImportantInfo: Array<InclusionCatalogItem & { inheritance: InheritanceResolution }>;
+  compatibleWhatToBring: Array<InclusionCatalogItem & { inheritance: InheritanceResolution }>;
+  compatibleNotAllowed: Array<InclusionCatalogItem & { inheritance: InheritanceResolution }>;
+  compatibleKnowBeforeGo: Array<InclusionCatalogItem & { inheritance: InheritanceResolution }>;
+  compatibleNotSuitableFor: Array<InclusionCatalogItem & { inheritance: InheritanceResolution }>;
   compatibleEquipmentTypes: Array<EquipmentTypeDefinition & { inheritance: InheritanceResolution }>;
   compatibleEquipmentUnitKinds: Array<EquipmentUnitKindItem & { inheritance: InheritanceResolution }>;
   compatibleLogisticsUnitKinds: Array<EquipmentUnitKindItem & { inheritance: InheritanceResolution }>;
@@ -207,6 +213,12 @@ export function resolveCategoryCompatibility(params: {
       compatibleLibraryGroups: [],
       compatibleInclusions: [],
       compatibleExclusions: [],
+      compatibleHighlights: [],
+      compatibleImportantInfo: [],
+      compatibleWhatToBring: [],
+      compatibleNotAllowed: [],
+      compatibleKnowBeforeGo: [],
+      compatibleNotSuitableFor: [],
       compatibleEquipmentTypes: [],
       compatibleEquipmentUnitKinds: [],
       compatibleLogisticsUnitKinds: [],
@@ -284,22 +296,24 @@ export function resolveCategoryCompatibility(params: {
     });
   }
 
-  // 3. Inclusions & Exclusions
-  const compatibleInclusions = inclusionsCatalog
-    .filter((item) => item.isActive && item.kind === 'included')
-    .map((item) => ({
-      ...item,
-      inheritance: evaluateCategoryInheritance(item, selectedCategoryId, ancestorChain)
-    }))
-    .filter((item) => isInheritanceCompatible(item.inheritance));
+  // 3. Inclusions, Exclusions & Activity Guidelines
+  const resolveCatalogByKind = (targetKind: InclusionCatalogItem['kind']) =>
+    inclusionsCatalog
+      .filter((item) => item.isActive && item.kind === targetKind)
+      .map((item) => ({
+        ...item,
+        inheritance: evaluateCategoryInheritance(item, selectedCategoryId, ancestorChain)
+      }))
+      .filter((item) => isInheritanceCompatible(item.inheritance));
 
-  const compatibleExclusions = inclusionsCatalog
-    .filter((item) => item.isActive && item.kind === 'excluded')
-    .map((item) => ({
-      ...item,
-      inheritance: evaluateCategoryInheritance(item, selectedCategoryId, ancestorChain)
-    }))
-    .filter((item) => isInheritanceCompatible(item.inheritance));
+  const compatibleInclusions = resolveCatalogByKind('included');
+  const compatibleExclusions = resolveCatalogByKind('excluded');
+  const compatibleHighlights = resolveCatalogByKind('highlights');
+  const compatibleImportantInfo = resolveCatalogByKind('important_info');
+  const compatibleWhatToBring = resolveCatalogByKind('what_to_bring');
+  const compatibleNotAllowed = resolveCatalogByKind('not_allowed');
+  const compatibleKnowBeforeGo = resolveCatalogByKind('know_before_go');
+  const compatibleNotSuitableFor = resolveCatalogByKind('not_suitable_for');
 
   // 4. Equipment & Logistics Unit Kinds, Equipment Types, Equipments & Logistics Vehicles
   const compatibleEquipmentUnitKinds = equipmentUnitKinds
@@ -418,6 +432,12 @@ export function resolveCategoryCompatibility(params: {
     compatibleLibraryGroups,
     compatibleInclusions,
     compatibleExclusions,
+    compatibleHighlights,
+    compatibleImportantInfo,
+    compatibleWhatToBring,
+    compatibleNotAllowed,
+    compatibleKnowBeforeGo,
+    compatibleNotSuitableFor,
     compatibleEquipmentTypes,
     compatibleEquipmentUnitKinds,
     compatibleLogisticsUnitKinds,

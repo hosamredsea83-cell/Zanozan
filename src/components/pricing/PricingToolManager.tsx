@@ -6,8 +6,16 @@ import {
   Receipt,
   CheckCircle2,
   Save,
-  RotateCcw
+  RotateCcw,
+  ShieldAlert,
+  Gavel
 } from 'lucide-react';
+import {
+  DEFAULT_PLATFORM_GOVERNANCE_SETTINGS,
+  type CoordinatorPenaltyType,
+  type PlatformGovernanceSettings,
+  type UnverifiedPartnerPolicyMode
+} from '../../types/coordinator';
 
 export type TaxCalculationMode = 'inclusive' | 'exclusive';
 export type ServiceFeeMode = 'fixed' | 'percentage';
@@ -30,6 +38,7 @@ export interface PlatformPricingSettings {
     centralRatePercent: number;
     calculationMode?: TaxCalculationMode;
   };
+  governance?: PlatformGovernanceSettings;
   updatedAt: string;
 }
 
@@ -51,6 +60,7 @@ export const DEFAULT_PLATFORM_PRICING_SETTINGS: PlatformPricingSettings = {
     centralRatePercent: 0,
     calculationMode: 'exclusive'
   },
+  governance: { ...DEFAULT_PLATFORM_GOVERNANCE_SETTINGS },
   updatedAt: ''
 };
 
@@ -142,6 +152,20 @@ export const PricingToolManager: React.FC<PricingToolManagerProps> = ({
         isEnabled: src.tax?.isEnabled ?? false,
         centralRatePercent: Math.min(100, Math.max(0, Number(src.tax?.centralRatePercent) || 0)),
         calculationMode: 'exclusive'
+      },
+      governance: {
+        unverifiedPartnerMode:
+          src.governance?.unverifiedPartnerMode === 'block_until_verified'
+            ? 'block_until_verified'
+            : 'allow_with_badge',
+        allowCoordinatorReassign: src.governance?.allowCoordinatorReassign ?? true,
+        gracePeriodHours: Math.max(0, Number(src.governance?.gracePeriodHours ?? 12) || 0),
+        penaltyType:
+          src.governance?.penaltyType === 'none' || src.governance?.penaltyType === 'percentage'
+            ? src.governance.penaltyType
+            : 'fixed_egp',
+        penaltyValue: Math.max(0, Number(src.governance?.penaltyValue ?? 150) || 0),
+        updatedAt: src.governance?.updatedAt || ''
       },
       updatedAt: src.updatedAt || ''
     };
@@ -520,6 +544,186 @@ export const PricingToolManager: React.FC<PricingToolManagerProps> = ({
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Section 3 & 4: Dynamic Platform Governance Settings (Unverified Partners & Cancellation/Penalty Rules) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Block 3: سياسة الشريك «قيد المراجعة» */}
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+          <div className="border-b border-slate-800 pb-3">
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 text-amber-400" />
+              <span>3. سياسة الشريك «قيد المراجعة»</span>
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              تحكم ديناميكي في تعامل منسق الرحلات وبوابات الشركاء مع الحسابات الجديدة قبل توثيق مستنداتها من الإدارة.
+            </p>
+          </div>
+
+          <div className="space-y-3 text-xs">
+            {(
+              [
+                {
+                  mode: 'allow_with_badge' as UnverifiedPartnerPolicyMode,
+                  title: 'السماح بالتشغيل مع شارة «غير موثق / قيد المراجعة»',
+                  desc: 'يظهر الشريك لمنسق الرحلات مع شارة تحذير واضحة ويمكنه استقبال العروض والعمل فوراً.'
+                },
+                {
+                  mode: 'block_until_verified' as UnverifiedPartnerPolicyMode,
+                  title: 'المنع التام من التشغيل حتى اعتماد التوثيق',
+                  desc: 'يُمنع الشريك من الظهور في ترشيحات منسق الرحلات ومن قبول العروض حتى اعتماد مستنداته.'
+                }
+              ] as const
+            ).map((opt) => {
+              const activeMode = draft.governance?.unverifiedPartnerMode || 'allow_with_badge';
+              const selected = activeMode === opt.mode;
+              return (
+                <label
+                  key={opt.mode}
+                  className={`block rounded-xl p-4 border cursor-pointer transition-colors ${
+                    selected
+                      ? 'bg-amber-950/25 border-amber-500/60'
+                      : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-bold text-white">
+                    <input
+                      type="radio"
+                      name="unverifiedPartnerMode"
+                      checked={selected}
+                      onChange={() =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          governance: {
+                            ...(prev.governance || DEFAULT_PLATFORM_GOVERNANCE_SETTINGS),
+                            unverifiedPartnerMode: opt.mode
+                          }
+                        }))
+                      }
+                      className="w-4 h-4 accent-amber-500"
+                    />
+                    <span>{opt.title}</span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-1 pr-6">{opt.desc}</p>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Block 4: سياسة إلغاء التكليف والغرامة الديناميكية */}
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3">
+            <div>
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <Gavel className="w-4 h-4 text-rose-400" />
+                <span>4. سياسة إلغاء التكليف والغرامة والمهلة</span>
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                تنظيم حق منسق الرحلات في إلغاء التكليف وإعادة التوزيع، واحتساب الغرامة أو الإعفاء عند الانسحاب بعد الموافقة.
+              </p>
+            </div>
+
+            <label className="inline-flex items-center gap-2 cursor-pointer text-xs select-none shrink-0">
+              <input
+                type="checkbox"
+                checked={draft.governance?.allowCoordinatorReassign ?? true}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    governance: {
+                      ...(prev.governance || DEFAULT_PLATFORM_GOVERNANCE_SETTINGS),
+                      allowCoordinatorReassign: e.target.checked
+                    }
+                  }))
+                }
+                className="w-4 h-4 accent-cyan-500 rounded"
+              />
+              <span className="text-cyan-300 font-bold">تفعيل تكليف بديل</span>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div>
+              <label className="block text-slate-300 font-semibold mb-1.5">
+                فترة الإعفاء قبل الرحلة (ساعة)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={draft.governance?.gracePeriodHours ?? 12}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    governance: {
+                      ...(prev.governance || DEFAULT_PLATFORM_GOVERNANCE_SETTINGS),
+                      gracePeriodHours: Math.max(0, parseInt(e.target.value, 10) || 0)
+                    }
+                  }))
+                }
+                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white font-mono tabular-nums focus:outline-none focus:border-cyan-500"
+              />
+              <span className="text-[10px] text-slate-500 block mt-1">
+                إذا بقي أكثر من هذه الساعات يُعفى من الغرامة
+              </span>
+            </div>
+
+            <div>
+              <label className="block text-slate-300 font-semibold mb-1.5">
+                نوع الغرامة بعد الموافقة
+              </label>
+              <select
+                value={draft.governance?.penaltyType || 'fixed_egp'}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    governance: {
+                      ...(prev.governance || DEFAULT_PLATFORM_GOVERNANCE_SETTINGS),
+                      penaltyType: e.target.value as CoordinatorPenaltyType
+                    }
+                  }))
+                }
+                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-cyan-500"
+              >
+                <option value="fixed_egp">مبلغ ثابت (ج.م)</option>
+                <option value="percentage">نسبة من قيمة العرض (%)</option>
+                <option value="none">بدون غرامة مالية (إعفاء كامل)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-slate-300 font-semibold mb-1.5">
+                {draft.governance?.penaltyType === 'percentage'
+                  ? 'نسبة الغرامة (%)'
+                  : 'قيمة الغرامة (ج.م)'}
+              </label>
+              <input
+                type="number"
+                min={0}
+                disabled={(draft.governance?.penaltyType || 'fixed_egp') === 'none'}
+                value={draft.governance?.penaltyValue ?? 150}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    governance: {
+                      ...(prev.governance || DEFAULT_PLATFORM_GOVERNANCE_SETTINGS),
+                      penaltyValue: Math.max(0, parseFloat(e.target.value) || 0)
+                    }
+                  }))
+                }
+                className="w-full bg-slate-950 border border-slate-700 disabled:opacity-45 rounded-lg px-3 py-2 text-white font-mono tabular-nums focus:outline-none focus:border-rose-500"
+              />
+            </div>
+          </div>
+
+          <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-[11px] text-slate-300 leading-relaxed">
+            {(draft.governance?.penaltyType || 'fixed_egp') === 'none'
+              ? 'الوضع الحالي: إعفاء كامل من الغرامات المالية عند انسحاب الشريك أو إلغاء التكليف.'
+              : `إذا وافق الشريك على عرض السعر ثم انسحب قبل موعد الرحلة بأقل من (${draft.governance?.gracePeriodHours ?? 12}) ساعة، تُطبق غرامة قدرها ${
+                  draft.governance?.penaltyValue ?? 150
+                }${draft.governance?.penaltyType === 'percentage' ? '%' : ' ج.م'} تلقائياً في المحفظة والدفتر الثنائي.`}
           </div>
         </div>
       </div>

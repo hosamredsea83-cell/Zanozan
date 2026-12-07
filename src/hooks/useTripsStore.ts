@@ -5,13 +5,12 @@ import {
   deleteTripFromDb,
   loadAllTripsFromDb,
   loadCompanyTripsFromDb,
-  patchTripTranslationsInDb,
   saveTripToDb
 } from '../db/localTripsDb';
 import { saveWaypointsToBankDb } from '../db/localWaypointsDb';
 import type { LogAuditEventInput } from './useAuditLogStore';
 import { buildCreateAuditTrail, buildUpdateAuditTrail } from './useAuditLogStore';
-import { buildMergedJsonTranslationsOnSave } from '../utils/i18nJson';
+import type { EntityTranslationHooks } from './useActivitiesStore';
 
 export function buildBlankTripForUser(currentUser: AppUser): TripRecord {
   const todayIso = new Date().toISOString().split('T')[0];
@@ -20,13 +19,13 @@ export function buildBlankTripForUser(currentUser: AppUser): TripRecord {
     id: `trp-${Date.now()}`,
     entityKind: 'trip',
     name: '',
+    summary: '',
     highlights: [],
-    translations: {
-      en: {
-        name: '',
-        description: ''
-      }
-    },
+    importantInfo: [],
+    whatToBring: [],
+    notAllowed: [],
+    knowBeforeYouGo: [],
+    notSuitableFor: [],
     description: '',
     categoryPath: [],
     primaryCategory: 'general',
@@ -127,7 +126,8 @@ export function buildBlankTripForUser(currentUser: AppUser): TripRecord {
 
 export function useTripsStore(
   currentUser: AppUser,
-  onAuditLog?: (input: LogAuditEventInput) => void
+  onAuditLog?: (input: LogAuditEventInput) => void,
+  translationHooks?: EntityTranslationHooks
 ) {
   const [trips, setTrips] = useState<TripRecord[]>([]);
   const [hasLoadedTripsFromDb, setHasLoadedTripsFromDb] = useState(false);
@@ -185,13 +185,8 @@ export function useTripsStore(
       tier: updatedTrip.owner?.tier || currentUser.tier
     };
 
-    const mergedTranslations = await buildMergedJsonTranslationsOnSave(updatedTrip, {
-      previousEntity: existing
-    });
-
     const persisted = await saveTripToDb({
       ...updatedTrip,
-      translations: mergedTranslations as TripRecord['translations'],
       entityKind: 'trip',
       owner: normalizedOwner,
       ...audit
@@ -219,6 +214,8 @@ export function useTripsStore(
       return [persisted, ...prev];
     });
 
+    await translationHooks?.onSyncEntityTranslations?.(persisted, 'trip');
+
     onAuditLog?.({
       actor: currentUser,
       action: isNew ? 'create' : 'update',
@@ -237,6 +234,7 @@ export function useTripsStore(
   const deleteTrip = (tripId: string) => {
     const target = trips.find((t) => t.id === tripId);
     void deleteTripFromDb(tripId);
+    void translationHooks?.onRemoveEntityTranslations?.('trip', tripId);
     setTrips((prev) => prev.filter((t) => t.id !== tripId));
     onAuditLog?.({
       actor: currentUser,
@@ -310,22 +308,11 @@ export function useTripsStore(
     );
   };
 
-  const persistTripTranslations = async (
-    tripId: string,
-    translations: TripRecord['translations']
-  ) => {
-    setTrips((prev) =>
-      prev.map((t) => (t.id === tripId ? { ...t, translations } : t))
-    );
-    await patchTripTranslationsInDb(tripId, translations);
-  };
-
   return {
     trips,
     setTrips,
     hasLoadedTripsFromDb,
     saveTrip,
-    persistTripTranslations,
     deleteTrip,
     toggleTripStatus,
     removeTripEquipmentReference,

@@ -1,5 +1,6 @@
 import type { Activity } from '../types/activity';
 import type { AppUser } from '../types/auth';
+import type { TripCrewDispatchOffer } from '../types/coordinator';
 import {
   computeExternalEquipmentFee,
   isExternalEquipmentForOwner,
@@ -70,7 +71,7 @@ export function ensurePartyWallets(params: {
       partyId: 'platform_treasury',
       partyName: 'خزينة منصة Siyahia المركزية',
       role: 'company',
-      organization: 'ZanoZa / Siyahia Platform',
+      organization: 'SanoSa / Siyahia Platform',
       balanceEUR: 0,
       cashOnHandEGP: 0,
       cashOnHandEUR: 0,
@@ -91,7 +92,7 @@ export function ensurePartyWallets(params: {
       partyId: user.id,
       partyName: user.name,
       role: mapUserRoleToWalletRole(user),
-      organization: user.companyName || 'منصة ZanoZa',
+      organization: user.companyName || 'منصة SanoSa',
       balanceEUR: 0,
       cashOnHandEGP: 0,
       cashOnHandEUR: 0,
@@ -174,6 +175,7 @@ export function computeBookingPartnerAllocations(params: {
   wallets: Wallet[];
   platformPricingSettings: PlatformPricingSettings;
   eurRate?: number;
+  coordinatorDispatches?: TripCrewDispatchOffer[];
 }): BookingFinancialAllocation {
   const {
     booking,
@@ -185,7 +187,8 @@ export function computeBookingPartnerAllocations(params: {
     personProfiles,
     users,
     wallets,
-    platformPricingSettings
+    platformPricingSettings,
+    coordinatorDispatches = []
   } = params;
 
   const rate = Math.max(1, costProfile?.eurToEgpRate || params.eurRate || 52);
@@ -279,6 +282,7 @@ export function computeBookingPartnerAllocations(params: {
 
   const payouts: BookingPartnerPayoutItem[] = [];
   const usedRoles = new Set<string>();
+  const coordinatorCoveredRoles = new Set<string>();
   const allocatedEquipIds = new Set<string>();
 
   if (paidNowEGP > 0) {
@@ -300,12 +304,81 @@ export function computeBookingPartnerAllocations(params: {
         partnerKey: 'platform',
         partnerRole: 'platform',
         partyUserId: 'platform_treasury',
-        partyName: 'عمولة منصة ZanoZa / Siyahia والضريبة',
+        partyName: 'عمولة منصة SanoSa / Siyahia والضريبة',
         walletId: platformWallet?.id || 'wlt-platform',
         amountEGP: platformFeeEGP,
         amountEUR: platformFeeEUR,
         calculationNote: `رسوم المنصة والضريبة المضافة على العميل (${feeDesc})`,
         status: 'credited'
+      });
+    }
+
+    // 0. Priority: Active Coordinator Crew Dispatches (Accepted offers & pre-trip agreements)
+    const activeDispatchesForBooking = coordinatorDispatches.filter(
+      (d) =>
+        d.bookingId === booking.id &&
+        (d.overallStatus === 'assigned' ||
+          d.overallStatus === 'internal_agreed' ||
+          d.overallStatus === 'completed') &&
+        Boolean(d.winnerCandidateId)
+    );
+    for (const disp of activeDispatchesForBooking) {
+      const baseDispEGP =
+        disp.currency === 'EUR'
+          ? Math.max(0, (disp.offeredAmountEUR || 0) * rate)
+          : Math.max(0, disp.offeredAmountEGP || 0);
+      const scaledDispEGP = holdPartnersForFullPayment
+        ? 0
+        : roundMoney(baseDispEGP * effectiveRatio);
+      if (!holdPartnersForFullPayment && scaledDispEGP <= 0) continue;
+      if (holdPartnersForFullPayment && baseDispEGP <= 0) continue;
+
+      let partnerRole: BookingPayoutPartnerRole = 'tour_guide';
+      let fallbackWalletRole: FinancialPartyRole = 'tour_guide';
+      if (disp.targetRole === 'driver') {
+        partnerRole = 'driver';
+        fallbackWalletRole = 'driver';
+      } else if (disp.targetRole === 'equipment_owner') {
+        partnerRole = 'equipment_owner';
+        fallbackWalletRole = 'operator';
+      } else if (disp.targetRole === 'delegate' || disp.targetRole === 'bazaar_owner') {
+        partnerRole = 'delegate';
+        fallbackWalletRole = 'delegate';
+      }
+
+      const matchedProfile = personProfiles.find(
+        (p) => p.id === disp.winnerCandidateId || p.linkedUserId === disp.winnerCandidateId
+      );
+      const targetUserId = matchedProfile?.linkedUserId || disp.winnerCandidateId;
+      const targetProfileId = matchedProfile?.id || disp.winnerCandidateId;
+      const matchedWallet = findWalletForParty(
+        wallets,
+        targetUserId,
+        targetProfileId,
+        disp.winnerCandidateName,
+        fallbackWalletRole
+      );
+
+      usedRoles.add(partnerRole);
+      coordinatorCoveredRoles.add(partnerRole);
+      if (disp.winnerAssetId) allocatedEquipIds.add(disp.winnerAssetId);
+
+      payouts.push({
+        id: `po-${booking.id}-disp-${disp.id}`,
+        partnerKey: `coordinator:${disp.id}`,
+        partnerRole,
+        partyUserId: targetUserId,
+        partyProfileId: targetProfileId,
+        partyName: disp.winnerCandidateName || 'عضو طاقم معين',
+        walletId: matchedWallet?.id,
+        amountEGP: scaledDispEGP,
+        amountEUR: roundMoney(scaledDispEGP / rate),
+        calculationNote: holdPartnersForFullPayment
+          ? `تكليف منسق الرحلات (${disp.routeFrom} ← ${disp.routeTo}) — معلق لحين التحصيل الكامل`
+          : disp.dispatchMode === 'internal_agreement'
+            ? `اتفاق ما قبل الرحلة: ${disp.routeFrom} ← ${disp.routeTo}`
+            : `عرض منسق مقبول: ${disp.routeFrom} ← ${disp.routeTo}`,
+        status: holdPartnersForFullPayment ? 'pending_collection' : 'credited'
       });
     }
 
@@ -431,6 +504,10 @@ export function computeBookingPartnerAllocations(params: {
                 ? 'delegate'
                 : 'operator'
         );
+
+        if (coordinatorCoveredRoles.has(partnerRole)) {
+          continue;
+        }
 
         usedRoles.add(partnerRole);
         payouts.push({
@@ -672,7 +749,85 @@ export function computeBookingPartnerAllocations(params: {
   const finalPartnerSumEGP = payouts
     .filter((p) => p.partnerRole !== 'platform')
     .reduce((s, p) => s + p.amountEGP, 0);
-  const ownerNetEGP = roundMoney(Math.max(0, paidNowEGP - platformFeeEGP - finalPartnerSumEGP));
+
+  // Allocate Direct Profit Margin for the page creator when the activity/trip owner is external
+  let creatorMarginEGP = 0;
+  const remainingPoolBeforeCreatorEGP = roundMoney(
+    Math.max(0, paidNowEGP - platformFeeEGP - finalPartnerSumEGP)
+  );
+  const directMargin = activity?.supplierCustody?.creatorProfitMargin;
+  const creatorUserId =
+    activity?.supplierCustody?.addedByUserId || activity?.createdById;
+  const creatorName =
+    activity?.supplierCustody?.addedByUserName ||
+    activity?.createdByName ||
+    'منشئ النشاط (صاحب الصفحة)';
+
+  if (
+    paidNowEGP > 0 &&
+    activity?.supplierCustody?.isExternalSupplier &&
+    directMargin &&
+    creatorUserId &&
+    creatorUserId !== ownerUserId &&
+    remainingPoolBeforeCreatorEGP > 0
+  ) {
+    const baseCollectAfterPlatformEGP = Math.max(0, paidNowEGP - platformFeeEGP);
+    let rawMarginEGP = 0;
+    if (directMargin.profitType === 'percentage') {
+      const pct = Math.max(
+        0,
+        Math.min(
+          100,
+          isEgp
+            ? Number(directMargin.profitValueEGP || 0)
+            : Number(directMargin.profitValueEUR || directMargin.profitValueEGP || 0)
+        )
+      );
+      rawMarginEGP = roundMoney(baseCollectAfterPlatformEGP * (pct / 100));
+    } else {
+      const unitNative = Math.max(
+        0,
+        isEgp ? Number(directMargin.profitValueEGP || 0) : Number(directMargin.profitValueEUR || 0)
+      );
+      const billableUnits = isPrivateBooking
+        ? 1
+        : Math.max(1, (booking.adultsCount || 0) + (booking.childrenCount || 0) * 0.6);
+      rawMarginEGP = roundMoney(unitNative * billableUnits * (isEgp ? 1 : rate) * effectiveRatio);
+    }
+
+    creatorMarginEGP = holdPartnersForFullPayment
+      ? 0
+      : roundMoney(Math.min(remainingPoolBeforeCreatorEGP, rawMarginEGP));
+
+    if (creatorMarginEGP > 0 || (holdPartnersForFullPayment && rawMarginEGP > 0)) {
+      const creatorWallet = findWalletForParty(
+        wallets,
+        creatorUserId,
+        `prof-${creatorUserId}`,
+        creatorName,
+        'activity_owner'
+      );
+      payouts.push({
+        id: `po-${booking.id}-creator-margin`,
+        partnerKey: 'creator_margin',
+        partnerRole: 'creator_margin',
+        partyUserId: creatorUserId,
+        partyProfileId: `prof-${creatorUserId}`,
+        partyName: creatorName,
+        walletId: creatorWallet?.id,
+        amountEGP: creatorMarginEGP,
+        amountEUR: roundMoney(creatorMarginEGP / rate),
+        calculationNote: holdPartnersForFullPayment
+          ? 'هامش الربح المباشر لصاحب الصفحة — معلق لحين التحصيل الكامل'
+          : directMargin.profitType === 'percentage'
+            ? `هامش الربح المباشر لصاحب الصفحة (${isEgp ? directMargin.profitValueEGP : directMargin.profitValueEUR || directMargin.profitValueEGP}%)`
+            : `هامش الربح المباشر الثابت لصاحب الصفحة (${isEgp ? `${directMargin.profitValueEGP} ج.م` : `€${directMargin.profitValueEUR}`})`,
+        status: holdPartnersForFullPayment ? 'pending_collection' : 'credited'
+      });
+    }
+  }
+
+  const ownerNetEGP = roundMoney(Math.max(0, remainingPoolBeforeCreatorEGP - creatorMarginEGP));
   const ownerNetEUR = roundMoney(ownerNetEGP / rate);
 
   if (ownerNetEGP > 0) {
@@ -695,7 +850,9 @@ export function computeBookingPartnerAllocations(params: {
       amountEUR: ownerNetEUR,
       calculationNote: holdPartnersForFullPayment
         ? 'محصل العربون لصاحب النشاط (حصص الشركاء معلقة لحين التحصيل الكامل)'
-        : 'صافي عائد مالك النشاط على السعر الأساسي بعد خصم حصص الشركاء',
+        : creatorMarginEGP > 0
+          ? 'صافي عائد المالك الفعلي للنشاط بعد خصم حصص الشركاء وهامش الربح المباشر'
+          : 'صافي عائد مالك النشاط على السعر الأساسي بعد خصم حصص الشركاء',
       status: 'credited'
     });
   }

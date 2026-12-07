@@ -1,4 +1,4 @@
-import type { CustomerAudiencePricing } from './activity';
+import type { CustomerAudiencePricing, ExternalOwnerProfitMargin } from './activity';
 
 export type SupplierPlatformStatus = 'pending_signup' | 'subscribed';
 
@@ -28,6 +28,7 @@ export interface SupplierPricingJournalEntry {
   entityId: string;
   entityName: string;
   pricingSnapshot: CustomerAudiencePricing;
+  creatorProfitMarginSnapshot?: ExternalOwnerProfitMargin;
   recordedAt: string;
   status: 'recorded_for_supplier' | 'transferred_to_supplier';
   claimedUserId?: string;

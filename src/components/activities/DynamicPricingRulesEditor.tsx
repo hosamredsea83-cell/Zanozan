@@ -314,7 +314,7 @@ function hydrateInitialRules(activity: PricingEditorEntity): ActiveRuleState[] {
         discountType: firstPromo.discountType,
         value: firstPromo.valueEGP,
         requiresCode: false,
-        promoCode: 'ZANOZA15',
+        promoCode: 'SANOSA15',
         startDate: firstPromo.startDate,
         endDate: firstPromo.endDate
       }
@@ -870,7 +870,7 @@ export function DynamicPricingRulesEditor<T extends PricingEditorEntity>({
               return (
                 <div
                   key={rule.id}
-                  className="bg-slate-950 border border-cyan-500/30 rounded-xl overflow-hidden transition-all animate-fade-in"
+                  className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden transition-all animate-fade-in"
                 >
                   <div className="px-4 py-2.5 bg-slate-900/80 border-b border-slate-800 flex items-center justify-between gap-2">
                     <button
@@ -990,7 +990,7 @@ export function DynamicPricingRulesEditor<T extends PricingEditorEntity>({
               return (
                 <div
                   key={rule.id}
-                  className="bg-slate-950 border border-amber-500/30 rounded-xl overflow-hidden transition-all animate-fade-in"
+                  className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden transition-all animate-fade-in"
                 >
                   <div className="px-4 py-2.5 bg-slate-900/80 border-b border-slate-800 flex items-center justify-between gap-2">
                     <button
@@ -998,9 +998,9 @@ export function DynamicPricingRulesEditor<T extends PricingEditorEntity>({
                       onClick={() => handleToggleExpand(rule.id)}
                       className="flex items-center gap-2 text-right flex-1 min-w-0 cursor-pointer"
                     >
-                      <Globe className="w-4 h-4 text-amber-400 shrink-0" />
+                      <Globe className="w-4 h-4 text-cyan-400 shrink-0" />
                       <span className="text-xs font-bold text-white">تسعير السائح الأجنبي (Foreigner Rate)</span>
-                      <span className="text-[10px] font-mono bg-amber-950/70 text-amber-300 border border-amber-800/50 px-2 py-0.5 rounded truncate">
+                      <span className="text-[10px] font-mono bg-cyan-950/70 text-cyan-300 border border-cyan-800/50 px-2 py-0.5 rounded truncate">
                         {adultLabel}: {rule.config.adultPrice} {rule.config.currency} · {childLabel}:{' '}
                         {rule.config.childPrice === 0 ? 'مجاني' : `${rule.config.childPrice} ${rule.config.currency}`} · {infantLabel}:{' '}
                         {rule.config.infantPrice === 0 ? 'مجاني' : `${rule.config.infantPrice} ${rule.config.currency}`}
@@ -1033,7 +1033,7 @@ export function DynamicPricingRulesEditor<T extends PricingEditorEntity>({
                               currency: e.target.value as 'EUR' | 'USD'
                             })
                           }
-                          className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 font-mono text-amber-300"
+                          className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 font-mono text-cyan-300"
                         >
                           <option value="EUR">EUR (€)</option>
                           <option value="USD">USD ($)</option>
@@ -1041,7 +1041,7 @@ export function DynamicPricingRulesEditor<T extends PricingEditorEntity>({
                       </div>
 
                       <div>
-                        <label className="text-[10px] text-amber-300 font-semibold block mb-1">
+                        <label className="text-[10px] text-cyan-300 font-semibold block mb-1">
                           {adultLabel} ({rule.config.currency}) *
                         </label>
                         <input
@@ -1053,7 +1053,7 @@ export function DynamicPricingRulesEditor<T extends PricingEditorEntity>({
                               adultPrice: Math.max(0, parseInt(e.target.value) || 0)
                             })
                           }
-                          className="w-full bg-slate-900 border border-amber-500/40 rounded-lg px-2.5 py-2 font-mono text-white font-bold focus:outline-none focus:border-amber-400"
+                          className="w-full bg-slate-900 border border-cyan-500/40 rounded-lg px-2.5 py-2 font-mono text-white font-bold focus:outline-none focus:border-cyan-400"
                         />
                       </div>
 
@@ -1136,7 +1136,7 @@ export function DynamicPricingRulesEditor<T extends PricingEditorEntity>({
               return (
                 <div
                   key={rule.id}
-                  className="bg-slate-950 border border-violet-500/30 rounded-xl overflow-hidden transition-all animate-fade-in"
+                  className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden transition-all animate-fade-in"
                 >
                   <div className="px-4 py-2.5 bg-slate-900/80 border-b border-slate-800 flex items-center justify-between gap-2">
                     <button
@@ -1144,9 +1144,9 @@ export function DynamicPricingRulesEditor<T extends PricingEditorEntity>({
                       onClick={() => handleToggleExpand(rule.id)}
                       className="flex items-center gap-2 text-right flex-1 min-w-0 cursor-pointer"
                     >
-                      <Building2 className="w-4 h-4 text-violet-400 shrink-0" />
+                      <Building2 className="w-4 h-4 text-cyan-400 shrink-0" />
                       <span className="text-xs font-bold text-white">أسعار الشركات والوكلاء (B2B)</span>
-                      <span className="text-[10px] font-mono bg-violet-950/70 text-violet-300 border border-violet-800/50 px-2 py-0.5 rounded truncate">
+                      <span className="text-[10px] font-mono bg-cyan-950/70 text-cyan-300 border border-cyan-800/50 px-2 py-0.5 rounded truncate">
                         مصري ({adultLabel}): {effLocalAdult} {currencyLabel} · أجنبي ({adultLabel}): €{effForeignAdult}
                       </span>
                       {rule.isExpanded ? (
@@ -1199,7 +1199,7 @@ export function DynamicPricingRulesEditor<T extends PricingEditorEntity>({
                                   discountPercent: Math.max(0, Math.min(90, parseInt(e.target.value) || 0))
                                 })
                               }
-                              className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 font-mono text-violet-300 font-bold"
+                              className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 font-mono text-cyan-300 font-bold"
                             />
                           </div>
                         )}
@@ -1208,7 +1208,7 @@ export function DynamicPricingRulesEditor<T extends PricingEditorEntity>({
                       {/* تقسيم أسعار الشركات إلى قسمين: بند المصريين + بند الأجانب (بالغ · طفل · رضيع لكل قسم) */}
                       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
                         {/* القسم الأول: بند المصريين للشركات */}
-                        <div className="bg-slate-900/70 border border-cyan-500/30 rounded-xl p-3.5 space-y-3">
+                        <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-3.5 space-y-3">
                           <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                             <span className="text-xs font-bold text-cyan-300 flex items-center gap-1.5">
                               <Globe className="w-3.5 h-3.5" />
@@ -1285,9 +1285,9 @@ export function DynamicPricingRulesEditor<T extends PricingEditorEntity>({
                         </div>
 
                         {/* القسم الثاني: بند الأجانب للشركات */}
-                        <div className="bg-slate-900/70 border border-amber-500/30 rounded-xl p-3.5 space-y-3">
+                        <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-3.5 space-y-3">
                           <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                            <span className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                            <span className="text-xs font-bold text-cyan-300 flex items-center gap-1.5">
                               <Globe className="w-3.5 h-3.5" />
                               <span>بند الأجانب — أسعار الشركات (€)</span>
                             </span>
@@ -1296,7 +1296,7 @@ export function DynamicPricingRulesEditor<T extends PricingEditorEntity>({
 
                           <div className="grid grid-cols-3 gap-2.5">
                             <div>
-                              <label className="text-[10px] text-amber-300 font-semibold block mb-1">
+                              <label className="text-[10px] text-cyan-300 font-semibold block mb-1">
                                 {adultLabel} (€) *
                               </label>
                               <input
@@ -1309,7 +1309,7 @@ export function DynamicPricingRulesEditor<T extends PricingEditorEntity>({
                                     adultPriceForeign: Math.max(0, parseInt(e.target.value) || 0)
                                   })
                                 }
-                                className="w-full bg-slate-950 border border-amber-500/40 disabled:opacity-70 rounded-lg px-2.5 py-2 font-mono text-amber-300 font-bold"
+                                className="w-full bg-slate-950 border border-cyan-500/40 disabled:opacity-70 rounded-lg px-2.5 py-2 font-mono text-white font-bold"
                               />
                             </div>
 
@@ -1371,7 +1371,7 @@ export function DynamicPricingRulesEditor<T extends PricingEditorEntity>({
               return (
                 <div
                   key={rule.id}
-                  className="bg-slate-950 border border-cyan-500/30 rounded-xl overflow-hidden transition-all animate-fade-in"
+                  className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden transition-all animate-fade-in"
                 >
                   <div className="px-4 py-2.5 bg-slate-900/80 border-b border-slate-800 flex items-center justify-between gap-2">
                     <button
@@ -1447,7 +1447,7 @@ export function DynamicPricingRulesEditor<T extends PricingEditorEntity>({
                               totalPriceForeign: Math.max(0, parseInt(e.target.value) || 0)
                             })
                           }
-                          className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 font-mono text-amber-300 font-bold"
+                          className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 font-mono text-cyan-300 font-bold"
                         />
                       </div>
 
@@ -1475,7 +1475,7 @@ export function DynamicPricingRulesEditor<T extends PricingEditorEntity>({
             return (
               <div
                 key={rule.id}
-                className="bg-slate-950 border border-rose-500/30 rounded-xl overflow-hidden transition-all animate-fade-in"
+                className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden transition-all animate-fade-in"
               >
                 <div className="px-4 py-2.5 bg-slate-900/80 border-b border-slate-800 flex items-center justify-between gap-2">
                   <button
@@ -1483,9 +1483,9 @@ export function DynamicPricingRulesEditor<T extends PricingEditorEntity>({
                     onClick={() => handleToggleExpand(rule.id)}
                     className="flex items-center gap-2 text-right flex-1 min-w-0 cursor-pointer"
                   >
-                    <Tag className="w-4 h-4 text-rose-400 shrink-0" />
+                    <Tag className="w-4 h-4 text-cyan-400 shrink-0" />
                     <span className="text-xs font-bold text-white">خصم / عرض ترويجي</span>
-                    <span className="text-[10px] font-mono bg-rose-950/70 text-rose-300 border border-rose-800/50 px-2 py-0.5 rounded truncate">
+                    <span className="text-[10px] font-mono bg-cyan-950/70 text-cyan-300 border border-cyan-800/50 px-2 py-0.5 rounded truncate">
                       {rule.config.title}: {rule.config.value}
                       {rule.config.discountType === 'percentage' ? '%' : ` ${currencyLabel}`}
                     </span>
@@ -1547,7 +1547,7 @@ export function DynamicPricingRulesEditor<T extends PricingEditorEntity>({
                             value: Math.max(0, parseInt(e.target.value) || 0)
                           })
                         }
-                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 font-mono text-rose-300 font-bold"
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 font-mono text-cyan-300 font-bold"
                       />
                     </div>
 

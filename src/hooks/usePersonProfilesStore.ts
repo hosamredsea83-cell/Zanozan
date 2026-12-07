@@ -13,6 +13,7 @@ import {
   type BilateralLedgerEntry,
   type BilateralLedgerEntryType,
   type BilateralLedgerSourceType,
+  type PartnerVerificationStatus,
   type PersonProfile,
   type PersonProfileRole,
   type PersonSubscriptionStatus,
@@ -51,6 +52,11 @@ export interface CreateOrUpdateProfileInput {
   notes?: string;
   linkedUserId?: string;
   subscriptionStatus?: PersonSubscriptionStatus;
+  verificationStatus?: PartnerVerificationStatus;
+  partnerRoleTypeIds?: string[];
+  partnerOnboardingFields?: Record<string, string>;
+  invitedBySubscriberId?: string;
+  invitedByCompanyName?: string;
 }
 
 export interface PhoneSignupClaimInput {
@@ -166,7 +172,7 @@ export function usePersonProfilesStore(params: {
             name: 'كريم عبد العزيز',
             companyName: 'أسطول النقل السياحي',
             phone: '+201144556677',
-            email: 'karim.driver@zanoza.com',
+            email: 'karim.driver@sanosa.com',
             tier: 'سائق نقل سياحي',
             roles: ['platform_member', 'driver_vehicle_owner'],
             notes: 'سائق توصيل سياحي معتمد'
@@ -176,7 +182,7 @@ export function usePersonProfilesStore(params: {
             name: 'حسن الشاذلي (مرشد سياحي)',
             companyName: 'فريق الإرشاد السياحي المعتمد',
             phone: '+201033445566',
-            email: 'hassan.guide@zanoza.com',
+            email: 'hassan.guide@sanosa.com',
             tier: 'مرشد ومرافق سياحي',
             roles: ['platform_member', 'crew_rep'],
             notes: 'مرشد سياحي معتمد للأنشطة والرحلات'
@@ -186,7 +192,7 @@ export function usePersonProfilesStore(params: {
             name: 'يوسف المنصور (مندوب مبيعات)',
             companyName: 'شبكة مندوبي المبيعات والحجز',
             phone: '+201066778899',
-            email: 'youssef.sales@zanoza.com',
+            email: 'youssef.sales@sanosa.com',
             tier: 'مندوب مبيعات وعمولات',
             roles: ['platform_member', 'crew_rep'],
             notes: 'مندوب مبيعات وحجز ميداني'
@@ -369,6 +375,14 @@ export function usePersonProfilesStore(params: {
         email: input.email?.trim() || existing.email,
         tier: input.tier?.trim() || existing.tier,
         roles: input.roles.length > 0 ? input.roles : existing.roles,
+        subscriptionStatus: input.subscriptionStatus ?? existing.subscriptionStatus,
+        verificationStatus: input.verificationStatus ?? existing.verificationStatus,
+        partnerRoleTypeIds: input.partnerRoleTypeIds ?? existing.partnerRoleTypeIds,
+        partnerOnboardingFields:
+          input.partnerOnboardingFields ?? existing.partnerOnboardingFields,
+        invitedBySubscriberId: input.invitedBySubscriberId ?? existing.invitedBySubscriberId,
+        invitedByCompanyName: input.invitedByCompanyName ?? existing.invitedByCompanyName,
+        linkedUserId: input.linkedUserId ?? existing.linkedUserId,
         notes: input.notes?.trim() ?? existing.notes,
         updatedAt: todayIso
       };
@@ -402,12 +416,23 @@ export function usePersonProfilesStore(params: {
       roles: input.roles.length > 0 ? input.roles : ['activity_owner'],
       subscriptionStatus:
         input.subscriptionStatus || (matchedUser ? 'claim_requested' : 'external_pending'),
+      verificationStatus: input.verificationStatus,
+      partnerRoleTypeIds: input.partnerRoleTypeIds,
+      partnerOnboardingFields: input.partnerOnboardingFields,
+      invitedBySubscriberId: input.invitedBySubscriberId,
+      invitedByCompanyName: input.invitedByCompanyName,
       linkedUserId: input.linkedUserId,
-      addedByUserId: input.linkedUserId || currentUser.id,
-      addedByUserName: input.linkedUserId ? input.name.trim() : currentUser.name,
-      addedByCompanyName: input.linkedUserId
-        ? input.companyName.trim() || 'حساب مشترك مسجل'
-        : currentUser.companyName,
+      addedByUserId: input.invitedBySubscriberId || input.linkedUserId || currentUser.id,
+      addedByUserName: input.invitedByCompanyName
+        ? input.invitedByCompanyName
+        : input.linkedUserId
+          ? input.name.trim()
+          : currentUser.name,
+      addedByCompanyName:
+        input.invitedByCompanyName ||
+        (input.linkedUserId
+          ? input.companyName.trim() || 'حساب مشترك مسجل'
+          : currentUser.companyName),
       pendingClaim:
         !input.linkedUserId && matchedUser
           ? {
@@ -463,7 +488,7 @@ export function usePersonProfilesStore(params: {
       platformUser = {
         id: `user-phone-${safeSlug}-${Date.now().toString().slice(-4)}`,
         name: input.name.trim(),
-        email: input.email?.trim() || `${safeSlug}@zanoza.com`,
+        email: input.email?.trim() || `${safeSlug}@sanosa.com`,
         companyName: input.companyName.trim() || `${input.name.trim()} للأنشطة والنقل`,
         phone: input.phone.trim(),
         role: 'مشترك بالمنصة (تم التحقق بالهاتف)',
@@ -534,7 +559,8 @@ export function usePersonProfilesStore(params: {
               addedByUserName:
                 act.supplierCustody?.addedByUserName || matchedProfile.addedByUserName,
               addedByCompanyName: act.supplierCustody?.addedByCompanyName,
-              claimedUserId: platformUser.id
+              claimedUserId: platformUser.id,
+              creatorProfitMargin: act.supplierCustody?.creatorProfitMargin
             }
           };
           await saveActivityToDb(nextAct);
@@ -558,7 +584,8 @@ export function usePersonProfilesStore(params: {
               addedByUserName:
                 tr.supplierCustody?.addedByUserName || matchedProfile.addedByUserName,
               addedByCompanyName: tr.supplierCustody?.addedByCompanyName,
-              claimedUserId: platformUser.id
+              claimedUserId: platformUser.id,
+              creatorProfitMargin: tr.supplierCustody?.creatorProfitMargin
             }
           };
           await saveTripToDb(nextTrip);
@@ -688,7 +715,7 @@ export function usePersonProfilesStore(params: {
       platformUser = {
         id: claim.requestedUserId,
         name: claim.requestedUserName,
-        email: target.email || `${claim.requestedUserId}@zanoza.com`,
+        email: target.email || `${claim.requestedUserId}@sanosa.com`,
         companyName: claim.requestedCompany || target.companyName,
         phone: claim.requestedPhone || target.phone,
         role: 'مشترك بالمنصة (تم اعتماد عزل التحكم)',
@@ -748,7 +775,8 @@ export function usePersonProfilesStore(params: {
             addedByUserName: act.supplierCustody?.addedByUserName || target.addedByUserName,
             addedByCompanyName: act.supplierCustody?.addedByCompanyName || target.addedByCompanyName,
             claimedUserId: platformUser.id,
-            claimedAt: nowIso
+            claimedAt: nowIso,
+            creatorProfitMargin: act.supplierCustody?.creatorProfitMargin
           }
         };
         await saveActivityToDb(migrated);
@@ -786,7 +814,8 @@ export function usePersonProfilesStore(params: {
             addedByUserName: tr.supplierCustody?.addedByUserName || target.addedByUserName,
             addedByCompanyName: tr.supplierCustody?.addedByCompanyName || target.addedByCompanyName,
             claimedUserId: platformUser.id,
-            claimedAt: nowIso
+            claimedAt: nowIso,
+            creatorProfitMargin: tr.supplierCustody?.creatorProfitMargin
           }
         };
         await saveTripToDb(migrated);
@@ -1396,6 +1425,37 @@ export function usePersonProfilesStore(params: {
     return vehicle;
   };
 
+  const updatePartnerVerificationStatus = async (
+    profileId: string,
+    verificationStatus: PartnerVerificationStatus
+  ): Promise<PersonProfile | null> => {
+    const existing = personProfiles.find((p) => p.id === profileId);
+    if (!existing) return null;
+    const todayIso = new Date().toISOString().split('T')[0];
+    const updated: PersonProfile = {
+      ...existing,
+      verificationStatus,
+      tier:
+        verificationStatus === 'verified'
+          ? 'شريك موثّق ومعتمد'
+          : verificationStatus === 'rejected'
+            ? 'يتطلب استكمال التوثيق'
+            : 'شريك قيد المراجعة',
+      updatedAt: todayIso
+    };
+    await savePersonProfileToDb(updated);
+    setPersonProfiles((prev) => prev.map((p) => (p.id === profileId ? updated : p)));
+    onAuditLog?.({
+      actor: currentUser,
+      action: 'status_change',
+      domain: 'partner',
+      entityId: updated.id,
+      entityName: updated.name,
+      summary: `حدّث ${currentUser.name} حالة توثيق الشريك «${updated.name}» إلى «${verificationStatus}»`
+    });
+    return updated;
+  };
+
   return {
     personProfiles,
     bilateralLedger,
@@ -1403,6 +1463,7 @@ export function usePersonProfilesStore(params: {
     pendingClaimsForCurrentUser,
     outgoingClaimsForCurrentUser,
     createOrUpdatePersonProfile,
+    updatePartnerVerificationStatus,
     requestPlatformSignupAndMatchPhone,
     approveClaimAndIsolateControls,
     rejectClaimRequest,

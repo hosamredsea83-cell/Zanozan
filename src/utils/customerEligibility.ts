@@ -65,7 +65,14 @@ export function getNationalityDisplayLabel(
   nationality?: string | null,
   lang: string = 'en'
 ): string {
-  return getCustomerNationalityOptionLabel(nationality, lang);
+  const clean = (nationality || '').trim();
+  if (!clean) {
+    if (lang === 'ar') return 'غير محدد';
+    if (lang === 'de') return 'Nicht festgelegt';
+    if (lang === 'ru') return 'Не указано';
+    return 'Not specified';
+  }
+  return getCustomerNationalityOptionLabel(clean, lang);
 }
 
 export interface CustomerVisibilityContext {
@@ -79,8 +86,8 @@ export function isExperienceVisibleForCustomer(
   item: Pick<Activity | TripRecord, 'status' | 'owner' | 'channels'>,
   customer?: AppUser | CustomerVisibilityContext | null
 ): boolean {
-  // 1. Must be published
-  if (item.status && item.status !== 'published') {
+  // 1. Must be strictly published (draft/paused/archived/pending_review never appear to customers)
+  if (item.status !== 'published') {
     return false;
   }
 
@@ -119,4 +126,25 @@ export function isExperienceVisibleForCustomer(
     return Boolean(ch.tourismMarketplace || ch.mobileApp || ch.b2cCustomers);
   }
   return true;
+}
+
+/**
+ * يتحقق من صلاحية نشر النشاط أو الرحلة للمنفذين والوسطاء والمشتركين الآخرين:
+ * - يجب أن تكون الحالة "منشور" (published) وليست مسودة أو موقوفة أو مؤرشفة.
+ * - يجب أن يكون مفعلاً لها النشر في المنصة العامة أو شبكة الوكلاء B2B أو تطبيق الهاتف أو البوابة العامة.
+ */
+export function isActivityEligibleForPlatformPartnerResale(
+  item: Pick<Activity | TripRecord, 'status' | 'channels'>
+): boolean {
+  if (item.status !== 'published') {
+    return false;
+  }
+  const ch = item.channels;
+  if (!ch) return false;
+  return Boolean(
+    ch.tourismMarketplace ||
+    ch.b2bAgencies ||
+    ch.mobileApp ||
+    ch.b2cCustomers
+  );
 }

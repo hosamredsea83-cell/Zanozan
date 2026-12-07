@@ -7,6 +7,7 @@ import type {
   PricingPropertyItem,
   SeasonalDiscount
 } from '../../types/activity';
+import type { TripRecord } from '../../types/trip';
 import type { AppUser } from '../../types/auth';
 import type { EquipmentItem, EquipmentPropertyItem, EquipmentTypeDefinition } from '../../types/equipment';
 import type {
@@ -41,11 +42,16 @@ import type {
   RegisteredSupplierRecord,
   SupplierPricingJournalEntry
 } from '../../types/supplierJournal';
+import type {
+  SubscriberActivityProfitEntry,
+  UpsertSubscriberResaleInput
+} from '../../hooks/useSubscriberResaleStore';
 
 interface ActivitiesSectionProps {
   currentNavKey: NavigationItemKey;
   currentUser: AppUser;
   activities: Activity[];
+  trips?: TripRecord[];
   equipments: EquipmentItem[];
   equipmentTypes: EquipmentTypeDefinition[];
   equipmentUnitKinds?: EquipmentUnitKindItem[];
@@ -128,12 +134,19 @@ interface ActivitiesSectionProps {
     computedItems: Array<{ item: OperationalCostLineItem; impactEGP: number }>;
   }) => Promise<number>;
   onOpenOperationalCosts?: (entityType: CostEntityType, entityId: string) => void;
+  subscriberResaleMarkups?: Record<string, SubscriberActivityProfitEntry>;
+  onUpsertSubscriberResaleMarkup?: (input: UpsertSubscriberResaleInput) => void;
+  onRemoveSubscriberResaleMarkup?: (activityId: string, activityName?: string) => void;
+  marketplaceExcludeOwnDefault?: boolean;
+  marketplacePickerNonce?: number;
+  onOpenPartnerActivitiesPicker?: () => void;
 }
 
 export const ActivitiesSection: React.FC<ActivitiesSectionProps> = ({
   currentNavKey,
   currentUser,
   activities,
+  trips = [],
   equipments,
   equipmentTypes,
   equipmentUnitKinds = [],
@@ -187,7 +200,13 @@ export const ActivitiesSection: React.FC<ActivitiesSectionProps> = ({
   personProfiles = [],
   onSaveCostProfile,
   onSyncCostItemsToLedger,
-  onOpenOperationalCosts
+  onOpenOperationalCosts,
+  subscriberResaleMarkups = {},
+  onUpsertSubscriberResaleMarkup,
+  onRemoveSubscriberResaleMarkup,
+  marketplaceExcludeOwnDefault = false,
+  marketplacePickerNonce = 0,
+  onOpenPartnerActivitiesPicker
 }) => {
   return (
     <>
@@ -229,6 +248,7 @@ export const ActivitiesSection: React.FC<ActivitiesSectionProps> = ({
             onCreateInclusionItem={onCreateInclusionItem}
             onNavigateToCustomSpecs={() => onNavigate('unified_reference')}
             onNavigateToAddonsLibrary={() => onNavigate('unified_reference')}
+            onNavigateToAddSubscriberUser={() => onNavigate('user_add')}
             categoryTree={categoryTree}
             onAddCategoryToTree={onAddCategoryToTree}
             registeredSuppliers={registeredSuppliers}
@@ -270,18 +290,26 @@ export const ActivitiesSection: React.FC<ActivitiesSectionProps> = ({
       {currentNavKey === 'activity_collections' && (
         <CollectionsManager
           activities={activities}
+          trips={trips}
           currentUser={currentUser}
           collections={activityCollections}
           onCollectionsChange={setActivityCollections}
           onNavigateToActivityAdd={() => onNewActivity()}
+          onNavigateToSiteSettings={() => onNavigate('site_basic_settings')}
         />
       )}
 
       {currentNavKey === 'activity_manage' && (
         <ActivityList
           activities={activities}
+          trips={trips}
           currentUser={currentUser}
-          onSelectActivity={(act) => onPreviewActivity(act, false)}
+          onSelectActivity={(act) => {
+            const isResaleCopy = Boolean(
+              (act as { _resellerProfitApplied?: boolean })._resellerProfitApplied
+            );
+            onPreviewActivity(act, isResaleCopy);
+          }}
           onEditActivity={(act) => {
             setSelectedActivityForEdit(act);
             setIsEditingActivity(true);
@@ -293,12 +321,21 @@ export const ActivitiesSection: React.FC<ActivitiesSectionProps> = ({
           selectedCompareIds={selectedCompareIds}
           equipments={equipments}
           equipmentTypes={equipmentTypes}
+          subscriberResaleMarkups={subscriberResaleMarkups}
+          onUpsertSubscriberResaleMarkup={onUpsertSubscriberResaleMarkup}
+          onRemoveSubscriberResaleMarkup={onRemoveSubscriberResaleMarkup}
+          onNavigateToMarketplace={() =>
+            onOpenPartnerActivitiesPicker
+              ? onOpenPartnerActivitiesPicker()
+              : onNavigate('activity_marketplace')
+          }
         />
       )}
 
       {currentNavKey === 'activity_marketplace' && (
         <ActivitiesMarketplace
           activities={activities}
+          trips={trips}
           currentUser={currentUser}
           favoriteIds={favoriteIds}
           onToggleFavorite={onToggleFavorite}
@@ -308,7 +345,10 @@ export const ActivitiesSection: React.FC<ActivitiesSectionProps> = ({
           onNavigate={onNavigate}
           onSelectActivity={(act) => {
             const isOwn = activityBelongsToOwner(act, currentUser);
-            onPreviewActivity(act, !isOwn);
+            const isResaleCopy = Boolean(
+              (act as { _resellerProfitApplied?: boolean })._resellerProfitApplied
+            );
+            onPreviewActivity(act, !isOwn || isResaleCopy);
           }}
           onEditActivity={(act) => {
             setSelectedActivityForEdit(act);
@@ -318,6 +358,11 @@ export const ActivitiesSection: React.FC<ActivitiesSectionProps> = ({
           equipments={equipments}
           equipmentTypes={equipmentTypes}
           platformPricingSettings={platformPricingSettings}
+          resaleMarkupsByKey={subscriberResaleMarkups}
+          onUpsertResaleMarkup={onUpsertSubscriberResaleMarkup}
+          onRemoveResaleMarkup={onRemoveSubscriberResaleMarkup}
+          defaultExcludeOwnActivities={marketplaceExcludeOwnDefault}
+          pickerModeNonce={marketplacePickerNonce}
         />
       )}
 

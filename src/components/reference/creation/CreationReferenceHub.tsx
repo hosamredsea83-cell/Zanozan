@@ -361,9 +361,9 @@ export const CreationReferenceHub: React.FC<CreationReferenceHubProps> = ({
       {showEmptyState ? (
         <div className="space-y-6">
           {/* Hero Banner with Big Call to Action */}
-          <div className="bg-gradient-to-b from-slate-900 to-slate-950 border border-slate-800 rounded-3xl p-6 sm:p-10 text-center relative overflow-hidden shadow-2xl">
-            <div className="absolute top-0 right-1/4 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
-            <div className="absolute bottom-0 left-1/4 w-96 h-96 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
+          <div className="zanoza-hero-surface border rounded-3xl p-6 sm:p-10 text-center relative overflow-hidden shadow-sm">
+            <div className="absolute top-0 right-1/4 w-96 h-96 zanoza-hero-glow rounded-full blur-3xl pointer-events-none" />
+            <div className="absolute bottom-0 left-1/4 w-96 h-96 zanoza-hero-glow rounded-full blur-3xl pointer-events-none" />
 
             {!isTrulyEmpty && (
               <div className="absolute top-4 left-4 z-10 flex items-center gap-2 bg-slate-900/90 border border-slate-700/80 px-3 py-1.5 rounded-xl text-xs">
@@ -399,9 +399,9 @@ export const CreationReferenceHub: React.FC<CreationReferenceHubProps> = ({
                 <button
                   type="button"
                   onClick={() => onAddNewActivity()}
-                  className="w-full sm:w-auto px-8 py-3.5 bg-gradient-to-r from-cyan-600 via-cyan-500 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-bold rounded-2xl shadow-xl shadow-cyan-900/40 flex items-center justify-center gap-2.5 text-sm transition-all transform hover:scale-[1.02] cursor-pointer"
+                  className="w-full sm:w-auto px-8 py-3.5 zanoza-accent-btn font-bold rounded-2xl shadow-lg flex items-center justify-center gap-2.5 text-sm transition-all transform hover:scale-[1.02] cursor-pointer"
                 >
-                  <PlusCircle className="w-5 h-5 text-white" />
+                  <PlusCircle className="w-5 h-5" />
                   <span>{terms.emptyPrimaryCta}</span>
                 </button>
 
@@ -409,7 +409,7 @@ export const CreationReferenceHub: React.FC<CreationReferenceHubProps> = ({
                   <button
                     type="button"
                     onClick={onNavigateToCollections}
-                    className="w-full sm:w-auto px-5 py-3.5 bg-slate-850 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700 text-xs font-semibold rounded-2xl transition flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full sm:w-auto px-5 py-3.5 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 text-xs font-semibold rounded-2xl transition flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Layers className="w-4 h-4 text-cyan-400" />
                     <span>إضافة مجموعات سياحية</span>
@@ -438,10 +438,10 @@ export const CreationReferenceHub: React.FC<CreationReferenceHubProps> = ({
                 <div
                   key={template.id}
                   onClick={() => onAddNewActivity(template.categoryKey)}
-                  className="bg-slate-900 border border-slate-800 hover:border-cyan-500/60 rounded-2xl overflow-hidden transition-all duration-300 group cursor-pointer flex flex-col justify-between hover:shadow-2xl hover:shadow-cyan-950/50 hover:-translate-y-1"
+                  className="bg-slate-900 border border-slate-800 hover:border-cyan-500/60 rounded-2xl overflow-hidden transition-all duration-300 group cursor-pointer flex flex-col justify-between hover:shadow-lg hover:-translate-y-1"
                 >
                   <div>
-                    <div className="relative h-48 w-full overflow-hidden bg-slate-950">
+                    <div className="relative h-48 w-full overflow-hidden bg-slate-950 zanoza-media-overlay">
                       <img
                         src={template.image}
                         alt={template.title}
@@ -489,7 +489,7 @@ export const CreationReferenceHub: React.FC<CreationReferenceHubProps> = ({
       ) : (
         <div className="space-y-6">
           {/* Header Card */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div className="zanoza-hero-surface border rounded-2xl p-5 sm:p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
             <div>
               <div className="flex items-center gap-2 text-xs text-cyan-400 font-semibold mb-1">
                 <Compass className="w-4 h-4" />
@@ -533,7 +533,7 @@ export const CreationReferenceHub: React.FC<CreationReferenceHubProps> = ({
                 type="button"
                 onClick={() => setForceEmptyState(true)}
                 title="معاينة الصفحة الفارغة بالأربع صور"
-                className="px-2.5 py-2.5 bg-slate-800 hover:bg-slate-750 text-slate-400 hover:text-cyan-300 text-xs rounded-xl border border-slate-700"
+                className="px-2.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-cyan-300 text-xs rounded-xl border border-slate-700 transition-colors"
               >
                 معاينة شاشة البداية
               </button>

@@ -582,11 +582,17 @@ export const AdditionsHubView: React.FC<AdditionsHubViewProps> = ({
           personNationalityType === 'egyptian'
             ? 'مصر'
             : personNationalityText.trim() || 'جنسية أجنبية';
+        const resolvedLang: CustomerLanguageCode =
+          personNationalityType === 'egyptian'
+            ? 'ar'
+            : personPreferredLanguage === 'ar'
+              ? 'en'
+              : personPreferredLanguage;
         onCreateCustomer({
           name: cleanName,
           phone: cleanPhone,
           nationality: resolvedNat,
-          preferredLanguage: personPreferredLanguage
+          preferredLanguage: resolvedLang
         });
         setPersonName('');
         setPersonPhone('');
@@ -1288,38 +1294,40 @@ export const AdditionsHubView: React.FC<AdditionsHubViewProps> = ({
                   </div>
 
                   {personNationalityType === 'foreigner' && (
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-slate-300 block">
-                        الدولة / الجنسية
-                      </label>
-                      <input
-                        type="text"
-                        value={personNationalityText}
-                        onChange={(e) => setPersonNationalityText(e.target.value)}
-                        placeholder="ألماني / إنجليزي / إيطالي..."
-                        className="w-full min-h-[42px] bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
-                      />
-                    </div>
-                  )}
+                    <>
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-slate-300 block">
+                          الدولة / الجنسية
+                        </label>
+                        <input
+                          type="text"
+                          value={personNationalityText}
+                          onChange={(e) => setPersonNationalityText(e.target.value)}
+                          placeholder="ألماني / إنجليزي / إيطالي..."
+                          className="w-full min-h-[42px] bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                        />
+                      </div>
 
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-slate-300 block">
-                      لغة العميل (إنجليزي - ألماني - روسي) *
-                    </label>
-                    <select
-                      value={personPreferredLanguage}
-                      onChange={(e) =>
-                        setPersonPreferredLanguage(normalizeCustomerLanguage(e.target.value))
-                      }
-                      className="w-full min-h-[42px] bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-cyan-500"
-                    >
-                      {CUSTOMER_LANGUAGE_OPTIONS.map((opt) => (
-                        <option key={opt.code} value={opt.code}>
-                          {opt.labelAr}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-semibold text-slate-300 block">
+                          لغة العميل (إنجليزي - ألماني - روسي) *
+                        </label>
+                        <select
+                          value={personPreferredLanguage === 'ar' ? 'en' : personPreferredLanguage}
+                          onChange={(e) =>
+                            setPersonPreferredLanguage(normalizeCustomerLanguage(e.target.value))
+                          }
+                          className="w-full min-h-[42px] bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none focus:border-cyan-500"
+                        >
+                          {CUSTOMER_LANGUAGE_OPTIONS.map((opt) => (
+                            <option key={opt.code} value={opt.code}>
+                              {opt.labelAr}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </>
+                  )}
                 </>
               ) : (
                 <>
@@ -1633,8 +1641,8 @@ export const AdditionsHubView: React.FC<AdditionsHubViewProps> = ({
               <div className="space-y-2">
                 <label className="text-xs font-semibold text-slate-300 block">
                   {costScope === 'internal'
-                    ? 'بند صاحب النشاط (مستدعى من المرجع الموحد)'
-                    : 'نوع الشريك (مستدعى من المرجع الموحد)'}
+                    ? 'بند صاحب النشاط (مستدعى من إدارة المرجع)'
+                    : 'نوع الشريك (مستدعى من إدارة المرجع)'}
                 </label>
                 {activeCostRefItems.length > 0 ? (
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">

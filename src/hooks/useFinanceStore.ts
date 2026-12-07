@@ -8,12 +8,13 @@ import type {
   TransferTransaction,
   Wallet
 } from '../types/finance';
+import type { PartnerPenaltyRecord } from '../types/coordinator';
 import type { PersonProfile } from '../types/personProfile';
 import type { TripFinancialRecord } from '../types/tripCostRecord';
 import type { LogAuditEventInput } from './useAuditLogStore';
 import { formatAuditTimestamp } from '../types/audit';
 import { fetchDomainStore, saveDomainStore } from '../services/serverStoreSync';
-import { ensurePartyWallets } from '../utils/financialSettlementEngine';
+import { ensurePartyWallets, findWalletForParty } from '../utils/financialSettlementEngine';
 
 interface PersistedFinanceState {
   wallets: Wallet[];
@@ -22,6 +23,7 @@ interface PersistedFinanceState {
   settlements: FinancialSettlement[];
   allocations: BookingFinancialAllocation[];
   transferredTripRecordIds?: string[];
+  appliedPenaltyIds?: string[];
 }
 
 const FINANCE_STATE_STORAGE_KEY = 'zanoza_finance_state_v1';
@@ -44,6 +46,9 @@ function readLocalFinanceState(): PersistedFinanceState {
       allocations: Array.isArray(parsed.allocations) ? parsed.allocations : [],
       transferredTripRecordIds: Array.isArray(parsed.transferredTripRecordIds)
         ? parsed.transferredTripRecordIds
+        : [],
+      appliedPenaltyIds: Array.isArray(parsed.appliedPenaltyIds)
+        ? parsed.appliedPenaltyIds
         : []
     };
   } catch {
@@ -53,7 +58,8 @@ function readLocalFinanceState(): PersistedFinanceState {
       transfers: [],
       settlements: [],
       allocations: [],
-      transferredTripRecordIds: []
+      transferredTripRecordIds: [],
+      appliedPenaltyIds: []
     };
   }
 }
@@ -73,6 +79,11 @@ export function useFinanceStore(
   const [transferredTripRecordIds, setTransferredTripRecordIds] = useState<string[]>(
     initialLocal.transferredTripRecordIds || []
   );
+  const [appliedPenaltyIds, setAppliedPenaltyIds] = useState<string[]>(
+    initialLocal.appliedPenaltyIds || []
+  );
+  const appliedPenaltyIdsRef = useRef(appliedPenaltyIds);
+  appliedPenaltyIdsRef.current = appliedPenaltyIds;
   const hasHydratedServer = useRef(false);
 
   useEffect(() => {
@@ -88,6 +99,9 @@ export function useFinanceStore(
           if (Array.isArray(serverState.allocations)) setAllocations(serverState.allocations);
           if (Array.isArray(serverState.transferredTripRecordIds)) {
             setTransferredTripRecordIds(serverState.transferredTripRecordIds);
+          }
+          if (Array.isArray(serverState.appliedPenaltyIds)) {
+            setAppliedPenaltyIds(serverState.appliedPenaltyIds);
           }
         }
         hasHydratedServer.current = true;
@@ -107,7 +121,8 @@ export function useFinanceStore(
       transfers,
       settlements,
       allocations,
-      transferredTripRecordIds
+      transferredTripRecordIds,
+      appliedPenaltyIds
     };
     try {
       window.localStorage.setItem(FINANCE_STATE_STORAGE_KEY, JSON.stringify(payload));
@@ -117,7 +132,7 @@ export function useFinanceStore(
     if (hasHydratedServer.current) {
       void saveDomainStore('finance_state', payload);
     }
-  }, [wallets, collections, transfers, settlements, allocations, transferredTripRecordIds]);
+  }, [wallets, collections, transfers, settlements, allocations, transferredTripRecordIds, appliedPenaltyIds]);
 
   const ensureWalletsForParties = useCallback(
     (users: AppUser[], personProfiles: PersonProfile[]) => {
@@ -149,7 +164,7 @@ export function useFinanceStore(
         partyId: `party-man-${slug}`,
         partyName: input.partyName.trim(),
         role: input.role,
-        organization: input.organization?.trim() || 'منصة ZanoZa',
+        organization: input.organization?.trim() || 'منصة SanoSa',
         phone: input.phone?.trim() || undefined,
         balanceEUR: Number(input.initialBalanceEUR || 0),
         cashOnHandEGP: 0,
@@ -619,6 +634,46 @@ export function useFinanceStore(
     [transferredTripRecordIds]
   );
 
+  const recordPartnerPenaltyDeduction = useCallback(
+    (penalty: PartnerPenaltyRecord, eurToEgpRate = 52) => {
+      if (!penalty || penalty.amountEGP <= 0) return;
+      if (appliedPenaltyIdsRef.current.includes(penalty.id)) return;
+      const rate = eurToEgpRate > 0 ? eurToEgpRate : 52;
+      const deductEUR = Math.round((penalty.amountEGP / rate) * 100) / 100;
+
+      setWallets((prev) => {
+        const target = findWalletForParty(
+          prev,
+          penalty.partnerId,
+          penalty.partnerId,
+          penalty.partnerName
+        );
+        if (!target) return prev;
+        return prev.map((w) =>
+          w.id === target.id
+            ? {
+                ...w,
+                balanceEUR: Math.round((w.balanceEUR - deductEUR) * 100) / 100,
+                cashOnHandEGP: Math.max(0, Math.round(w.cashOnHandEGP - penalty.amountEGP))
+              }
+            : w
+        );
+      });
+      setAppliedPenaltyIds((prev) => (prev.includes(penalty.id) ? prev : [...prev, penalty.id]));
+      if (currentUser) {
+        onAuditLog?.({
+          actor: currentUser,
+          action: 'update',
+          domain: 'finance',
+          entityId: penalty.id,
+          entityName: penalty.partnerName,
+          summary: `خصم غرامة إلغاء/انسحاب (${penalty.amountEGP} ج.م) من محفظة ${penalty.partnerName} للحجز #${penalty.bookingCode}`
+        });
+      }
+    },
+    [currentUser, onAuditLog]
+  );
+
   return {
     wallets,
     collections,
@@ -629,6 +684,7 @@ export function useFinanceStore(
     createManualWallet,
     syncBookingFinance,
     creditWalletsFromTripCostRecord,
+    recordPartnerPenaltyDeduction,
     markAllocationRefundSettled,
     handleInitiateTransfer,
     handleApproveTransfer,

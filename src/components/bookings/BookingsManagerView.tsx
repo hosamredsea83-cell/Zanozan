@@ -288,7 +288,7 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
       documentKind: 'booking_ticket',
       code: req.bookingCode,
       title: req.activityName,
-      companyName: act?.owner?.companyName || 'ZanoZa · Siyahia',
+      companyName: act?.owner?.companyName || 'SanoSa · Siyahia',
       customerName: req.customerName,
       customerPhone: req.customerPhone,
       customerType: req.customerType,
@@ -329,7 +329,7 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
       documentKind: 'booking_ticket',
       code: tb.bookingCode,
       title: tb.tripTitle,
-      companyName: 'ZanoZa · Siyahia',
+      companyName: 'SanoSa · Siyahia',
       customerName: tb.customerName,
       customerPhone: tb.customerPhone,
       customerType: tb.customerType,
@@ -369,7 +369,7 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
   const [actCustomerPhone, setActCustomerPhone] = useState('');
   const [actNationality, setActNationality] = useState<string>('مصر');
   const [actCustomNationality, setActCustomNationality] = useState<string>('');
-  const [actCustomerLanguage, setActCustomerLanguage] = useState<CustomerLanguageCode>('en');
+  const [actCustomerLanguage, setActCustomerLanguage] = useState<CustomerLanguageCode>('ar');
   const [actRegisterAsCompanyCustomer, setActRegisterAsCompanyCustomer] = useState<boolean>(true);
   const [actTripDate, setActTripDate] = useState('2026-11-15');
   const [actAdults, setActAdults] = useState(2);
@@ -377,6 +377,7 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
   const [actInfants, setActInfants] = useState(0);
   const [actPickup, setActPickup] = useState('مارينا الغردقة الجديدة');
   const [actDelegateId, setActDelegateId] = useState('');
+  const [actPaymentStatus, setActPaymentStatus] = useState<'pending' | 'deposit' | 'paid'>('pending');
   const [actAddonQuantities, setActAddonQuantities] = useState<Record<string, number>>({});
 
   // Trip booking form state
@@ -387,7 +388,7 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
   const [tripCustomerName, setTripCustomerName] = useState('');
   const [tripCustomerPhone, setTripCustomerPhone] = useState('');
   const [tripNationality, setTripNationality] = useState<string>('مصر');
-  const [tripCustomerLanguage, setTripCustomerLanguage] = useState<CustomerLanguageCode>('en');
+  const [tripCustomerLanguage, setTripCustomerLanguage] = useState<CustomerLanguageCode>('ar');
   const [tripAdults, setTripAdults] = useState(2);
   const [tripChildren, setTripChildren] = useState(0);
   const [tripInfants, setTripInfants] = useState(0);
@@ -679,6 +680,24 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
       infantsCount: actInfants,
       totalPriceEGP: estimatedActPrice.egp,
       totalPriceEUR: estimatedActPrice.eur,
+      paymentStatus: actPaymentStatus,
+      paymentMethod:
+        actPaymentStatus === 'paid'
+          ? 'online_card'
+          : actPaymentStatus === 'deposit'
+            ? 'deposit'
+            : 'cash_on_pickup',
+      ...(actPaymentStatus === 'deposit'
+        ? {
+            depositAmountEGP: Math.round(estimatedActPrice.egp * 0.3),
+            depositAmountEUR: Number((estimatedActPrice.eur * 0.3).toFixed(2)),
+            remainingAmountEGP: Math.max(0, estimatedActPrice.egp - Math.round(estimatedActPrice.egp * 0.3)),
+            remainingAmountEUR: Math.max(
+              0,
+              Number((estimatedActPrice.eur - Number((estimatedActPrice.eur * 0.3).toFixed(2))).toFixed(2))
+            )
+          }
+        : {}),
       selectedPaidAddons: actCheckoutPaidAddons.length > 0 ? actCheckoutPaidAddons : undefined,
       requiresPickup: Boolean(actPickup.trim()),
       pickupLocation: actPickup.trim() || 'الوصول المباشر للموقع',
@@ -694,13 +713,18 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
         name: actCustomerName.trim(),
         phone: actCustomerPhone.trim(),
         nationality: resolvedActNationality,
-        preferredLanguage: actCustomerLanguage
+        preferredLanguage: isEgyptianNationality(resolvedActNationality)
+          ? 'ar'
+          : actCustomerLanguage === 'ar'
+            ? 'en'
+            : actCustomerLanguage
       });
     }
     setActCustomerName('');
     setActCustomerPhone('');
-    setActCustomerLanguage('en');
+    setActCustomerLanguage('ar');
     setActDelegateId('');
+    setActPaymentStatus('pending');
     setActAddonQuantities({});
     setShowAddModal(false);
   };
@@ -738,12 +762,16 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
         name: tripCustomerName.trim(),
         phone: tripCustomerPhone.trim(),
         nationality: tripNationality,
-        preferredLanguage: tripCustomerLanguage
+        preferredLanguage: isEgyptianNationality(tripNationality)
+          ? 'ar'
+          : tripCustomerLanguage === 'ar'
+            ? 'en'
+            : tripCustomerLanguage
       });
     }
     setTripCustomerName('');
     setTripCustomerPhone('');
-    setTripCustomerLanguage('en');
+    setTripCustomerLanguage('ar');
     setTripDelegateId('');
     setShowAddModal(false);
   };
@@ -958,7 +986,9 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
                       setActCustomerName(found.name);
                       setActCustomerPhone(found.phone);
                       if (found.nationality) setActNationality(found.nationality);
-                      setActCustomerLanguage(normalizeCustomerLanguage(found.preferredLanguage));
+                      setActCustomerLanguage(
+                        normalizeCustomerLanguage(found.preferredLanguage, found.nationality)
+                      );
                     }
                   }}
                   className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white text-xs"
@@ -1009,7 +1039,15 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
                     </label>
                     <select
                       value={actNationality}
-                      onChange={(e) => setActNationality(e.target.value)}
+                      onChange={(e) => {
+                        const nextNat = e.target.value;
+                        setActNationality(nextNat);
+                        if (isEgyptianNationality(nextNat)) {
+                          setActCustomerLanguage('ar');
+                        } else if (actCustomerLanguage === 'ar') {
+                          setActCustomerLanguage('en');
+                        }
+                      }}
                       className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
                     >
                       {CUSTOMER_NATIONALITY_OPTIONS.map((opt) => (
@@ -1019,24 +1057,26 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
                       ))}
                     </select>
                   </div>
-                  <div>
-                    <label className="text-slate-300 block mb-1 font-semibold">
-                      لغة العميل (صفحة العميل) *
-                    </label>
-                    <select
-                      value={actCustomerLanguage}
-                      onChange={(e) =>
-                        setActCustomerLanguage(normalizeCustomerLanguage(e.target.value))
-                      }
-                      className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                    >
-                      {CUSTOMER_LANGUAGE_OPTIONS.map((opt) => (
-                        <option key={opt.code} value={opt.code}>
-                          {opt.labelAr}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {!isEgyptianNationality(resolvedActNationality) && (
+                    <div>
+                      <label className="text-slate-300 block mb-1 font-semibold">
+                        لغة العميل (صفحة العميل) *
+                      </label>
+                      <select
+                        value={actCustomerLanguage === 'ar' ? 'en' : actCustomerLanguage}
+                        onChange={(e) =>
+                          setActCustomerLanguage(normalizeCustomerLanguage(e.target.value))
+                        }
+                        className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
+                      >
+                        {CUSTOMER_LANGUAGE_OPTIONS.map((opt) => (
+                          <option key={opt.code} value={opt.code}>
+                            {opt.labelAr}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
                 {actNationality === 'أخرى' && (
                   <input
@@ -1096,7 +1136,7 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="text-slate-300 block mb-1 font-semibold">نقطة الاستقبال</label>
                   <input
@@ -1105,6 +1145,20 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
                     onChange={(e) => setActPickup(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
                   />
+                </div>
+                <div>
+                  <label className="text-slate-300 block mb-1 font-semibold">حالة الدفع</label>
+                  <select
+                    value={actPaymentStatus}
+                    onChange={(e) =>
+                      setActPaymentStatus(e.target.value as 'pending' | 'deposit' | 'paid')
+                    }
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                  >
+                    <option value="pending">بانتظار السداد</option>
+                    <option value="deposit">عربون مدفوع (30%)</option>
+                    <option value="paid">مدفوع بالكامل</option>
+                  </select>
                 </div>
                 {partnerOptions.length > 0 && (
                   <div>
@@ -1294,7 +1348,9 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
                       setTripCustomerName(found.name);
                       setTripCustomerPhone(found.phone);
                       if (found.nationality) setTripNationality(found.nationality);
-                      setTripCustomerLanguage(normalizeCustomerLanguage(found.preferredLanguage));
+                      setTripCustomerLanguage(
+                        normalizeCustomerLanguage(found.preferredLanguage, found.nationality)
+                      );
                     }
                   }}
                   className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white text-xs"
@@ -1375,7 +1431,15 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
                   <label className="text-slate-300 block mb-1 font-semibold">جنسية العميل *</label>
                   <select
                     value={tripNationality}
-                    onChange={(e) => setTripNationality(e.target.value)}
+                    onChange={(e) => {
+                      const nextNat = e.target.value;
+                      setTripNationality(nextNat);
+                      if (isEgyptianNationality(nextNat)) {
+                        setTripCustomerLanguage('ar');
+                      } else if (tripCustomerLanguage === 'ar') {
+                        setTripCustomerLanguage('en');
+                      }
+                    }}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-white"
                   >
                     {CUSTOMER_NATIONALITY_OPTIONS.map((opt) => (
@@ -1385,22 +1449,24 @@ export const BookingsManagerView: React.FC<BookingsManagerViewProps> = ({
                     ))}
                   </select>
                 </div>
-                <div>
-                  <label className="text-slate-300 block mb-1 font-semibold">لغة العميل *</label>
-                  <select
-                    value={tripCustomerLanguage}
-                    onChange={(e) =>
-                      setTripCustomerLanguage(normalizeCustomerLanguage(e.target.value))
-                    }
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-white"
-                  >
-                    {CUSTOMER_LANGUAGE_OPTIONS.map((opt) => (
-                      <option key={opt.code} value={opt.code}>
-                        {opt.labelAr}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                {!isEgyptianNationality(tripNationality) && (
+                  <div>
+                    <label className="text-slate-300 block mb-1 font-semibold">لغة العميل *</label>
+                    <select
+                      value={tripCustomerLanguage === 'ar' ? 'en' : tripCustomerLanguage}
+                      onChange={(e) =>
+                        setTripCustomerLanguage(normalizeCustomerLanguage(e.target.value))
+                      }
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-white"
+                    >
+                      {CUSTOMER_LANGUAGE_OPTIONS.map((opt) => (
+                        <option key={opt.code} value={opt.code}>
+                          {opt.labelAr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div>
                   <label className="text-slate-300 block mb-1 font-semibold">
                     الإجمالي ({tripCustomerType === 'egyptian' ? 'ج.م' : '€'})

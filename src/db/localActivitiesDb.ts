@@ -5,8 +5,17 @@ import {
   ACTIVITIES_STORE_NAME as STORE_NAME,
   openUnifiedLocalDb as openActivitiesDb
 } from './unifiedLocalDb';
+import { deleteTranslationsForEntityFromDb } from './localTranslationsDb';
 
 const LS_FALLBACK_KEY = 'zanoza_local_activities_v1';
+
+function stripEmbeddedTranslations(activity: Activity): Activity {
+  if (!('translations' in activity) || activity.translations === undefined) {
+    return activity;
+  }
+  const { translations: _stripped, ...clean } = activity;
+  return clean;
+}
 
 async function readActivitiesFromLocalDb(): Promise<Activity[]> {
   try {
@@ -230,12 +239,12 @@ export async function loadCompanyActivitiesFromDb(user: AppUser): Promise<Activi
 export async function saveActivityToDb(activity: Activity): Promise<Activity> {
   const persistedMedia = await persistMediaItems(activity.media);
   const nowDate = new Date().toISOString().split('T')[0];
-  const record: Activity = {
+  const record: Activity = stripEmbeddedTranslations({
     ...activity,
     media: persistedMedia,
     createdAt: activity.createdAt || nowDate,
     updatedAt: nowDate
-  };
+  });
 
   await putActivityInLocalDb(record);
 
@@ -248,8 +257,9 @@ export async function saveActivityToDb(activity: Activity): Promise<Activity> {
     if (res.ok) {
       const data = (await res.json()) as { activity?: Activity };
       if (data.activity) {
-        await putActivityInLocalDb(data.activity);
-        return data.activity;
+        const cleanServer = stripEmbeddedTranslations(data.activity);
+        await putActivityInLocalDb(cleanServer);
+        return cleanServer;
       }
     }
   } catch {
@@ -259,33 +269,9 @@ export async function saveActivityToDb(activity: Activity): Promise<Activity> {
   return record;
 }
 
-export async function patchActivityTranslationsInDb(
-  activityId: string,
-  translations: Activity['translations']
-): Promise<void> {
-  try {
-    const existing = await readActivitiesFromLocalDb();
-    const target = existing.find((a) => a.id === activityId);
-    if (target) {
-      await putActivityInLocalDb({ ...target, translations });
-    }
-  } catch {
-    // ignore local DB read error
-  }
-
-  try {
-    await fetch(`/api/activities/${encodeURIComponent(activityId)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ translations })
-    });
-  } catch {
-    // Local IndexedDB already updated
-  }
-}
-
 export async function deleteActivityFromDb(activityId: string): Promise<void> {
   await deleteActivityFromLocalDb(activityId);
+  void deleteTranslationsForEntityFromDb('activity', activityId);
   try {
     await fetch(`/api/activities/${encodeURIComponent(activityId)}`, {
       method: 'DELETE'

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowUpDown,
   Ban,
+  Building2,
   Car,
   Check,
   CheckCircle2,
@@ -11,6 +12,7 @@ import {
   Coins,
   Edit3,
   Factory,
+  FileText,
   FolderTree,
   Globe,
   Layers,
@@ -43,6 +45,7 @@ import type {
   EquipmentTypeDefinition
 } from '../../types/equipment';
 import type {
+  AboutZanozaProfile,
   AssetCatalogScope,
   CityRecord,
   CostCatalogBaseCategory,
@@ -56,10 +59,16 @@ import type {
   InheritanceResolution,
   ManufacturerModelRecord,
   ManufacturerRecord,
+  MasterDocumentRefItem,
   MasterGroupScope,
   MeetingPointRecord,
+  PartnerCategoryScope,
+  PartnerOnboardingDocDef,
+  PartnerOnboardingFieldDef,
+  PartnerRoleTypeDefinition,
   SpecGroupRecord
 } from '../../types/masterReference';
+import { INCLUSION_KIND_OPTIONS, getInclusionKindMeta } from '../../types/masterReference';
 import {
   LOGISTICS_CATEGORY_LABELS,
   type LogisticsVehicle
@@ -73,8 +82,14 @@ import {
 } from '../../utils/masterReferenceResolver';
 import { toggleCategoryLinkOnArrays } from '../../hooks/useMasterReferenceStore';
 import { REAL_EQUIPMENT_CATEGORIES } from '../../db/localSpecsAndEquipmentDb';
+import { AboutZanozaManager } from './AboutZanozaManager';
+import { MasterDocumentsCatalogManager } from './MasterDocumentsCatalogManager';
+import { PartnerRoleTypesManager } from './PartnerRoleTypesManager';
 
 export type UnifiedReferenceTab =
+  | 'categories'
+  | 'partner_roles'
+  | 'partner_documents'
   | 'groups'
   | 'inclusions'
   | 'equipment'
@@ -82,7 +97,8 @@ export type UnifiedReferenceTab =
   | 'manufacturers'
   | 'locations'
   | 'cost_catalog'
-  | 'table';
+  | 'table'
+  | 'about_us';
 
 interface UnifiedMasterReferenceHubProps {
   initialTab?: UnifiedReferenceTab;
@@ -210,6 +226,35 @@ interface UnifiedMasterReferenceHubProps {
   }) => CostCatalogRefItem;
   onUpdateCostCatalogRef?: (id: string, patch: Partial<CostCatalogRefItem>) => void;
   onDeleteCostCatalogRef?: (id: string) => void;
+  partnerRoleTypes?: PartnerRoleTypeDefinition[];
+  onCreatePartnerRoleType?: (input: {
+    name: string;
+    description: string;
+    categoryScope: PartnerCategoryScope;
+    authRoleKey: PartnerRoleTypeDefinition['authRoleKey'];
+    personProfileRoles: PartnerRoleTypeDefinition['personProfileRoles'];
+    requiresAssetCreation?: 'none' | 'vehicle' | 'equipment';
+    onboardingFields?: PartnerOnboardingFieldDef[];
+    requiredDocuments?: PartnerOnboardingDocDef[];
+  }) => PartnerRoleTypeDefinition;
+  onUpdatePartnerRoleType?: (id: string, patch: Partial<PartnerRoleTypeDefinition>) => void;
+  onDeletePartnerRoleType?: (id: string) => void;
+  masterDocumentsCatalog?: MasterDocumentRefItem[];
+  onCreateMasterDocument?: (input: {
+    label: string;
+    docType: PartnerOnboardingDocDef['docType'];
+    dedupKey?: string;
+    description?: string;
+    defaultRequired?: boolean;
+    requiresDocNumber?: boolean;
+    requiresExpiryDate?: boolean;
+  }) => MasterDocumentRefItem;
+  onUpdateMasterDocument?: (id: string, patch: Partial<MasterDocumentRefItem>) => void;
+  onDeleteMasterDocument?: (id: string) => void;
+  onOpenPartnerWelcomePreview?: (inviteSubscriberId?: string) => void;
+  aboutZanoza?: AboutZanozaProfile;
+  onUpdateAboutZanoza?: (patch: Partial<AboutZanozaProfile>) => void;
+  onResetAboutZanoza?: () => Promise<AboutZanozaProfile>;
   onResetAllMasterReference: () => Promise<void>;
 }
 
@@ -271,7 +316,8 @@ function InheritanceBadge({ res }: { res: InheritanceResolution }) {
 }
 
 export const UnifiedMasterReferenceHub: React.FC<UnifiedMasterReferenceHubProps> = ({
-  initialTab = 'groups',
+  initialTab = 'categories',
+  currentUser,
   categoryTree,
   categoryRecords,
   onCreateCategory,
@@ -327,6 +373,18 @@ export const UnifiedMasterReferenceHub: React.FC<UnifiedMasterReferenceHubProps>
   onCreateCostCatalogRef,
   onUpdateCostCatalogRef,
   onDeleteCostCatalogRef,
+  partnerRoleTypes = [],
+  onCreatePartnerRoleType,
+  onUpdatePartnerRoleType,
+  onDeletePartnerRoleType,
+  masterDocumentsCatalog = [],
+  onCreateMasterDocument,
+  onUpdateMasterDocument,
+  onDeleteMasterDocument,
+  onOpenPartnerWelcomePreview,
+  aboutZanoza,
+  onUpdateAboutZanoza,
+  onResetAboutZanoza,
   onResetAllMasterReference
 }) => {
   const [activeTab, setActiveTab] = useState<UnifiedReferenceTab>(initialTab);
@@ -1024,13 +1082,14 @@ export const UnifiedMasterReferenceHub: React.FC<UnifiedMasterReferenceHubProps>
     });
 
     inclusionsCatalog.forEach((inc) => {
+      const kindMeta = getInclusionKindMeta(inc.kind);
       rows.push({
         uid: `inclusion:${inc.id}`,
         entityType: 'inclusion',
-        entityTypeLabel: inc.kind === 'included' ? 'ما يشمله' : 'ما لا يشمله',
+        entityTypeLabel: kindMeta.shortLabelAr,
         id: inc.id,
         title: inc.label,
-        subtitle: inc.kind === 'included' ? 'مشمول مجاناً' : 'غير مشمول / برسوم',
+        subtitle: kindMeta.labelAr,
         isActive: inc.isActive,
         linkedCount: inc.linkedCategoryIds.length,
         inheritance: getInheritance(inc)
@@ -1135,21 +1194,107 @@ export const UnifiedMasterReferenceHub: React.FC<UnifiedMasterReferenceHubProps>
     setSelectedTableUids([]);
   };
 
+  const standaloneReferenceItems: Array<{
+    id: UnifiedReferenceTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    count?: number;
+  }> = [
+    {
+      id: 'categories',
+      label: 'شجرة الفئات والتصنيفات',
+      icon: FolderTree,
+      count: categoryRecords.length
+    },
+    {
+      id: 'partner_roles',
+      label: 'شخصيات المشتركين والشركاء',
+      icon: Users,
+      count: partnerRoleTypes.length
+    },
+    {
+      id: 'partner_documents',
+      label: 'كتالوج المستندات المطلوبة',
+      icon: FileText,
+      count: masterDocumentsCatalog.length
+    },
+    {
+      id: 'groups',
+      label: 'المجموعات والخصائص',
+      icon: Layers,
+      count: specGroups.length
+    },
+    {
+      id: 'inclusions',
+      label: 'ما يشمله، أبرز النقاط، والإرشادات',
+      icon: Tag,
+      count: inclusionsCatalog.length
+    },
+    {
+      id: 'equipment',
+      label: 'المعدات ووسائل النقل المتوافقة',
+      icon: Wrench,
+      count: equipmentUnitKinds.length
+    },
+    {
+      id: 'addons',
+      label: 'الإضافات الاختيارية المدفوعة',
+      icon: Sparkles,
+      count: masterAddons.length
+    },
+    {
+      id: 'manufacturers',
+      label: 'الشركات المصنعة والموديلات',
+      icon: Factory,
+      count: manufacturers.length
+    },
+    {
+      id: 'locations',
+      label: 'البلاد والمدن ونقاط الالتقاء',
+      icon: Globe,
+      count: countriesRef.length + citiesRef.length
+    },
+    {
+      id: 'cost_catalog',
+      label: 'بنود التكاليف والشركاء',
+      icon: Coins,
+      count: costCatalogRef.length
+    },
+    {
+      id: 'table',
+      label: 'جدول المكتبة الشاملة والربط',
+      icon: ListChecks,
+      count: allTableRows.length
+    },
+    {
+      id: 'about_us',
+      label: 'من نحن (تعريف شركة SanoSa)',
+      icon: Building2
+    }
+  ];
+
+  const isCategoryLinkedTab =
+    activeTab === 'groups' ||
+    activeTab === 'inclusions' ||
+    activeTab === 'equipment' ||
+    activeTab === 'addons' ||
+    activeTab === 'table';
+
   return (
     <div className="space-y-5">
-      {/* Top Unified Header */}
+      {/* Top Header */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-cyan-400 text-xs font-bold">
               <FolderTree className="w-4 h-4" />
-              <span>المرجع المركزي الموحد للبيانات والعلاقات</span>
+              <span>إدارة المرجع المركزي للبيانات والعلاقات</span>
             </div>
             <h2 className="text-xl font-bold text-white">
-              المرجع الموحد — الفئات · المجموعات · الخصائص · المشمولات · المعدات · الإضافات
+              إدارة المرجع — جميع البنود والقوائم المرجعية في قائمة واحدة
             </h2>
             <p className="text-xs text-slate-400 max-w-3xl leading-relaxed">
-              شاشة واحدة بدون نوافذ منبثقة: ابنِ شجرة الفئات عبر البلوكات المتتالية أدناه، ثم اربط المجموعات والخصائص والمشمولات والمعدات والإضافات مباشرة في نفس النموذج.
+              اختر البند المطلوب من القائمة المنفردة الجانبية لإدارة شجرة الفئات، شخصيات المشتركين والمستندات المطلوبة ديناميكياً، المواصفات، المعدات، الدول والمدن، بنود التكاليف، وبيانات من نحن.
             </p>
           </div>
 
@@ -1159,7 +1304,7 @@ export const UnifiedMasterReferenceHub: React.FC<UnifiedMasterReferenceHubProps>
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-950 hover:bg-rose-950/50 border border-slate-700 hover:border-rose-500/50 text-xs font-bold text-slate-300 hover:text-rose-300 transition-colors cursor-pointer shrink-0"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>إعادة تهيئة المرجع النظيف (4 ركائز)</span>
+            <span>إعادة تهيئة إدارة المرجع النظيفة (4 ركائز)</span>
           </button>
         </div>
 
@@ -1170,10 +1315,10 @@ export const UnifiedMasterReferenceHub: React.FC<UnifiedMasterReferenceHubProps>
               <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
               <div>
                 <div className="font-bold text-amber-300">
-                  تأكيد إعادة تهيئة المرجع الموحد (الركائز الأربعة)
+                  تأكيد إعادة تهيئة إدارة المرجع (الركائز الأربعة)
                 </div>
                 <p className="text-slate-300 mt-0.5">
-                  سيتم استعادة شجرة الفئات الأربعة الرئيسية وجميع المجموعات والخصائص والمشمولات وأنواع المعدات والإضافات المترابطة إلى وضع البداية النظيف.
+                  سيتم استعادة شجرة الفئات الأربعة الرئيسية وجميع المجموعات والخصائص والمشمولات وأنواع المعدات والإضافات والمستندات إلى وضع البداية النظيف.
                 </p>
               </div>
             </div>
@@ -1193,7 +1338,7 @@ export const UnifiedMasterReferenceHub: React.FC<UnifiedMasterReferenceHubProps>
                   try {
                     await onResetAllMasterReference();
                     setSelectedIdPath([]);
-                    notify('✓ تمت إعادة تهيئة المرجع الموحد بالكامل بنجاح');
+                    notify('✓ تمت إعادة تهيئة إدارة المرجع بالكامل بنجاح');
                     setShowInlineResetConfirm(false);
                   } finally {
                     setIsResetting(false);
@@ -1231,437 +1376,536 @@ export const UnifiedMasterReferenceHub: React.FC<UnifiedMasterReferenceHubProps>
       )}
 
       {/* ================================================================== */}
-      {/* Cascading Multi-Level Category Blocks (البلوكات الشجرية المتتالية)  */}
+      {/* Standalone Single Vertical List Layout + Active Workspace          */}
       {/* ================================================================== */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-800 pb-3">
-          <div>
-            <h3 className="text-base font-bold text-white flex items-center gap-2">
-              <FolderTree className="w-4 h-4 text-cyan-400" />
-              <span>التصنيف متعدد المستويات — البلوكات الشجرية المتتالية</span>
-              <span className="text-[11px] font-mono text-cyan-300 bg-cyan-950/60 border border-cyan-800/40 px-2 py-0.5 rounded">
-                {categoryRecords.length} فئة
-              </span>
-            </h3>
-            <p className="text-xs text-slate-400 mt-0.5">
-              يبدأ الاختيار ببلوك المستوى الأول، وعند تحديد أو إضافة أي تصنيف يظهر بلوك المستوى التالي تلقائياً في نفس النموذج دون أي نوافذ منبثقة.
-            </p>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Standalone Menu List (قائمة منفردة تحتوي على جميع البنود) */}
+        <aside className="lg:col-span-3 bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden lg:sticky lg:top-20">
+          <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
+            <span className="text-xs font-extrabold text-white">قائمة بنود إدارة المرجع</span>
+            <span className="text-[10px] font-mono text-cyan-300 bg-cyan-950/60 border border-cyan-800/40 px-2 py-0.5 rounded">
+              {standaloneReferenceItems.length} بنداً
+            </span>
           </div>
 
-          <div className="relative w-full md:w-72">
-            <Search className="w-3.5 h-3.5 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={catSearchQuery}
-              onChange={(e) => setCatSearchQuery(e.target.value)}
-              placeholder="بحث سريع والانتقال للفئة في البلوكات..."
-              className="w-full bg-slate-950 border border-slate-800 rounded-lg pr-8 pl-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
-            />
-            {quickSearchMatches.length > 0 && (
-              <div className="mt-1 bg-slate-950 border border-cyan-500/40 rounded-xl p-1.5 space-y-1 shadow-xl">
-                {quickSearchMatches.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => handleJumpToSearchedCategory(m.id)}
-                    className="w-full text-right px-2.5 py-1.5 rounded-lg hover:bg-cyan-950/50 text-xs text-slate-200 hover:text-white flex items-center justify-between gap-2 cursor-pointer"
-                  >
-                    <span className="font-semibold truncate">{m.name}</span>
-                    <span className="text-[10px] font-mono text-cyan-400 shrink-0">L{m.level}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Dynamic Cascading Level Blocks Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 items-start">
-          {Array.from({ length: visibleBlockLevels }, (_, levelIdx) => {
-            const children = getNodesAtBlockLevel(levelIdx);
-            const meta = getLevelMeta(levelIdx);
-            const selectedIdAtLevel = validSelectedIdPath[levelIdx] || '';
-            const selectedRecAtLevel = selectedIdAtLevel
-              ? categoryRecords.find((r) => r.id === selectedIdAtLevel) || null
-              : null;
-            const parentRecAtLevel =
-              levelIdx > 0
-                ? categoryRecords.find((r) => r.id === validSelectedIdPath[levelIdx - 1]) || null
-                : null;
-            const isAddingHere = inlineAddBlockLevel === levelIdx;
-            const isEditingHere = inlineEditBlockLevel === levelIdx && Boolean(selectedRecAtLevel);
-            const isDeletingHere = inlineDeleteBlockLevel === levelIdx && Boolean(selectedRecAtLevel);
-
-            return (
-              <div
-                key={`block-lvl-${levelIdx}`}
-                className={`bg-slate-950 border rounded-xl p-3.5 flex flex-col justify-between space-y-2.5 transition-all ${
-                  selectedIdAtLevel ? 'border-cyan-500/50 shadow-sm' : 'border-slate-800'
-                }`}
-              >
-                {/* Block Header */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs gap-1">
-                    <span className="font-bold text-slate-200">{meta.title}</span>
-                    <span className="text-[10px] font-mono text-slate-500">
-                      {children.length} خيارات
+          <nav aria-label="قائمة إدارة المرجع" className="divide-y divide-slate-800/70">
+            {standaloneReferenceItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`w-full text-right px-4 py-3 flex items-center justify-between gap-2.5 text-xs transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-cyan-600/15 text-cyan-300 font-bold border-r-4 border-cyan-400'
+                      : 'text-slate-300 hover:text-white hover:bg-slate-950/70 font-medium'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        isActive ? 'text-cyan-400' : 'text-slate-400'
+                      }`}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {typeof item.count === 'number' && (
+                    <span
+                      className={`text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded shrink-0 ${
+                        isActive
+                          ? 'bg-cyan-950/80 text-cyan-200 border border-cyan-500/30'
+                          : 'bg-slate-950 text-slate-400 border border-slate-800'
+                      }`}
+                    >
+                      {item.count}
                     </span>
-                  </div>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
 
-                  {/* Level Dropdown Selector */}
-                  <div className="flex items-center gap-1.5">
+        {/* Active Reference Item Workspace */}
+        <div className="lg:col-span-9 space-y-4 min-w-0">
+          {/* Compact Category Selector Bar for category-linked tabs */}
+          {isCategoryLinkedTab && (
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-white">
+                  <FolderTree className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <span>نطاق الفئة المختارة للربط:</span>
+                  {effectiveSelectedCategory ? (
+                    <span className="text-cyan-300">
+                      {ancestorChain
+                        .slice()
+                        .reverse()
+                        .map((c) => c.name)
+                        .join(' ← ')}
+                    </span>
+                  ) : (
+                    <span className="text-amber-300">يرجى اختيار الفئة أولاً</span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('categories')}
+                  className="text-[11px] font-bold text-cyan-300 hover:text-cyan-200 underline underline-offset-4 cursor-pointer"
+                >
+                  تعديل شجرة الفئات
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {Array.from({ length: visibleBlockLevels }, (_, levelIdx) => {
+                  const children = getNodesAtBlockLevel(levelIdx);
+                  if (children.length === 0 && levelIdx > 0) return null;
+                  const meta = getLevelMeta(levelIdx);
+                  const selectedIdAtLevel = validSelectedIdPath[levelIdx] || '';
+                  return (
                     <select
+                      key={`compact-lvl-${levelIdx}`}
                       value={selectedIdAtLevel}
                       onChange={(e) => {
                         const val = e.target.value;
                         setSelectedIdPath((prev) =>
                           val ? [...prev.slice(0, levelIdx), val] : prev.slice(0, levelIdx)
                         );
-                        setInlineAddBlockLevel(null);
-                        setInlineEditBlockLevel(null);
-                        setInlineDeleteBlockLevel(null);
-                        setCatFormError(null);
                       }}
-                      className="flex-1 min-w-0 bg-slate-900 border border-slate-700 text-xs rounded-lg px-2.5 py-2 text-slate-100 focus:outline-none focus:border-cyan-500"
+                      className="bg-slate-950 border border-slate-700 text-xs rounded-lg px-2.5 py-1.5 text-slate-100 focus:outline-none focus:border-cyan-500"
                     >
-                      <option value="">
-                        {children.length === 0 ? '-- لا توجد تصنيفات فرعية بعد --' : meta.placeholder}
-                      </option>
+                      <option value="">{meta.placeholder}</option>
                       {children.map((cat) => (
                         <option key={cat.id} value={cat.id}>
                           {cat.name}
                         </option>
                       ))}
                     </select>
-
-                    {selectedRecAtLevel && (
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setInlineEditBlockLevel(isEditingHere ? null : levelIdx);
-                            setInlineEditName(selectedRecAtLevel.name);
-                            setInlineEditDesc(selectedRecAtLevel.description || '');
-                            setInlineAddBlockLevel(null);
-                            setInlineDeleteBlockLevel(null);
-                            setCatFormError(null);
-                          }}
-                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-cyan-300 cursor-pointer"
-                          title="تعديل هذه الفئة داخل البلوك"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setInlineDeleteBlockLevel(isDeletingHere ? null : levelIdx);
-                            setInlineAddBlockLevel(null);
-                            setInlineEditBlockLevel(null);
-                            setCatFormError(null);
-                          }}
-                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-rose-950/60 border border-slate-700 text-rose-400 cursor-pointer"
-                          title="حذف هذه الفئة"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {selectedRecAtLevel?.description && !isEditingHere && (
-                    <p className="text-[10px] text-slate-400 leading-relaxed px-1">
-                      {selectedRecAtLevel.description}
-                    </p>
-                  )}
-                </div>
-
-                {/* Inline Edit Form inside Block (Zero Popups) */}
-                {isEditingHere && selectedRecAtLevel && (
-                  <div className="bg-slate-900 border border-cyan-500/40 rounded-lg p-2.5 space-y-2 text-xs">
-                    <div className="text-[11px] font-bold text-cyan-300">
-                      تعديل الفئة في نفس البلوك:
-                    </div>
-                    {catFormError && (
-                      <div className="text-[10px] text-rose-300 bg-rose-950/60 border border-rose-500/40 rounded px-2 py-1">
-                        {catFormError}
-                      </div>
-                    )}
-                    <input
-                      type="text"
-                      value={inlineEditName}
-                      onChange={(e) => setInlineEditName(e.target.value)}
-                      placeholder="اسم الفئة *"
-                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs"
-                    />
-                    <input
-                      type="text"
-                      value={inlineEditDesc}
-                      onChange={(e) => setInlineEditDesc(e.target.value)}
-                      placeholder="وصف مختصر (اختياري)"
-                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs"
-                    />
-                    <div className="flex justify-end gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setInlineEditBlockLevel(null);
-                          setCatFormError(null);
-                        }}
-                        className="px-2.5 py-1 rounded bg-slate-800 text-slate-300 text-[11px] cursor-pointer"
-                      >
-                        إلغاء
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleInlineEditCategory(selectedRecAtLevel.id)}
-                        className="px-3 py-1 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-[11px] cursor-pointer"
-                      >
-                        حفظ التعديل
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Inline Delete Confirmation inside Block (Zero Popups) */}
-                {isDeletingHere && selectedRecAtLevel && (
-                  <div className="bg-rose-950/40 border border-rose-500/40 rounded-lg p-2.5 space-y-2 text-[11px]">
-                    <div className="text-rose-200 leading-relaxed">
-                      حذف <strong>«{selectedRecAtLevel.name}»</strong> وأي فروع تابعة لها؟
-                    </div>
-                    <div className="flex justify-end gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setInlineDeleteBlockLevel(null)}
-                        className="px-2.5 py-1 rounded bg-slate-800 text-slate-300 cursor-pointer"
-                      >
-                        تراجع
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleInlineDeleteCategory(selectedRecAtLevel, levelIdx)}
-                        className="px-3 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
-                      >
-                        تأكيد الحذف
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Inline Add Form or Trigger Button inside Block (Zero Popups) */}
-                {isAddingHere ? (
-                  <div className="bg-slate-900 border border-emerald-500/40 rounded-lg p-2.5 space-y-2 text-xs">
-                    <div className="text-[11px] font-bold text-emerald-300">
-                      {levelIdx === 0
-                        ? 'إضافة تصنيف رئيسي جديد (المستوى 1):'
-                        : `إضافة فئة فرعية تحت «${parentRecAtLevel?.name}»:`}
-                    </div>
-                    {catFormError && (
-                      <div className="text-[10px] text-rose-300 bg-rose-950/60 border border-rose-500/40 rounded px-2 py-1">
-                        {catFormError}
-                      </div>
-                    )}
-                    <input
-                      type="text"
-                      autoFocus
-                      value={inlineAddName}
-                      onChange={(e) => setInlineAddName(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          void handleInlineAddCategory(levelIdx);
-                        }
-                      }}
-                      placeholder="اكتب اسم التصنيف الجديد..."
-                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs focus:outline-none focus:border-emerald-500"
-                    />
-                    <input
-                      type="text"
-                      value={inlineAddDesc}
-                      onChange={(e) => setInlineAddDesc(e.target.value)}
-                      placeholder="وصف مختصر (اختياري)..."
-                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs"
-                    />
-                    <div className="flex justify-end gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setInlineAddBlockLevel(null);
-                          setInlineAddName('');
-                          setInlineAddDesc('');
-                          setCatFormError(null);
-                        }}
-                        className="px-2.5 py-1 rounded bg-slate-800 text-slate-300 text-[11px] cursor-pointer"
-                      >
-                        إلغاء
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleInlineAddCategory(levelIdx)}
-                        className="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] cursor-pointer"
-                      >
-                        حفظ في البلوك
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInlineAddBlockLevel(levelIdx);
-                      setInlineAddName('');
-                      setInlineAddDesc('');
-                      setInlineEditBlockLevel(null);
-                      setInlineDeleteBlockLevel(null);
-                      setCatFormError(null);
-                    }}
-                    className="w-full text-right text-[11px] text-cyan-400 hover:text-cyan-300 py-1 px-1 flex items-center gap-1 transition-colors cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">
-                      {levelIdx === 0
-                        ? '+ تصنيف رئيسي جديد بالمستوى 1'
-                        : `+ إضافة تصنيف تحت (${parentRecAtLevel?.name || 'المستوى السابق'})`}
-                    </span>
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Selected Category Relations & Catalog Workspace (Full Width in Same Form) */}
-      <div className="space-y-4">
-        {/* Selected Category Summary Bar */}
-        {effectiveSelectedCategory ? (
-          <div className="bg-slate-900 border border-cyan-500/30 rounded-2xl p-4 space-y-3">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
-                  <span>المسار الهرمي المختار:</span>
-                  {ancestorChain
-                    .slice()
-                    .reverse()
-                    .map((c, idx, arr) => (
-                      <React.Fragment key={c.id}>
-                        <span
-                          className={`font-semibold ${
-                            c.id === effectiveSelectedCategory.id
-                              ? 'text-cyan-300'
-                              : 'text-slate-300'
-                          }`}
-                        >
-                          {c.name}
-                        </span>
-                        {idx < arr.length - 1 && <span>←</span>}
-                      </React.Fragment>
-                    ))}
-                </div>
-                <h3 className="text-base font-bold text-white">
-                  {effectiveSelectedCategory.name}
-                </h3>
-                {effectiveSelectedCategory.description && (
-                  <p className="text-xs text-slate-400">
-                    {effectiveSelectedCategory.description}
-                  </p>
-                )}
+                  );
+                })}
               </div>
 
-              {ancestorChain.length > 1 && (
-                <div className="text-[11px] bg-cyan-950/40 border border-cyan-500/30 rounded-xl px-3 py-2 text-cyan-200 max-w-xs">
-                  توريث نشط من الفئة الأب:{' '}
-                  <strong>{ancestorChain[1]?.name}</strong> (مع إمكانية الاستثناء أو الإضافة المخصصة لهذا الفرع).
+              {effectiveSelectedCategory && (
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2 border-t border-slate-800/80 text-center text-xs">
+                  <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
+                    <div className="text-[10px] text-slate-400">مجموعات النشاط</div>
+                    <div className="text-sm font-bold font-mono text-cyan-300">
+                      {compatibilitySnapshot.compatibleActivityGroups.length}
+                    </div>
+                  </div>
+                  <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
+                    <div className="text-[10px] text-slate-400">مجموعات المعدات</div>
+                    <div className="text-sm font-bold font-mono text-amber-300">
+                      {compatibilitySnapshot.compatibleLibraryGroups.length}
+                    </div>
+                  </div>
+                  <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
+                    <div className="text-[10px] text-slate-400">مشمول / غير مشمول</div>
+                    <div className="text-sm font-bold font-mono text-emerald-300">
+                      {compatibilitySnapshot.compatibleInclusions.length} /{' '}
+                      {compatibilitySnapshot.compatibleExclusions.length}
+                    </div>
+                  </div>
+                  <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
+                    <div className="text-[10px] text-slate-400">معدات متوافقة</div>
+                    <div className="text-sm font-bold font-mono text-white">
+                      {compatibilitySnapshot.compatibleEquipments.length}
+                    </div>
+                  </div>
+                  <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
+                    <div className="text-[10px] text-slate-400">إضافات مدفوعة</div>
+                    <div className="text-sm font-bold font-mono text-cyan-300">
+                      {compatibilitySnapshot.compatibleMasterAddons.length}
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
+          )}
 
-            {/* Compatibility Summary Counters */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2 border-t border-slate-800/80 text-center text-xs">
-              <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
-                <div className="text-[10px] text-slate-400">مجموعات النشاط</div>
-                <div className="text-sm font-bold font-mono text-cyan-300">
-                  {compatibilitySnapshot.compatibleActivityGroups.length}
+          {/* ============================================================== */}
+          {/* TAB 0: Multi-Level Category Tree Manager                       */}
+          {/* ============================================================== */}
+          {activeTab === 'categories' && (
+            <div className="space-y-4">
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+                  <div>
+                    <h3 className="text-base font-bold text-white flex items-center gap-2">
+                      <FolderTree className="w-4 h-4 text-cyan-400" />
+                      <span>شجرة الفئات والتصنيفات متعددة المستويات</span>
+                      <span className="text-[11px] font-mono text-cyan-300 bg-cyan-950/60 border border-cyan-800/40 px-2 py-0.5 rounded">
+                        {categoryRecords.length} فئة
+                      </span>
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      اختر أو أضف التصنيف الرئيسي ثم التصنيفات الفرعية المتتالية، واستخدم القائمة الجانبية للانتقال إلى ربط المجموعات والمشمولات والمعدات بهذه الفئة.
+                    </p>
+                  </div>
+
+                  <div className="relative w-full md:w-72">
+                    <Search className="w-3.5 h-3.5 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={catSearchQuery}
+                      onChange={(e) => setCatSearchQuery(e.target.value)}
+                      placeholder="بحث سريع والانتقال للفئة..."
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg pr-8 pl-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                    />
+                    {quickSearchMatches.length > 0 && (
+                      <div className="mt-1 bg-slate-950 border border-cyan-500/40 rounded-xl p-1.5 space-y-1 shadow-xl">
+                        {quickSearchMatches.map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => handleJumpToSearchedCategory(m.id)}
+                            className="w-full text-right px-2.5 py-1.5 rounded-lg hover:bg-cyan-950/50 text-xs text-slate-200 hover:text-white flex items-center justify-between gap-2 cursor-pointer"
+                          >
+                            <span className="font-semibold truncate">{m.name}</span>
+                            <span className="text-[10px] font-mono text-cyan-400 shrink-0">L{m.level}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  {Array.from({ length: visibleBlockLevels }, (_, levelIdx) => {
+                    const children = getNodesAtBlockLevel(levelIdx);
+                    const meta = getLevelMeta(levelIdx);
+                    const selectedIdAtLevel = validSelectedIdPath[levelIdx] || '';
+                    const selectedRecAtLevel = selectedIdAtLevel
+                      ? categoryRecords.find((r) => r.id === selectedIdAtLevel) || null
+                      : null;
+                    const parentRecAtLevel =
+                      levelIdx > 0
+                        ? categoryRecords.find((r) => r.id === validSelectedIdPath[levelIdx - 1]) || null
+                        : null;
+                    const isAddingHere = inlineAddBlockLevel === levelIdx;
+                    const isEditingHere = inlineEditBlockLevel === levelIdx && Boolean(selectedRecAtLevel);
+                    const isDeletingHere = inlineDeleteBlockLevel === levelIdx && Boolean(selectedRecAtLevel);
+
+                    return (
+                      <div
+                        key={`block-lvl-${levelIdx}`}
+                        className={`bg-slate-950 border rounded-xl p-3.5 space-y-2.5 transition-all ${
+                          selectedIdAtLevel ? 'border-cyan-500/50 shadow-sm' : 'border-slate-800'
+                        }`}
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs">
+                            <span className="font-bold text-slate-200">{meta.title}</span>
+                            <span className="text-[10px] font-mono text-slate-500">
+                              ({children.length} خيارات)
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 flex-1 sm:max-w-md">
+                            <select
+                              value={selectedIdAtLevel}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setSelectedIdPath((prev) =>
+                                  val ? [...prev.slice(0, levelIdx), val] : prev.slice(0, levelIdx)
+                                );
+                                setInlineAddBlockLevel(null);
+                                setInlineEditBlockLevel(null);
+                                setInlineDeleteBlockLevel(null);
+                                setCatFormError(null);
+                              }}
+                              className="flex-1 min-w-0 bg-slate-900 border border-slate-700 text-xs rounded-lg px-2.5 py-2 text-slate-100 focus:outline-none focus:border-cyan-500"
+                            >
+                              <option value="">
+                                {children.length === 0 ? '-- لا توجد تصنيفات فرعية بعد --' : meta.placeholder}
+                              </option>
+                              {children.map((cat) => (
+                                <option key={cat.id} value={cat.id}>
+                                  {cat.name}
+                                </option>
+                              ))}
+                            </select>
+
+                            {selectedRecAtLevel && (
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setInlineEditBlockLevel(isEditingHere ? null : levelIdx);
+                                    setInlineEditName(selectedRecAtLevel.name);
+                                    setInlineEditDesc(selectedRecAtLevel.description || '');
+                                    setInlineAddBlockLevel(null);
+                                    setInlineDeleteBlockLevel(null);
+                                    setCatFormError(null);
+                                  }}
+                                  className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-cyan-300 cursor-pointer"
+                                  title="تعديل هذه الفئة"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setInlineDeleteBlockLevel(isDeletingHere ? null : levelIdx);
+                                    setInlineAddBlockLevel(null);
+                                    setInlineEditBlockLevel(null);
+                                    setCatFormError(null);
+                                  }}
+                                  className="p-1.5 rounded-lg bg-slate-900 hover:bg-rose-950/60 border border-slate-700 text-rose-400 cursor-pointer"
+                                  title="حذف هذه الفئة"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {selectedRecAtLevel?.description && !isEditingHere && (
+                          <p className="text-[10px] text-slate-400 leading-relaxed px-1">
+                            {selectedRecAtLevel.description}
+                          </p>
+                        )}
+
+                        {isEditingHere && selectedRecAtLevel && (
+                          <div className="bg-slate-900 border border-cyan-500/40 rounded-lg p-2.5 space-y-2 text-xs">
+                            <div className="text-[11px] font-bold text-cyan-300">تعديل الفئة:</div>
+                            {catFormError && (
+                              <div className="text-[10px] text-rose-300 bg-rose-950/60 border border-rose-500/40 rounded px-2 py-1">
+                                {catFormError}
+                              </div>
+                            )}
+                            <input
+                              type="text"
+                              value={inlineEditName}
+                              onChange={(e) => setInlineEditName(e.target.value)}
+                              placeholder="اسم الفئة *"
+                              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs"
+                            />
+                            <input
+                              type="text"
+                              value={inlineEditDesc}
+                              onChange={(e) => setInlineEditDesc(e.target.value)}
+                              placeholder="وصف مختصر (اختياري)"
+                              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs"
+                            />
+                            <div className="flex justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setInlineEditBlockLevel(null);
+                                  setCatFormError(null);
+                                }}
+                                className="px-2.5 py-1 rounded bg-slate-800 text-slate-300 text-[11px] cursor-pointer"
+                              >
+                                إلغاء
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleInlineEditCategory(selectedRecAtLevel.id)}
+                                className="px-3 py-1 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-[11px] cursor-pointer"
+                              >
+                                حفظ التعديل
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {isDeletingHere && selectedRecAtLevel && (
+                          <div className="bg-rose-950/40 border border-rose-500/40 rounded-lg p-2.5 space-y-2 text-[11px]">
+                            <div className="text-rose-200 leading-relaxed">
+                              حذف <strong>«{selectedRecAtLevel.name}»</strong> وأي فروع تابعة لها؟
+                            </div>
+                            <div className="flex justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setInlineDeleteBlockLevel(null)}
+                                className="px-2.5 py-1 rounded bg-slate-800 text-slate-300 cursor-pointer"
+                              >
+                                تراجع
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleInlineDeleteCategory(selectedRecAtLevel, levelIdx)}
+                                className="px-3 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
+                              >
+                                تأكيد الحذف
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {isAddingHere ? (
+                          <div className="bg-slate-900 border border-emerald-500/40 rounded-lg p-2.5 space-y-2 text-xs">
+                            <div className="text-[11px] font-bold text-emerald-300">
+                              {levelIdx === 0
+                                ? 'إضافة تصنيف رئيسي جديد (المستوى 1):'
+                                : `إضافة فئة فرعية تحت «${parentRecAtLevel?.name}»:`}
+                            </div>
+                            {catFormError && (
+                              <div className="text-[10px] text-rose-300 bg-rose-950/60 border border-rose-500/40 rounded px-2 py-1">
+                                {catFormError}
+                              </div>
+                            )}
+                            <input
+                              type="text"
+                              autoFocus
+                              value={inlineAddName}
+                              onChange={(e) => setInlineAddName(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void handleInlineAddCategory(levelIdx);
+                                }
+                              }}
+                              placeholder="اكتب اسم التصنيف الجديد..."
+                              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs focus:outline-none focus:border-emerald-500"
+                            />
+                            <input
+                              type="text"
+                              value={inlineAddDesc}
+                              onChange={(e) => setInlineAddDesc(e.target.value)}
+                              placeholder="وصف مختصر (اختياري)..."
+                              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white text-xs"
+                            />
+                            <div className="flex justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setInlineAddBlockLevel(null);
+                                  setInlineAddName('');
+                                  setInlineAddDesc('');
+                                  setCatFormError(null);
+                                }}
+                                className="px-2.5 py-1 rounded bg-slate-800 text-slate-300 text-[11px] cursor-pointer"
+                              >
+                                إلغاء
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleInlineAddCategory(levelIdx)}
+                                className="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] cursor-pointer"
+                              >
+                                حفظ التصنيف
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInlineAddBlockLevel(levelIdx);
+                              setInlineAddName('');
+                              setInlineAddDesc('');
+                              setInlineEditBlockLevel(null);
+                              setInlineDeleteBlockLevel(null);
+                              setCatFormError(null);
+                            }}
+                            className="text-right text-[11px] text-cyan-400 hover:text-cyan-300 py-0.5 flex items-center gap-1 transition-colors cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              {levelIdx === 0
+                                ? '+ تصنيف رئيسي جديد بالمستوى 1'
+                                : `+ إضافة تصنيف تحت (${parentRecAtLevel?.name || 'المستوى السابق'})`}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
-              <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
-                <div className="text-[10px] text-slate-400">مجموعات المعدات</div>
-                <div className="text-sm font-bold font-mono text-amber-300">
-                  {compatibilitySnapshot.compatibleLibraryGroups.length}
+
+              {effectiveSelectedCategory ? (
+                <div className="bg-slate-900 border border-cyan-500/30 rounded-2xl p-4 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                        <span>المسار الهرمي المختار:</span>
+                        {ancestorChain
+                          .slice()
+                          .reverse()
+                          .map((c, idx, arr) => (
+                            <React.Fragment key={c.id}>
+                              <span
+                                className={`font-semibold ${
+                                  c.id === effectiveSelectedCategory.id
+                                    ? 'text-cyan-300'
+                                    : 'text-slate-300'
+                                }`}
+                              >
+                                {c.name}
+                              </span>
+                              {idx < arr.length - 1 && <span>←</span>}
+                            </React.Fragment>
+                          ))}
+                      </div>
+                      <h3 className="text-base font-bold text-white">
+                        {effectiveSelectedCategory.name}
+                      </h3>
+                      {effectiveSelectedCategory.description && (
+                        <p className="text-xs text-slate-400">
+                          {effectiveSelectedCategory.description}
+                        </p>
+                      )}
+                    </div>
+
+                    {ancestorChain.length > 1 && (
+                      <div className="text-[11px] bg-cyan-950/40 border border-cyan-500/30 rounded-xl px-3 py-2 text-cyan-200 max-w-xs">
+                        توريث نشط من الفئة الأب:{' '}
+                        <strong>{ancestorChain[1]?.name}</strong> (مع إمكانية الاستثناء أو الإضافة المخصصة لهذا الفرع).
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2 border-t border-slate-800/80 text-center text-xs">
+                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
+                      <div className="text-[10px] text-slate-400">مجموعات النشاط</div>
+                      <div className="text-sm font-bold font-mono text-cyan-300">
+                        {compatibilitySnapshot.compatibleActivityGroups.length}
+                      </div>
+                    </div>
+                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
+                      <div className="text-[10px] text-slate-400">مجموعات المعدات</div>
+                      <div className="text-sm font-bold font-mono text-amber-300">
+                        {compatibilitySnapshot.compatibleLibraryGroups.length}
+                      </div>
+                    </div>
+                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
+                      <div className="text-[10px] text-slate-400">مشمول / غير مشمول</div>
+                      <div className="text-sm font-bold font-mono text-emerald-300">
+                        {compatibilitySnapshot.compatibleInclusions.length} /{' '}
+                        {compatibilitySnapshot.compatibleExclusions.length}
+                      </div>
+                    </div>
+                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
+                      <div className="text-[10px] text-slate-400">معدات متوافقة</div>
+                      <div className="text-sm font-bold font-mono text-white">
+                        {compatibilitySnapshot.compatibleEquipments.length}
+                      </div>
+                    </div>
+                    <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
+                      <div className="text-[10px] text-slate-400">إضافات مدفوعة</div>
+                      <div className="text-sm font-bold font-mono text-cyan-300">
+                        {compatibilitySnapshot.compatibleMasterAddons.length}
+                      </div>
+                    </div>
+                  </div>
                 </div>
-              </div>
-              <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
-                <div className="text-[10px] text-slate-400">مشمول / غير مشمول</div>
-                <div className="text-sm font-bold font-mono text-emerald-300">
-                  {compatibilitySnapshot.compatibleInclusions.length} /{' '}
-                  {compatibilitySnapshot.compatibleExclusions.length}
+              ) : (
+                <div className="bg-slate-900 border border-amber-500/30 rounded-2xl p-4 flex items-center gap-3 text-xs text-amber-200">
+                  <FolderTree className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>
+                    اختر تصنيفاً من المستوى 1 أعلاه (أو أضف تصنيفاً جديداً داخله) لعرض وإدارة علاقات التوريث والربط معه.
+                  </span>
                 </div>
-              </div>
-              <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
-                <div className="text-[10px] text-slate-400">معدات متوافقة</div>
-                <div className="text-sm font-bold font-mono text-white">
-                  {compatibilitySnapshot.compatibleEquipments.length}
-                </div>
-              </div>
-              <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
-                <div className="text-[10px] text-slate-400">إضافات مدفوعة</div>
-                <div className="text-sm font-bold font-mono text-cyan-300">
-                  {compatibilitySnapshot.compatibleMasterAddons.length}
-                </div>
-              </div>
+              )}
             </div>
-          </div>
-        ) : (
-          <div className="bg-slate-900 border border-amber-500/30 rounded-2xl p-4 flex items-center gap-3 text-xs text-amber-200">
-            <FolderTree className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>
-              اختر تصنيفاً من <strong>بلوك المستوى 1</strong> أعلاه (أو أضف تصنيفاً جديداً داخله) لعرض وإدارة علاقات التوريث والربط معه، وسيظهر بلوك المستوى التالي تلقائياً.
-            </span>
-          </div>
-        )}
-
-          {/* Tabs Navigation */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-1.5 flex flex-wrap gap-1.5 text-xs">
-            {[
-              { id: 'groups' as const, label: 'المجموعات والخصائص', icon: Layers },
-              { id: 'inclusions' as const, label: 'ما يشمله وما لا يشمله', icon: Tag },
-              { id: 'equipment' as const, label: 'المعدات ووسائل النقل المتوافقة', icon: Wrench },
-              { id: 'addons' as const, label: 'الإضافات الاختيارية المدفوعة', icon: Sparkles },
-              {
-                id: 'manufacturers' as const,
-                label: 'الشركات المصنعة والموديلات وأنواع المعدات',
-                icon: Factory
-              },
-              {
-                id: 'locations' as const,
-                label: 'مرجع البلاد والمدن ونقاط الالتقاء',
-                icon: Globe
-              },
-              {
-                id: 'cost_catalog' as const,
-                label: 'بنود التكاليف والشركاء',
-                icon: Coins
-              },
-              { id: 'table' as const, label: 'جدول المكتبة الشاملة والربط', icon: ListChecks }
-            ].map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl font-bold transition-colors cursor-pointer ${
-                    isActive
-                      ? 'bg-cyan-600/20 text-cyan-300 border border-cyan-500/40'
-                      : 'text-slate-400 hover:text-white hover:bg-slate-950'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          )}
 
           {/* ============================================================== */}
           {/* TAB 1: Spec Groups -> Properties                              */}
@@ -2306,28 +2550,31 @@ export const UnifiedMasterReferenceHub: React.FC<UnifiedMasterReferenceHubProps>
           )}
 
           {/* ============================================================== */}
-          {/* TAB 2: Inclusions & Exclusions                                 */}
+          {/* TAB 2: Inclusions, Exclusions & Activity Guidelines            */}
           {/* ============================================================== */}
           {activeTab === 'inclusions' && (
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
               <div className="border-b border-slate-800 pb-3">
                 <h4 className="text-sm font-bold text-white">
-                  ما يشمله وما لا يشمله — مرتبط بالفئة ({effectiveSelectedCategory?.name})
+                  ما يشمله، ما أبرز النقاط، والإرشادات — مرتبط بالفئة ({effectiveSelectedCategory?.name || 'اختر فئة'})
                 </h4>
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  أضف أو عدّل أو اربط البنود المشمولة وغير المشمولة، لتظهر تلقائياً عند اختيار هذه الفئة أو أي فرع يرث منها.
+                  أضف أو عدّل أو اربط بنود المشمول وغير المشمول، ما أبرز النقاط، معلومات مهمة، يلزم إحضاره، غير مسموح به، أمور يجب معرفتها أولاً، وغير مناسب للفئات التالية لتظهر تلقائياً حسب الفئة المختارة.
                 </p>
               </div>
 
-              {/* Add new inclusion/exclusion */}
+              {/* Add new catalog item */}
               <div className="flex flex-col sm:flex-row gap-2 bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs">
                 <select
                   value={newIncKind}
                   onChange={(e) => setNewIncKind(e.target.value as InclusionKind)}
                   className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white font-semibold"
                 >
-                  <option value="included">✓ مشمول مجاناً</option>
-                  <option value="excluded">✕ غير مشمول / برسوم</option>
+                  {INCLUSION_KIND_OPTIONS.map((opt) => (
+                    <option key={opt.kind} value={opt.kind}>
+                      {opt.labelAr}
+                    </option>
+                  ))}
                 </select>
                 <input
                   type="text"
@@ -2354,122 +2601,138 @@ export const UnifiedMasterReferenceHub: React.FC<UnifiedMasterReferenceHubProps>
                 </button>
               </div>
 
-              {(['included', 'excluded'] as const).map((kind) => {
-                const items = inclusionsCatalog.filter((i) => i.kind === kind);
+              {INCLUSION_KIND_OPTIONS.map((kindMeta) => {
+                const items = inclusionsCatalog.filter((i) => i.kind === kindMeta.kind);
+                const headingColor =
+                  kindMeta.kind === 'included'
+                    ? 'text-emerald-400'
+                    : kindMeta.kind === 'excluded'
+                      ? 'text-amber-400'
+                      : kindMeta.kind === 'highlights'
+                        ? 'text-yellow-300'
+                        : kindMeta.kind === 'important_info'
+                          ? 'text-cyan-300'
+                          : kindMeta.kind === 'what_to_bring'
+                            ? 'text-sky-300'
+                            : kindMeta.kind === 'not_allowed'
+                              ? 'text-rose-400'
+                              : kindMeta.kind === 'know_before_go'
+                                ? 'text-indigo-300'
+                                : 'text-orange-300';
                 return (
-                  <div key={kind} className="space-y-2 pt-2">
-                    <h5
-                      className={`text-xs font-bold ${
-                        kind === 'included' ? 'text-emerald-400' : 'text-amber-400'
-                      }`}
-                    >
-                      {kind === 'included'
-                        ? `✓ بنود المشمول مجاناً (${items.length})`
-                        : `✕ بنود غير المشمول (${items.length})`}
+                  <div key={kindMeta.kind} className="space-y-2 pt-2 border-t border-slate-800/60 first:border-t-0">
+                    <h5 className={`text-xs font-bold ${headingColor}`}>
+                      {kindMeta.badgePrefix} {kindMeta.shortLabelAr} ({items.length})
                     </h5>
-                    <div className="space-y-1.5">
-                      {items.map((item) => {
-                        const res = getInheritance(item);
-                        const isEditing = editingIncId === item.id;
-                        return (
-                          <div
-                            key={item.id}
-                            className={`flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl border text-xs ${
-                              res.status === 'direct' || res.status === 'inherited'
-                                ? 'bg-slate-950 border-slate-700'
-                                : 'bg-slate-950/40 border-slate-800/70 opacity-75'
-                            }`}
-                          >
-                            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
-                              {isEditing ? (
-                                <div className="flex items-center gap-1.5 flex-1">
-                                  <input
-                                    type="text"
-                                    value={editingIncLabel}
-                                    onChange={(e) => setEditingIncLabel(e.target.value)}
-                                    className="flex-1 bg-slate-900 border border-cyan-500 rounded px-2 py-1 text-xs text-white"
-                                  />
+                    {items.length === 0 ? (
+                      <div className="text-[11px] text-slate-500 bg-slate-950/40 border border-dashed border-slate-800 rounded-lg p-2.5">
+                        لا توجد بنود مضافة في «{kindMeta.shortLabelAr}» حتى الآن.
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {items.map((item) => {
+                          const res = getInheritance(item);
+                          const isEditing = editingIncId === item.id;
+                          return (
+                            <div
+                              key={item.id}
+                              className={`flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl border text-xs ${
+                                res.status === 'direct' || res.status === 'inherited'
+                                  ? 'bg-slate-950 border-slate-700'
+                                  : 'bg-slate-950/40 border-slate-800/70 opacity-75'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                                {isEditing ? (
+                                  <div className="flex items-center gap-1.5 flex-1">
+                                    <input
+                                      type="text"
+                                      value={editingIncLabel}
+                                      onChange={(e) => setEditingIncLabel(e.target.value)}
+                                      className="flex-1 bg-slate-900 border border-cyan-500 rounded px-2 py-1 text-xs text-white"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (editingIncLabel.trim()) {
+                                          onUpdateInclusionItem(item.id, {
+                                            label: editingIncLabel.trim()
+                                          });
+                                          notify('✓ تم تحديث البند');
+                                        }
+                                        setEditingIncId(null);
+                                      }}
+                                      className="px-2 py-1 rounded bg-emerald-600 text-white font-bold text-[11px]"
+                                    >
+                                      حفظ
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <>
+                                    <span className="font-semibold text-white">{item.label}</span>
+                                    <InheritanceBadge res={res} />
+                                  </>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-1.5 text-[11px]">
+                                {res.status === 'direct' ? (
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      if (editingIncLabel.trim()) {
-                                        onUpdateInclusionItem(item.id, {
-                                          label: editingIncLabel.trim()
-                                        });
-                                        notify('✓ تم تحديث البند');
-                                      }
-                                      setEditingIncId(null);
-                                    }}
-                                    className="px-2 py-1 rounded bg-emerald-600 text-white font-bold text-[11px]"
+                                    onClick={() => toggleInclusionLink(item, 'clear')}
+                                    className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 hover:text-rose-300 cursor-pointer"
                                   >
-                                    حفظ
+                                    فك الربط
                                   </button>
-                                </div>
-                              ) : (
-                                <>
-                                  <span className="font-semibold text-white">{item.label}</span>
-                                  <InheritanceBadge res={res} />
-                                </>
-                              )}
-                            </div>
+                                ) : res.status === 'inherited' ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleInclusionLink(item, 'exclude')}
+                                    className="px-2 py-1 rounded bg-rose-950/40 border border-rose-500/40 text-rose-300 cursor-pointer"
+                                  >
+                                    استثناء للفرع
+                                  </button>
+                                ) : res.status === 'excluded' ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleInclusionLink(item, 'clear')}
+                                    className="px-2 py-1 rounded bg-slate-900 border border-emerald-500/40 text-emerald-300 cursor-pointer"
+                                  >
+                                    إلغاء الاستثناء
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleInclusionLink(item, 'link')}
+                                    className="px-2 py-1 rounded bg-emerald-950/50 border border-emerald-500/40 text-emerald-300 font-bold cursor-pointer"
+                                  >
+                                    + ربط بالفئة
+                                  </button>
+                                )}
 
-                            <div className="flex items-center gap-1.5 text-[11px]">
-                              {res.status === 'direct' ? (
                                 <button
                                   type="button"
-                                  onClick={() => toggleInclusionLink(item, 'clear')}
-                                  className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 hover:text-rose-300 cursor-pointer"
+                                  onClick={() => {
+                                    setEditingIncId(item.id);
+                                    setEditingIncLabel(item.label);
+                                  }}
+                                  className="p-1.5 rounded bg-slate-900 text-cyan-300 border border-slate-800 cursor-pointer"
                                 >
-                                  فك الربط
+                                  <Edit3 className="w-3 h-3" />
                                 </button>
-                              ) : res.status === 'inherited' ? (
                                 <button
                                   type="button"
-                                  onClick={() => toggleInclusionLink(item, 'exclude')}
-                                  className="px-2 py-1 rounded bg-rose-950/40 border border-rose-500/40 text-rose-300 cursor-pointer"
+                                  onClick={() => onDeleteInclusionItem(item.id)}
+                                  className="p-1.5 rounded bg-slate-900 text-rose-400 border border-slate-800 cursor-pointer"
                                 >
-                                  استثناء للفرع
+                                  <Trash2 className="w-3 h-3" />
                                 </button>
-                              ) : res.status === 'excluded' ? (
-                                <button
-                                  type="button"
-                                  onClick={() => toggleInclusionLink(item, 'clear')}
-                                  className="px-2 py-1 rounded bg-slate-900 border border-emerald-500/40 text-emerald-300 cursor-pointer"
-                                >
-                                  إلغاء الاستثناء
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => toggleInclusionLink(item, 'link')}
-                                  className="px-2 py-1 rounded bg-emerald-950/50 border border-emerald-500/40 text-emerald-300 font-bold cursor-pointer"
-                                >
-                                  + ربط بالفئة
-                                </button>
-                              )}
-
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingIncId(item.id);
-                                  setEditingIncLabel(item.label);
-                                }}
-                                className="p-1.5 rounded bg-slate-900 text-cyan-300 border border-slate-800 cursor-pointer"
-                              >
-                                <Edit3 className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onDeleteInclusionItem(item.id)}
-                                className="p-1.5 rounded bg-slate-900 text-rose-400 border border-slate-800 cursor-pointer"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                              </button>
+                              </div>
                             </div>
-                          </div>
-                        );
-                      })}
-                    </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -4876,7 +5139,7 @@ export const UnifiedMasterReferenceHub: React.FC<UnifiedMasterReferenceHubProps>
                           });
                           params.setNameInput('');
                           params.setDescInput('');
-                          notify(`✓ تمت إضافة «${created.name}» إلى المرجع الموحد`);
+                          notify(`✓ تمت إضافة «${created.name}» إلى إدارة المرجع`);
                         }}
                         className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-white text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50 ${
                           isInt
@@ -5161,6 +5424,41 @@ export const UnifiedMasterReferenceHub: React.FC<UnifiedMasterReferenceHubProps>
               </div>
             );
           })()}
+
+          {activeTab === 'partner_roles' && onCreatePartnerRoleType && onUpdatePartnerRoleType && onDeletePartnerRoleType && (
+            <PartnerRoleTypesManager
+              currentUser={currentUser}
+              partnerRoleTypes={partnerRoleTypes}
+              masterDocumentsCatalog={masterDocumentsCatalog}
+              onCreateMasterDocument={onCreateMasterDocument}
+              onCreatePartnerRoleType={onCreatePartnerRoleType}
+              onUpdatePartnerRoleType={onUpdatePartnerRoleType}
+              onDeletePartnerRoleType={onDeletePartnerRoleType}
+              onOpenPartnerWelcomePreview={onOpenPartnerWelcomePreview}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'partner_documents' && onCreateMasterDocument && onUpdateMasterDocument && onDeleteMasterDocument && (
+            <MasterDocumentsCatalogManager
+              masterDocumentsCatalog={masterDocumentsCatalog}
+              onCreateMasterDocument={onCreateMasterDocument}
+              onUpdateMasterDocument={onUpdateMasterDocument}
+              onDeleteMasterDocument={onDeleteMasterDocument}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'about_us' && aboutZanoza && onUpdateAboutZanoza && (
+            <AboutZanozaManager
+              aboutZanoza={aboutZanoza}
+              onUpdateAboutZanoza={onUpdateAboutZanoza}
+              onResetAboutZanoza={onResetAboutZanoza}
+              onOpenPartnerWelcomePreview={onOpenPartnerWelcomePreview}
+              onNotify={notify}
+            />
+          )}
+        </div>
       </div>
     </div>
   );

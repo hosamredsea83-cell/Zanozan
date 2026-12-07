@@ -1,9 +1,11 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Activity, CentralCategoryType } from '../../types/activity';
+import type { TripRecord } from '../../types/trip';
 import { 
   Store, Heart, GitCompare, Search, Filter, MapPin, Clock, Users, 
   DollarSign, Shield, Building2, User, Check, ArrowUpDown, 
-  Sparkles, ExternalLink, SlidersHorizontal, CheckCircle2, ChevronDown
+  Sparkles, ExternalLink, SlidersHorizontal, CheckCircle2, ChevronDown,
+  TrendingUp, RotateCcw, Ship, Compass
 } from 'lucide-react';
 
 import { NavigationItemKey } from '../layout/Sidebar';
@@ -12,9 +14,23 @@ import { EquipmentItem, EquipmentTypeDefinition } from '../../types/equipment';
 import { ActivityCardMediaGallery, ActivityCardAllProperties } from './ActivityCardSections';
 import { PlatformPricingSettings, computeCustomerFinalPrice } from '../pricing/PricingToolManager';
 import { activityBelongsToOwner } from '../../db/localActivitiesDb';
+import { isActivityEligibleForPlatformPartnerResale } from '../../utils/customerEligibility';
+import {
+  applySubscriberProfitToExperience,
+  computeSubscriberResalePreview,
+  makeResaleEntryId,
+  resolveResaleEntryChannels,
+  resolveSubscriberBaseCost,
+  type SubscriberActivityProfitEntry,
+  type UpsertSubscriberResaleInput
+} from '../../hooks/useSubscriberResaleStore';
+import { SubscriberProfitModal } from '../shared/SubscriberProfitModal';
+
+type MarketplaceItem = (Activity | TripRecord) & { _kind: 'activity' | 'trip' };
 
 interface ActivitiesMarketplaceProps {
   activities: Activity[];
+  trips?: TripRecord[];
   currentUser?: AppUser;
   favoriteIds: string[];
   onToggleFavorite: (activityId: string) => void;
@@ -27,10 +43,16 @@ interface ActivitiesMarketplaceProps {
   equipments?: EquipmentItem[];
   equipmentTypes?: EquipmentTypeDefinition[];
   platformPricingSettings?: PlatformPricingSettings;
+  resaleMarkupsByKey?: Record<string, SubscriberActivityProfitEntry>;
+  onUpsertResaleMarkup?: (input: UpsertSubscriberResaleInput) => void;
+  onRemoveResaleMarkup?: (activityId: string, activityName?: string) => void;
+  defaultExcludeOwnActivities?: boolean;
+  pickerModeNonce?: number;
 }
 
 export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
   activities,
+  trips = [],
   currentUser,
   favoriteIds,
   onToggleFavorite,
@@ -42,24 +64,76 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
   onNavigate,
   equipments = [],
   equipmentTypes = [],
-  platformPricingSettings
+  platformPricingSettings,
+  resaleMarkupsByKey = {},
+  onUpsertResaleMarkup,
+  onRemoveResaleMarkup,
+  defaultExcludeOwnActivities = false,
+  pickerModeNonce = 0
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedKind, setSelectedKind] = useState<'all' | 'activity' | 'trip'>('all');
   const [selectedOwner, setSelectedOwner] = useState<string>('all');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedCity, setSelectedCity] = useState<string>('all');
   const [showFavoritesOnly, setShowFavoritesOnly] = useState<boolean>(false);
-  const [sortBy, setSortBy] = useState<'recommended' | 'price_asc' | 'price_desc' | 'duration'>('recommended');
+  const [onlyResaleSelected, setOnlyResaleSelected] = useState<boolean>(false);
+  const [onlyB2bEligible, setOnlyB2bEligible] = useState<boolean>(false);
+  const [excludeOwnActivities, setExcludeOwnActivities] = useState<boolean>(
+    defaultExcludeOwnActivities
+  );
+  const [sortBy, setSortBy] = useState<'recommended' | 'price_asc' | 'price_desc' | 'cost_asc' | 'duration'>('recommended');
   const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
+  const [profitModalTarget, setProfitModalTarget] = useState<{
+    item: Activity | TripRecord;
+    kind: 'activity' | 'trip';
+  } | null>(null);
+
+  useEffect(() => {
+    setExcludeOwnActivities(defaultExcludeOwnActivities);
+    if (defaultExcludeOwnActivities) {
+      setSelectedOwner('all');
+    }
+  }, [defaultExcludeOwnActivities, pickerModeNonce]);
 
   const toggleExpandCard = (id: string) => {
     setExpandedCardIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  // Extract unique owners from all activities
+  const marketplaceItems = useMemo<MarketplaceItem[]>(() => {
+    const seen = new Set<string>();
+    const list: MarketplaceItem[] = [];
+    const canViewInMarketplace = (item: Activity | TripRecord) => {
+      const isOwn = currentUser ? activityBelongsToOwner(item, currentUser) : false;
+      if (excludeOwnActivities && isOwn) {
+        return false;
+      }
+      if (isOwn) {
+        return true;
+      }
+      // Partner items from OTHER subscribers appear strictly according to publishing status & channels
+      return isActivityEligibleForPlatformPartnerResale(item);
+    };
+
+    activities.forEach((a) => {
+      if (!seen.has(`activity::${a.id}`) && canViewInMarketplace(a)) {
+        seen.add(`activity::${a.id}`);
+        list.push({ ...a, _kind: 'activity' });
+      }
+    });
+    trips.forEach((t) => {
+      if (!seen.has(`trip::${t.id}`) && canViewInMarketplace(t)) {
+        seen.add(`trip::${t.id}`);
+        list.push({ ...t, _kind: 'trip' });
+      }
+    });
+    return list;
+  }, [activities, trips, currentUser, excludeOwnActivities]);
+
+  // Extract unique owners from all eligible marketplace items
   const uniqueOwners = useMemo(() => {
     const map = new Map<string, { id: string; name: string; companyName: string; tier: string }>();
-    activities.forEach((act) => {
+    marketplaceItems.forEach((act) => {
       if (act.owner?.name && !map.has(act.owner.name)) {
         map.set(act.owner.name, {
           id: act.owner.id || act.owner.name,
@@ -70,20 +144,31 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
       }
     });
     return Array.from(map.values());
-  }, [activities]);
+  }, [marketplaceItems]);
 
   // Extract unique cities
   const uniqueCities = useMemo(() => {
     const set = new Set<string>();
-    activities.forEach((act) => {
+    marketplaceItems.forEach((act) => {
       if (act.location.city) set.add(act.location.city);
     });
     return Array.from(set);
-  }, [activities]);
+  }, [marketplaceItems]);
 
-  // Filtered & Sorted activities
+  const myResaleCount = useMemo(() => {
+    if (!currentUser) return 0;
+    return marketplaceItems.filter(
+      (act) => resaleMarkupsByKey[makeResaleEntryId(currentUser.id, act.id)]?.enabled
+    ).length;
+  }, [marketplaceItems, currentUser, resaleMarkupsByKey]);
+
+  // Filtered & Sorted activities & trips
   const filteredActivities = useMemo(() => {
-    return activities.filter((act) => {
+    return marketplaceItems.filter((act) => {
+      if (selectedKind !== 'all' && act._kind !== selectedKind) {
+        return false;
+      }
+
       // Search query
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
@@ -117,13 +202,38 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
         if (!favoriteIds.includes(act.id)) return false;
       }
 
+      // Only items selected with subscriber's profit
+      if (onlyResaleSelected) {
+        const hasResale =
+          currentUser && resaleMarkupsByKey[makeResaleEntryId(currentUser.id, act.id)]?.enabled;
+        if (!hasResale) return false;
+      }
+
+      // Only items with dedicated B2B wholesale rates
+      if (onlyB2bEligible) {
+        const cost = resolveSubscriberBaseCost(act);
+        if (!cost.usesB2BRateEGP && !cost.usesB2BRateEUR) return false;
+      }
+
       return true;
     }).sort((a, b) => {
-      if (sortBy === 'price_asc') {
-        return a.pricing.egyptianB2C.adultEGP - b.pricing.egyptianB2C.adultEGP;
+      if (sortBy === 'price_asc' || sortBy === 'price_desc') {
+        const priceA =
+          a.pricing.egyptianB2C.adultEGP > 0
+            ? a.pricing.egyptianB2C.adultEGP
+            : a.pricing.egyptianB2C.privateTotalEGP || 0;
+        const priceB =
+          b.pricing.egyptianB2C.adultEGP > 0
+            ? b.pricing.egyptianB2C.adultEGP
+            : b.pricing.egyptianB2C.privateTotalEGP || 0;
+        return sortBy === 'price_asc' ? priceA - priceB : priceB - priceA;
       }
-      if (sortBy === 'price_desc') {
-        return b.pricing.egyptianB2C.adultEGP - a.pricing.egyptianB2C.adultEGP;
+      if (sortBy === 'cost_asc') {
+        const costA = resolveSubscriberBaseCost(a);
+        const costB = resolveSubscriberBaseCost(b);
+        const valA = costA.adultEGP > 0 ? costA.adultEGP : costA.privateTotalEGP;
+        const valB = costB.adultEGP > 0 ? costB.adultEGP : costB.privateTotalEGP;
+        return valA - valB;
       }
       if (sortBy === 'duration') {
         const durA = (a.duration.hours * 60) + a.duration.minutes;
@@ -132,7 +242,21 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
       }
       return 0; // recommended default
     });
-  }, [activities, searchQuery, selectedOwner, selectedCategory, selectedCity, showFavoritesOnly, favoriteIds, sortBy]);
+  }, [
+    marketplaceItems,
+    selectedKind,
+    searchQuery,
+    selectedOwner,
+    selectedCategory,
+    selectedCity,
+    showFavoritesOnly,
+    onlyResaleSelected,
+    onlyB2bEligible,
+    favoriteIds,
+    sortBy,
+    currentUser,
+    resaleMarkupsByKey
+  ]);
 
   const getCategoryLabel = (cat: CentralCategoryType) => {
     switch (cat) {
@@ -163,11 +287,11 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
                 <Store className="w-5 h-5" />
               </span>
               <h2 className="text-xl font-bold text-white tracking-tight">
-                متجر الأنشطة السياحية (Activities Marketplace)
+                متجر الأنشطة والرحلات (Marketplace)
               </h2>
             </div>
             <p className="text-xs text-slate-400 max-w-2xl leading-relaxed">
-              استكشف جميع الأنشطة والرحلات البحرية والبرية المعروضة من كافة أصحاب الأنشطة والشركاء المعتمدين بالمنصة، مع إمكانية المفضلة والمقارنة المباشرة.
+              استكشف جميع الأنشطة والرحلات البحرية والبرية المعروضة من كافة أصحاب الأنشطة والشركاء المعتمدين بالمنصة، وحدّد أي نشاط أو رحلة لإضافة هامش ربحك وتخصيص صوره وبياناته وقنوات عرضه.
             </p>
           </div>
 
@@ -211,7 +335,7 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
 
       {/* 2. Filters & Search Control Bar */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 text-xs">
           {/* Search Input */}
           <div className="relative lg:col-span-2">
             <Search className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 text-slate-500" />
@@ -222,6 +346,22 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
               placeholder="ابحث بالاسم، المالك، الشركة، أو المدينة..."
               className="w-full bg-slate-950 border border-slate-800 rounded-xl pr-9 pl-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
             />
+          </div>
+
+          {/* City / Location Filter */}
+          <div>
+            <select
+              value={selectedCity}
+              onChange={(e) => setSelectedCity(e.target.value)}
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-cyan-500"
+            >
+              <option value="all">المكان: جميع المدن ({uniqueCities.length})</option>
+              {uniqueCities.map((city) => (
+                <option key={city} value={city}>
+                  {city}
+                </option>
+              ))}
+            </select>
           </div>
 
           {/* Owner Filter */}
@@ -256,74 +396,188 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
             </select>
           </div>
 
-          {/* City & Sort Filter */}
+          {/* Sort Filter */}
           <div>
             <select
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as any)}
+              onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
               className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-cyan-500"
             >
               <option value="recommended">الترتيب: الموصى به</option>
-              <option value="price_asc">السعر: من الأقل للأعلى</option>
+              <option value="price_asc">السعر: الأقل سعراً أولاً</option>
+              <option value="cost_asc">التكلفة B2B: الأقل تكلفة عليك</option>
               <option value="price_desc">السعر: من الأعلى للأقل</option>
               <option value="duration">المدة: الأطول أولاً</option>
             </select>
           </div>
         </div>
 
-        {/* Quick Filter Tags Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-850 text-xs text-slate-400">
-          <div className="flex items-center gap-1.5">
-            <span>النتائج المعروضة:</span>
-            <span className="font-bold text-white font-mono">{filteredActivities.length}</span>
-            <span>نشاط سياحي</span>
-            {showFavoritesOnly && (
-              <span className="text-rose-400 font-semibold mr-1">
-                (المفضلة فقط)
-              </span>
-            )}
-            {selectedOwner !== 'all' && (
-              <span className="text-cyan-400 font-semibold mr-1">
-                · المالك: {selectedOwner}
-              </span>
-            )}
+        {/* Type + Subscriber Quick Selection & Profit Pills */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Kind Tabs: All / Activities / Trips */}
+            <div className="inline-flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800">
+              <button
+                type="button"
+                onClick={() => setSelectedKind('all')}
+                className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer ${
+                  selectedKind === 'all'
+                    ? 'bg-cyan-600 text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                الكل ({marketplaceItems.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedKind('activity')}
+                className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer inline-flex items-center gap-1 ${
+                  selectedKind === 'activity'
+                    ? 'bg-cyan-600 text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Compass className="w-3 h-3" />
+                <span>الأنشطة ({marketplaceItems.filter((i) => i._kind === 'activity').length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedKind('trip')}
+                className={`px-2.5 py-1 rounded-md font-bold transition-colors cursor-pointer inline-flex items-center gap-1 ${
+                  selectedKind === 'trip'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Ship className="w-3 h-3" />
+                <span>الرحلات ({marketplaceItems.filter((i) => i._kind === 'trip').length})</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSortBy((prev) => (prev === 'price_asc' ? 'recommended' : 'price_asc'))}
+              className={`px-3 py-1.5 rounded-lg font-bold border transition-colors cursor-pointer flex items-center gap-1 ${
+                sortBy === 'price_asc'
+                  ? 'bg-cyan-600 text-white border-cyan-400'
+                  : 'bg-slate-950 border-slate-800 text-slate-300 hover:text-white'
+              }`}
+            >
+              <ArrowUpDown className="w-3.5 h-3.5" />
+              <span>الأقل سعراً</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setExcludeOwnActivities((prev) => !prev);
+                setSelectedOwner('all');
+              }}
+              className={`px-3 py-1.5 rounded-lg font-bold border transition-colors cursor-pointer flex items-center gap-1.5 ${
+                excludeOwnActivities
+                  ? 'bg-cyan-600 text-white border-cyan-400 shadow-sm'
+                  : 'bg-slate-950 border-slate-800 text-cyan-300 hover:border-cyan-500/50'
+              }`}
+            >
+              <Shield className="w-3.5 h-3.5" />
+              <span>أنشطة المشتركين الآخرين فقط (إخفاء أنشطتي)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setOnlyResaleSelected((prev) => !prev)}
+              className={`px-3 py-1.5 rounded-lg font-bold border transition-colors cursor-pointer flex items-center gap-1.5 ${
+                onlyResaleSelected
+                  ? 'bg-emerald-600 text-white border-emerald-400'
+                  : 'bg-slate-950 border-slate-800 text-emerald-300 hover:border-emerald-500/50'
+              }`}
+            >
+              <TrendingUp className="w-3.5 h-3.5" />
+              <span>محددة بأرباحي الخاصة ({myResaleCount})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setOnlyB2bEligible((prev) => !prev)}
+              className={`px-3 py-1.5 rounded-lg font-bold border transition-colors cursor-pointer ${
+                onlyB2bEligible
+                  ? 'bg-amber-600 text-white border-amber-400'
+                  : 'bg-slate-950 border-slate-800 text-slate-300 hover:text-white'
+              }`}
+            >
+              أسعار جملة B2B للمشتركين
+            </button>
           </div>
 
-          {(searchQuery || selectedOwner !== 'all' || selectedCategory !== 'all' || showFavoritesOnly) && (
-            <button
-              onClick={() => {
-                setSearchQuery('');
-                setSelectedOwner('all');
-                setSelectedCategory('all');
-                setSelectedCity('all');
-                setShowFavoritesOnly(false);
-              }}
-              className="text-[11px] text-cyan-400 hover:text-cyan-300 transition-colors"
-            >
-              إعادة ضبط الفلاتر
-            </button>
-          )}
+          <div className="flex items-center gap-2 text-slate-400">
+            <span>النتائج المعروضة:</span>
+            <span className="font-bold text-white font-mono">{filteredActivities.length}</span>
+            <span>عنصر سياحي</span>
+            {(searchQuery ||
+              selectedKind !== 'all' ||
+              selectedOwner !== 'all' ||
+              selectedCategory !== 'all' ||
+              selectedCity !== 'all' ||
+              showFavoritesOnly ||
+              onlyResaleSelected ||
+              onlyB2bEligible ||
+              excludeOwnActivities ||
+              sortBy !== 'recommended') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSelectedKind('all');
+                  setSelectedOwner('all');
+                  setSelectedCategory('all');
+                  setSelectedCity('all');
+                  setShowFavoritesOnly(false);
+                  setOnlyResaleSelected(false);
+                  setOnlyB2bEligible(false);
+                  setExcludeOwnActivities(false);
+                  setSortBy('recommended');
+                }}
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-cyan-400 hover:text-cyan-300 mr-2 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>إعادة ضبط</span>
+              </button>
+            )}
+          </div>
         </div>
+        {excludeOwnActivities && (
+          <div className="bg-emerald-950/35 border border-emerald-500/30 rounded-xl px-3.5 py-2 text-[11px] text-emerald-200 flex items-center justify-between gap-2">
+            <span>
+              وضع الاختيار من المشتركين: يتم عرض الأنشطة والرحلات المنشورة والمصرح بنشرها من <strong>المشتركين الآخرين فقط</strong> مع استبعاد أنشطتك الخاصة لإضافتها بهامش ربحك.
+            </span>
+          </div>
+        )}
       </div>
 
       {/* 3. Activities Grid */}
       {filteredActivities.length === 0 ? (
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-12 text-center space-y-3">
           <Store className="w-12 h-12 mx-auto text-slate-600 mb-2" />
-          <h3 className="text-base font-bold text-white">لا توجد أنشطة مطابقة للبحث</h3>
+          <h3 className="text-base font-bold text-white">لا توجد أنشطة أو رحلات مطابقة للبحث</h3>
           <p className="text-xs text-slate-400 max-w-md mx-auto">
-            لم نتمكن من العثور على أي نشاط يطابق الفلاتر المحددة. جرب اختيار صاحب نشاط آخر أو إلغاء تصفية المفضلة.
+            لم نتمكن من العثور على أي عنصر يطابق الفلاتر المحددة. جرب اختيار مدينة أخرى أو إلغاء بعض الفلاتر.
           </p>
           <button
+            type="button"
             onClick={() => {
               setSearchQuery('');
+              setSelectedKind('all');
               setSelectedOwner('all');
               setSelectedCategory('all');
+              setSelectedCity('all');
               setShowFavoritesOnly(false);
+              setOnlyResaleSelected(false);
+              setOnlyB2bEligible(false);
+              setSortBy('recommended');
             }}
-            className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-semibold"
+            className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-semibold cursor-pointer"
           >
-            عرض جميع الأنشطة
+            عرض جميع الأنشطة والرحلات
           </button>
         </div>
       ) : (
@@ -350,50 +604,153 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
                 ? computeCustomerFinalPrice(rawUsd, platformPricingSettings, 'USD').total
                 : 0;
 
+            const existingResale = currentUser
+              ? resaleMarkupsByKey[makeResaleEntryId(currentUser.id, act.id)]
+              : undefined;
+            const resaleActive = Boolean(existingResale?.enabled);
+            const displayAct =
+              resaleActive && existingResale
+                ? applySubscriberProfitToExperience(act, existingResale)
+                : act;
+            const activeChannelLabels =
+              resaleActive && existingResale
+                ? (() => {
+                    const ch = resolveResaleEntryChannels(existingResale);
+                    const tags: string[] = [];
+                    if (ch.ownerStorefront) tags.push('صفحتك');
+                    if (ch.tourismMarketplace) tags.push('المنصة');
+                    if (ch.b2cCustomers) tags.push('B2C مباشر');
+                    if (ch.mobileApp) tags.push('تطبيق الهاتف');
+                    if (ch.b2bAgencies) tags.push('وكالات B2B');
+                    return tags;
+                  })()
+                : [];
+            const baseCost = resolveSubscriberBaseCost(act);
+            const resalePreview = existingResale
+              ? computeSubscriberResalePreview(
+                  act,
+                  existingResale.profitType,
+                  existingResale.profitValueEGP,
+                  existingResale.profitValueEUR
+                )
+              : null;
+
             return (
               <div
                 key={act.id}
                 className={`bg-slate-900 border rounded-2xl overflow-hidden flex flex-col justify-between transition-all duration-300 hover:shadow-xl hover:border-slate-700 group ${
-                  isCompared ? 'border-cyan-500 ring-1 ring-cyan-500/50' : 'border-slate-800'
+                  resaleActive
+                    ? 'border-emerald-500/70 ring-1 ring-emerald-500/40'
+                    : isCompared
+                      ? 'border-cyan-500 ring-1 ring-cyan-500/50'
+                      : 'border-slate-800'
                 }`}
               >
                 {!isExpanded ? (
-                  /* بطاقة العرض المختصرة: الصورة الرئيسية + الاسم + الوصف المختصر + سعر الفرد (الأساسي) + المزيد */
+                  /* بطاقة العرض المختصرة: الصورة الرئيسية + الاسم + الوصف المختصر + التكلفة وربح المشترك والقنوات + المزيد */
                   <div className="flex-1 flex flex-col justify-between">
                     <div>
                       <div className="aspect-[16/9] bg-slate-950 relative overflow-hidden">
                         {(() => {
                           const coverImg =
-                            act.media?.find((m) => m.isCover && m.type === 'image') ||
-                            act.media?.find((m) => m.type === 'image');
+                            displayAct.media?.find((m) => m.isCover && m.type === 'image') ||
+                            displayAct.media?.find((m) => m.type === 'image');
                           return coverImg?.url ? (
                             <img
                               src={coverImg.url}
-                              alt={act.name}
+                              alt={displayAct.name}
                               referrerPolicy="no-referrer"
                               className="w-full h-full object-cover"
                             />
                           ) : (
                             <div className="w-full h-full bg-gradient-to-br from-slate-900 via-slate-800 to-cyan-950/50 flex flex-col items-center justify-center gap-1.5 text-slate-500">
                               <Store className="w-8 h-8 text-cyan-500/50" />
-                              <span className="text-[11px]">{getCategoryLabel(act.primaryCategory)}</span>
+                              <span className="text-[11px]">
+                                {getCategoryLabel(displayAct.primaryCategory)}
+                              </span>
                             </div>
                           );
                         })()}
+                        {resaleActive && existingResale && (
+                          <span className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-lg bg-emerald-600/95 text-white text-[11px] font-bold shadow-lg flex items-center gap-1">
+                            <TrendingUp className="w-3.5 h-3.5" />
+                            <span>
+                              مخصص لمتجرك · +
+                              {existingResale.profitType === 'percentage'
+                                ? `${existingResale.profitValueEGP}%`
+                                : `${existingResale.profitValueEGP} ج.م`}
+                            </span>
+                          </span>
+                        )}
+                        <span
+                          className={`absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md text-[10px] font-bold border shadow-md backdrop-blur-sm flex items-center gap-1 ${
+                            act._kind === 'trip'
+                              ? 'bg-indigo-950/90 border-indigo-500/40 text-indigo-200'
+                              : 'bg-slate-950/85 border-slate-700 text-cyan-300'
+                          }`}
+                        >
+                          {act._kind === 'trip' ? (
+                            <Ship className="w-3 h-3" />
+                          ) : (
+                            <Compass className="w-3 h-3" />
+                          )}
+                          <span>{act._kind === 'trip' ? 'رحلة / برنامج' : 'نشاط'}</span>
+                        </span>
                       </div>
 
                       <div className="p-5 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                          <span className="inline-flex items-center gap-1 text-cyan-300 font-semibold">
+                            <MapPin className="w-3 h-3" />
+                            {displayAct.location.city}
+                          </span>
+                          <span className="truncate">{act.owner?.companyName || act.owner?.name}</span>
+                        </div>
+
                         <h3 className="font-bold text-base text-white group-hover:text-cyan-300 transition-colors line-clamp-2">
-                          {act.name}
+                          {displayAct.name}
                         </h3>
 
                         <p className="text-xs text-slate-300 leading-relaxed line-clamp-2">
-                          {act.summary || act.description || 'لا يوجد وصف مسجل لهذا النشاط.'}
+                          {displayAct.summary || displayAct.description || 'لا يوجد وصف مسجل لهذا النشاط.'}
                         </p>
+
+                        {(baseCost.usesB2BRateEGP || resaleActive) && (
+                          <div className="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums">
+                            <span className="font-sans text-slate-300">
+                              سعر الأصل المقفل:{' '}
+                              <strong className="text-cyan-300 font-mono">
+                                {(baseCost.adultEGP || baseCost.privateTotalEGP).toLocaleString()} ج.م
+                              </strong>
+                            </span>
+                            {resaleActive && resalePreview && (
+                              <span className="font-sans text-emerald-300 font-bold">
+                                سعر البيع لعملائك:{' '}
+                                <strong className="font-mono">
+                                  {resalePreview.finalSellEGP.toLocaleString()} ج.م
+                                </strong>
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {resaleActive && activeChannelLabels.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                            <span className="text-slate-400">قنوات العرض:</span>
+                            {activeChannelLabels.map((lbl) => (
+                              <span
+                                key={`${act.id}-ch-${lbl}`}
+                                className="px-2 py-0.5 rounded-md bg-cyan-950/60 border border-cyan-700/40 text-cyan-200 font-semibold"
+                              >
+                                {lbl}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </div>
 
-                    <div className="px-5 pb-5 pt-3 border-t border-slate-800/80 flex items-center justify-between gap-3">
+                    <div className="px-5 pb-5 pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2.5">
                       <div>
                         <span className="block text-[11px] font-semibold text-slate-400">
                           سعر الفرد · الأساسي
@@ -420,26 +777,46 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => toggleExpandCard(act.id)}
-                        className="py-2 px-4 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-colors flex items-center gap-1.5 shrink-0 shadow-sm"
-                      >
-                        <ChevronDown className="w-4 h-4" />
-                        <span>المزيد</span>
-                      </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {onUpsertResaleMarkup && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setProfitModalTarget({ item: act, kind: act._kind })
+                            }
+                            className={`py-2 px-3 rounded-xl text-xs font-bold border transition-colors flex items-center gap-1.5 cursor-pointer ${
+                              resaleActive
+                                ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-300 hover:bg-emerald-600/30'
+                                : 'bg-slate-950 border-cyan-500/40 text-cyan-300 hover:bg-cyan-950/50'
+                            }`}
+                          >
+                            <TrendingUp className="w-3.5 h-3.5" />
+                            <span>
+                              {resaleActive ? 'تخصيص البيانات والقنوات ✓' : 'تحديد وإضافة ربحي'}
+                            </span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => toggleExpandCard(act.id)}
+                          className="py-2 px-4 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-colors flex items-center gap-1.5 shrink-0 shadow-sm cursor-pointer"
+                        >
+                          <ChevronDown className="w-4 h-4" />
+                          <span>المزيد</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ) : (
                   /* البطاقة الكاملة عند الضغط على المزيد */
                   <>
                     <ActivityCardMediaGallery
-                      activity={act}
+                      activity={displayAct}
                       aspectClass="aspect-[16/9]"
                       topLeftOverlay={
                         <>
                           <span className="px-2.5 py-1 rounded-lg bg-slate-950/80 backdrop-blur-md text-[11px] font-bold text-cyan-300 border border-slate-800/80 shadow-md">
-                            {getCategoryLabel(act.primaryCategory)}
+                            {getCategoryLabel(displayAct.primaryCategory)}
                           </span>
                           {isOwnActivity ? (
                             <span className="px-2 py-0.5 rounded-md bg-emerald-950/90 text-emerald-300 border border-emerald-700/50 text-[10px] font-bold shadow-md">
@@ -473,15 +850,22 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
                           <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
                             <span className="flex items-center gap-1 bg-slate-950/75 backdrop-blur-sm px-2 py-0.5 rounded border border-slate-800/60">
                               <MapPin className="w-3 h-3 text-cyan-400" />
-                              <span>{act.location.city} · {act.location.primarySite}</span>
+                              <span>
+                                {displayAct.location.city} · {displayAct.location.primarySite}
+                              </span>
                             </span>
                             <span className="flex items-center gap-1 bg-slate-950/75 backdrop-blur-sm px-2 py-0.5 rounded border border-slate-800/60 font-mono">
                               <Clock className="w-3 h-3 text-amber-400" />
-                              <span>{act.duration.hours} س {act.duration.minutes > 0 ? `${act.duration.minutes} د` : ''}</span>
+                              <span>
+                                {displayAct.duration.hours} س{' '}
+                                {displayAct.duration.minutes > 0
+                                  ? `${displayAct.duration.minutes} د`
+                                  : ''}
+                              </span>
                             </span>
                           </div>
                           <h3 className="font-bold text-base text-white group-hover:text-cyan-300 transition-colors">
-                            {act.name}
+                            {displayAct.name}
                           </h3>
                         </div>
                       }
@@ -489,11 +873,11 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
 
                     <div className="p-4 space-y-4 flex-1 flex flex-col justify-between">
                       <ActivityCardAllProperties
-                        activity={act}
-                        showStatsAndChannels={isOwnActivity}
+                        activity={displayAct}
+                        showStatsAndChannels={isOwnActivity || resaleActive}
                         equipments={equipments}
                         equipmentTypes={equipmentTypes}
-                        clientViewOnly={!isOwnActivity}
+                        clientViewOnly={!isOwnActivity && !resaleActive}
                         platformPricingSettings={platformPricingSettings}
                       />
 
@@ -501,14 +885,33 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
                         <button
                           type="button"
                           onClick={() => toggleExpandCard(act.id)}
-                          className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition-colors flex items-center gap-1"
+                          className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition-colors flex items-center gap-1 cursor-pointer"
                         >
                           <span>عرض مختصر</span>
                         </button>
 
+                        {onUpsertResaleMarkup && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setProfitModalTarget({ item: act, kind: act._kind })
+                            }
+                            className={`py-2 px-3 rounded-xl text-xs font-bold border transition-colors flex items-center gap-1.5 cursor-pointer ${
+                              resaleActive
+                                ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-300 hover:bg-emerald-600/30'
+                                : 'bg-slate-950 border-cyan-500/40 text-cyan-300 hover:bg-cyan-950/50'
+                            }`}
+                          >
+                            <TrendingUp className="w-3.5 h-3.5" />
+                            <span>
+                              {resaleActive ? 'تخصيص البيانات والقنوات ✓' : 'تحديد وإضافة ربحي'}
+                            </span>
+                          </button>
+                        )}
+
                         <button
                           onClick={() => onToggleCompare(act)}
-                          className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl text-xs font-bold border transition-colors ${
+                          className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
                             isCompared
                               ? 'bg-cyan-600/20 text-cyan-300 border-cyan-500/40 shadow-sm'
                               : 'bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800'
@@ -528,7 +931,7 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
                               تعديل نشاطي
                             </button>
                             <button
-                              onClick={() => onSelectActivity(act)}
+                              onClick={() => onSelectActivity(displayAct)}
                               className="py-2 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition-colors whitespace-nowrap"
                               title="معاينة التفاصيل"
                             >
@@ -537,7 +940,7 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
                           </div>
                         ) : (
                           <button
-                            onClick={() => onSelectActivity(act)}
+                            onClick={() => onSelectActivity(displayAct)}
                             className="py-2 px-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-colors whitespace-nowrap shadow-sm"
                           >
                             معاينة التفاصيل
@@ -589,6 +992,22 @@ export const ActivitiesMarketplace: React.FC<ActivitiesMarketplaceProps> = ({
             </button>
           </div>
         </div>
+      )}
+
+      {onUpsertResaleMarkup && (
+        <SubscriberProfitModal
+          open={Boolean(profitModalTarget)}
+          item={profitModalTarget?.item || null}
+          itemKind={profitModalTarget?.kind || 'activity'}
+          existingEntry={
+            profitModalTarget && currentUser
+              ? resaleMarkupsByKey[makeResaleEntryId(currentUser.id, profitModalTarget.item.id)]
+              : undefined
+          }
+          onClose={() => setProfitModalTarget(null)}
+          onSave={onUpsertResaleMarkup}
+          onRemove={onRemoveResaleMarkup}
+        />
       )}
     </div>
   );

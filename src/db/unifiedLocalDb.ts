@@ -1,8 +1,9 @@
 export const UNIFIED_DB_NAME = 'zanoza_local_db';
-export const UNIFIED_DB_VERSION = 13;
+export const UNIFIED_DB_VERSION = 18;
 export const CATEGORIES_STORE_NAME = 'categories';
 export const ACTIVITIES_STORE_NAME = 'activities';
 export const TRIPS_STORE_NAME = 'trips';
+export const ACTIVITY_TRANSLATIONS_STORE_NAME = 'activity_translations';
 export const WAYPOINTS_BANK_STORE_NAME = 'waypoints_bank';
 export const EQUIPMENT_PROPERTIES_STORE_NAME = 'equipment_properties';
 export const EQUIPMENT_TYPES_STORE_NAME = 'equipment_types';
@@ -25,6 +26,15 @@ export const CITIES_REF_STORE_NAME = 'ref_cities';
 export const MEETING_POINTS_REF_STORE_NAME = 'ref_meeting_points';
 export const COST_CATALOG_REF_STORE_NAME = 'ref_cost_catalog';
 export const COST_CATALOG_CATEGORIES_STORE_NAME = 'ref_cost_catalog_categories';
+export const PARTNER_ROLE_TYPES_STORE_NAME = 'ref_partner_role_types';
+export const MASTER_DOCUMENTS_CATALOG_STORE_NAME = 'ref_master_documents';
+export const ABOUT_ZANOZA_STORE_NAME = 'ref_about_zanoza';
+export const DOMAIN_TABLES_STORE_NAME = 'domain_tables';
+export const PRICING_PROPERTIES_STORE_NAME = 'pricing_properties';
+export const MASTER_ADDONS_STORE_NAME = 'master_addons';
+export const USER_FAVORITES_STORE_NAME = 'user_favorites';
+export const SUPPORT_INQUIRIES_STORE_NAME = 'support_inquiries';
+export const CREATION_EDITOR_PRESETS_STORE_NAME = 'creation_editor_presets';
 
 const LEGACY_ACTIVITIES_DB_NAME = 'zanoza_activities_db';
 export const V6_CLEAN_RESET_FLAG_KEY = 'zanoza_v6_master_ref_clean_reset_done';
@@ -117,6 +127,15 @@ function ensureStores(
     tripsStore.createIndex('companyName', 'owner.companyName', { unique: false });
   } else if (needsCleanV6Wipe) {
     clearStoreIfExists(db, tx, TRIPS_STORE_NAME);
+  }
+
+  if (!db.objectStoreNames.contains(ACTIVITY_TRANSLATIONS_STORE_NAME)) {
+    const trStore = db.createObjectStore(ACTIVITY_TRANSLATIONS_STORE_NAME, { keyPath: 'id' });
+    trStore.createIndex('activityId', 'activityId', { unique: false });
+    trStore.createIndex('languageCode', 'languageCode', { unique: false });
+    trStore.createIndex('entityType', 'entityType', { unique: false });
+  } else if (needsCleanV6Wipe) {
+    clearStoreIfExists(db, tx, ACTIVITY_TRANSLATIONS_STORE_NAME);
   }
 
   if (!db.objectStoreNames.contains(WAYPOINTS_BANK_STORE_NAME)) {
@@ -253,6 +272,58 @@ function ensureStores(
     });
     costCatOptsStore.createIndex('scope', 'scope', { unique: false });
   }
+
+  if (!db.objectStoreNames.contains(PARTNER_ROLE_TYPES_STORE_NAME)) {
+    const partnerRoleStore = db.createObjectStore(PARTNER_ROLE_TYPES_STORE_NAME, {
+      keyPath: 'id'
+    });
+    partnerRoleStore.createIndex('categoryScope', 'categoryScope', { unique: false });
+    partnerRoleStore.createIndex('order', 'order', { unique: false });
+  }
+
+  if (!db.objectStoreNames.contains(MASTER_DOCUMENTS_CATALOG_STORE_NAME)) {
+    const masterDocsStore = db.createObjectStore(MASTER_DOCUMENTS_CATALOG_STORE_NAME, {
+      keyPath: 'id'
+    });
+    masterDocsStore.createIndex('dedupKey', 'dedupKey', { unique: false });
+    masterDocsStore.createIndex('order', 'order', { unique: false });
+  }
+
+  if (!db.objectStoreNames.contains(ABOUT_ZANOZA_STORE_NAME)) {
+    db.createObjectStore(ABOUT_ZANOZA_STORE_NAME, { keyPath: 'id' });
+  }
+
+  if (!db.objectStoreNames.contains(DOMAIN_TABLES_STORE_NAME)) {
+    const domainStore = db.createObjectStore(DOMAIN_TABLES_STORE_NAME, { keyPath: 'domain' });
+    domainStore.createIndex('updatedAt', 'updatedAt', { unique: false });
+  }
+
+  if (!db.objectStoreNames.contains(PRICING_PROPERTIES_STORE_NAME)) {
+    const ppStore = db.createObjectStore(PRICING_PROPERTIES_STORE_NAME, { keyPath: 'id' });
+    ppStore.createIndex('category', 'category', { unique: false });
+    ppStore.createIndex('order', 'order', { unique: false });
+  }
+
+  if (!db.objectStoreNames.contains(MASTER_ADDONS_STORE_NAME)) {
+    const addonsStore = db.createObjectStore(MASTER_ADDONS_STORE_NAME, { keyPath: 'id' });
+    addonsStore.createIndex('category', 'category', { unique: false });
+    addonsStore.createIndex('isActive', 'isActive', { unique: false });
+  }
+
+  if (!db.objectStoreNames.contains(USER_FAVORITES_STORE_NAME)) {
+    db.createObjectStore(USER_FAVORITES_STORE_NAME, { keyPath: 'userId' });
+  }
+
+  if (!db.objectStoreNames.contains(SUPPORT_INQUIRIES_STORE_NAME)) {
+    const supportStore = db.createObjectStore(SUPPORT_INQUIRIES_STORE_NAME, { keyPath: 'id' });
+    supportStore.createIndex('customerId', 'customerId', { unique: false });
+    supportStore.createIndex('status', 'status', { unique: false });
+    supportStore.createIndex('createdAt', 'createdAt', { unique: false });
+  }
+
+  if (!db.objectStoreNames.contains(CREATION_EDITOR_PRESETS_STORE_NAME)) {
+    db.createObjectStore(CREATION_EDITOR_PRESETS_STORE_NAME, { keyPath: 'id' });
+  }
 }
 
 async function cleanupLegacyActivitiesDb(): Promise<void> {
@@ -330,3 +401,96 @@ export async function wipeStoresForCleanReset(storeNames: string[]): Promise<voi
     // Fallback storage keys cleared individually
   }
 }
+
+export interface StoredDomainTableRecord<T = unknown> {
+  domain: string;
+  updatedAt: string;
+  recordCount: number;
+  data: T;
+}
+
+export async function idbReadStoreAll<T>(storeName: string): Promise<T[]> {
+  try {
+    const db = await openUnifiedLocalDb();
+    if (!db.objectStoreNames.contains(storeName)) return [];
+    return await new Promise<T[]>((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readonly');
+      const req = tx.objectStore(storeName).getAll();
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? (req.result as T[]) : []);
+      req.onerror = () => reject(req.error ?? new Error(`Failed reading ${storeName}`));
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function idbReplaceStoreAll<T>(storeName: string, items: T[]): Promise<void> {
+  try {
+    const db = await openUnifiedLocalDb();
+    if (!db.objectStoreNames.contains(storeName)) return;
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readwrite');
+      const store = tx.objectStore(storeName);
+      store.clear();
+      for (const item of items) {
+        store.put(item);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error(`Failed writing ${storeName}`));
+    });
+  } catch {
+    // Ignore IDB failure (caller uses localStorage/server fallback)
+  }
+}
+
+export async function idbReadDomainTable<T>(domain: string): Promise<T | null> {
+  try {
+    const db = await openUnifiedLocalDb();
+    if (!db.objectStoreNames.contains(DOMAIN_TABLES_STORE_NAME)) return null;
+    const record = await new Promise<StoredDomainTableRecord<T> | undefined>((resolve, reject) => {
+      const tx = db.transaction(DOMAIN_TABLES_STORE_NAME, 'readonly');
+      const req = tx.objectStore(DOMAIN_TABLES_STORE_NAME).get(domain);
+      req.onsuccess = () => resolve(req.result as StoredDomainTableRecord<T> | undefined);
+      req.onerror = () => reject(req.error ?? new Error(`Failed reading domain ${domain}`));
+    });
+    return record ? record.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function idbWriteDomainTable<T>(domain: string, data: T): Promise<void> {
+  try {
+    const db = await openUnifiedLocalDb();
+    if (!db.objectStoreNames.contains(DOMAIN_TABLES_STORE_NAME)) return;
+    const recordCount = Array.isArray(data)
+      ? data.length
+      : data && typeof data === 'object'
+        ? Object.keys(data as Record<string, unknown>).length
+        : 1;
+    const record: StoredDomainTableRecord<T> = {
+      domain,
+      updatedAt: new Date().toISOString(),
+      recordCount,
+      data
+    };
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(DOMAIN_TABLES_STORE_NAME, 'readwrite');
+      tx.objectStore(DOMAIN_TABLES_STORE_NAME).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error(`Failed writing domain ${domain}`));
+    });
+  } catch {
+    // Ignore IDB failure
+  }
+}
+
+export async function idbListAllStoreNames(): Promise<string[]> {
+  try {
+    const db = await openUnifiedLocalDb();
+    return Array.from(db.objectStoreNames);
+  } catch {
+    return [];
+  }
+}
+

@@ -1,11 +1,19 @@
-import React, { useRef, useState } from 'react';
-import { 
-  Layers, Plus, Search, Filter, Edit, Trash2, Eye, 
-  Check, X, Image as ImageIcon, Sparkles, FolderPlus, 
-  Compass, ArrowRight, Tag, Anchor, Mountain, Waves
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  Layers,
+  Plus,
+  Search,
+  Edit,
+  Trash2,
+  Check,
+  X,
+  FolderPlus,
+  Tag,
+  SlidersHorizontal
 } from 'lucide-react';
 import { Activity } from '../../types/activity';
-import { AppUser } from '../../types/auth';
+import type { TripRecord } from '../../types/trip';
+import { AppUser, resolveUserRoleKey } from '../../types/auth';
 import { StandardMediaUploader, type Asset } from '../shared';
 
 export interface ActivityCollection {
@@ -14,6 +22,7 @@ export interface ActivityCollection {
   description: string;
   coverUrl: string;
   category: string;
+  /** IDs of both activities and trips grouped inside this collection for customer browsing */
   activityIds: string[];
   status: 'active' | 'draft';
   createdAt: string;
@@ -23,19 +32,22 @@ export interface ActivityCollection {
 
 interface CollectionsManagerProps {
   activities: Activity[];
+  trips?: TripRecord[];
   currentUser: AppUser;
   collections?: ActivityCollection[];
   onCollectionsChange?: (collections: ActivityCollection[]) => void;
   onNavigateToActivityAdd?: () => void;
+  onNavigateToSiteSettings?: () => void;
 }
 
 export const INITIAL_COLLECTIONS: ActivityCollection[] = [
   {
     id: 'col-1',
-    name: 'باقات اليخوت الملكية واللانشات السريعة VIP',
-    description: 'مجموعة متكاملة من أرقى رحلات اليخوت واللانشات الخاصة في جزر البحر الأحمر مع خدمات استثنائية.',
+    name: 'رحلات بحرية ويخوت VIP',
+    description:
+      'مجموعة منظمة تضم أرقى رحلات اليخوت واللانشات الخاصة والجزر البحرية في البحر الأحمر لسهولة التصفح.',
     coverUrl: '/src/assets/images/zanoza_yacht_hurghada_1794046061468.jpg',
-    category: 'رحلات بحرية ويخوت',
+    category: 'رحلات بحرية',
     activityIds: ['act-yacht-01', 'act-submarine-04'],
     status: 'active',
     createdAt: '2026-11-01',
@@ -44,10 +56,11 @@ export const INITIAL_COLLECTIONS: ActivityCollection[] = [
   },
   {
     id: 'col-2',
-    name: 'مغامرات الجبل وسفاري الصحراء الكبرى',
-    description: 'باقة المغامرات الصحراوية تشمل البيتش باجي وعشاء بدوي وسط سلاسل جبال البحر الأحمر الشاهقة.',
+    name: 'رحلات سفاري ومغامرات الصحراء',
+    description:
+      'مجموعة تضم رحلات البيتش باجي والخيول والعشاء البدوي وسط سلاسل جبال البحر الأحمر الشاهقة.',
     coverUrl: '/src/assets/images/zanoza_safari_desert_1794046062158.jpg',
-    category: 'سفاري وصحراء',
+    category: 'رحلات سفاري',
     activityIds: ['act-safari-02', 'act-horses-05'],
     status: 'active',
     createdAt: '2026-11-03',
@@ -56,11 +69,12 @@ export const INITIAL_COLLECTIONS: ActivityCollection[] = [
   },
   {
     id: 'col-3',
-    name: 'رحلات اليوم الواحد - جزر الغوص والشعاب المرجانية',
-    description: 'باقات يومية تبدأ صباحاً لزيارة جزيرة الجفتون وأورانج باي ومواقع الدلافين والشعاب النادرة.',
+    name: 'رحلات غوص وشعاب مرجانية',
+    description:
+      'مجموعة رحلات اليوم الواحد لزيارة جزيرة الجفتون وأورانج باي ومواقع الغوص والدلافين والشعاب النادرة.',
     coverUrl: '/src/assets/images/zanoza_scuba_diving_1794046063460.jpg',
-    category: 'غوص وسنوركلينج',
-    activityIds: ['act-yacht-01'],
+    category: 'رحلات غوص',
+    activityIds: ['act-yacht-01', 'act-diving-03'],
     status: 'active',
     createdAt: '2026-11-05',
     ownerId: 'user-ahmed',
@@ -68,12 +82,13 @@ export const INITIAL_COLLECTIONS: ActivityCollection[] = [
   },
   {
     id: 'col-4',
-    name: 'عروض الصيف والأنشطة الترفيهية العائلية',
-    description: 'باقات مخصصة للعائلات والأطفال تشمل القوارب الزجاجية والسنوركلينج السطحي والألعاب المائية.',
+    name: 'رحلات وأنشطة عائلية وترفيهية',
+    description:
+      'مجموعة مخصصة للعائلات والأطفال تشمل القوارب الزجاجية والسنوركلينج السطحي والألعاب المائية.',
     coverUrl: '/src/assets/images/zanoza_glass_boat_1794046062451.jpg',
     category: 'عائلي وترفيهي',
-    activityIds: ['act-diving-03'],
-    status: 'draft',
+    activityIds: ['act-diving-03', 'act-submarine-04'],
+    status: 'active',
     createdAt: '2026-11-08',
     ownerId: 'user-tarek',
     ownerName: 'طارق السويفي'
@@ -82,12 +97,14 @@ export const INITIAL_COLLECTIONS: ActivityCollection[] = [
 
 export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
   activities,
+  trips = [],
   currentUser,
   collections: controlledCollections,
   onCollectionsChange,
-  onNavigateToActivityAdd
+  onNavigateToSiteSettings
 }) => {
-  const [internalCollections, setInternalCollections] = useState<ActivityCollection[]>(INITIAL_COLLECTIONS);
+  const [internalCollections, setInternalCollections] =
+    useState<ActivityCollection[]>(INITIAL_COLLECTIONS);
   const collections = controlledCollections ?? internalCollections;
   const setCollections = (updater: React.SetStateAction<ActivityCollection[]>) => {
     const next = typeof updater === 'function' ? updater(collections) : updater;
@@ -97,22 +114,35 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
       setInternalCollections(next);
     }
   };
-  const ownerCollections = collections.filter(
-    (c) => !c.ownerId || c.ownerId === currentUser.id
-  );
+
+  const roleKey = resolveUserRoleKey(currentUser);
+  const isPlatformAdmin = roleKey === 'platform_admin';
+  const ownerCollections = isPlatformAdmin
+    ? collections
+    : collections.filter((c) => !c.ownerId || c.ownerId === currentUser.id);
+
+  const allCatalogEntries = useMemo(() => {
+    const actList = activities.map((a) => ({ item: a, kind: 'activity' as const }));
+    const tripList = trips.map((t) => ({ item: t, kind: 'trip' as const }));
+    return [...actList, ...tripList];
+  }, [activities, trips]);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<'all' | 'active' | 'draft'>('all');
-  
+  const [itemPickerSearch, setItemPickerSearch] = useState('');
+
   // Inline Create / Edit Panel State
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingCollection, setEditingCollection] = useState<ActivityCollection | null>(null);
   const formContainerRef = useRef<HTMLDivElement | null>(null);
-  
+
   // Form State
   const [nameInput, setNameInput] = useState('');
   const [descInput, setDescInput] = useState('');
-  const [categoryInput, setCategoryInput] = useState('رحلات بحرية ويخوت');
-  const [coverUrlInput, setCoverUrlInput] = useState('/src/assets/images/zanoza_yacht_hurghada_1794046061468.jpg');
+  const [categoryInput, setCategoryInput] = useState('رحلات بحرية');
+  const [coverUrlInput, setCoverUrlInput] = useState(
+    '/src/assets/images/zanoza_yacht_hurghada_1794046061468.jpg'
+  );
   const [collectionAssets, setCollectionAssets] = useState<Asset[]>([]);
   const [statusInput, setStatusInput] = useState<'active' | 'draft'>('active');
   const [selectedActivityIds, setSelectedActivityIds] = useState<string[]>([]);
@@ -135,11 +165,12 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
     setEditingCollection(null);
     setNameInput('');
     setDescInput('');
-    setCategoryInput('رحلات بحرية ويخوت');
+    setCategoryInput('رحلات بحرية');
     setCoverUrlInput(defaultCoverUrl);
     setCollectionAssets([]);
     setStatusInput('active');
     setSelectedActivityIds([]);
+    setItemPickerSearch('');
     setShowCreateModal(true);
     scrollToInlineForm();
   };
@@ -167,13 +198,14 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
     );
     setStatusInput(col.status);
     setSelectedActivityIds([...col.activityIds]);
+    setItemPickerSearch('');
     setShowCreateModal(true);
     scrollToInlineForm();
   };
 
   const handleToggleActivitySelection = (id: string) => {
-    setSelectedActivityIds(prev => 
-      prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
+    setSelectedActivityIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
   };
 
@@ -182,24 +214,24 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
     if (!nameInput.trim()) return;
 
     if (editingCollection) {
-      // Update existing
-      setCollections(prev => prev.map(c => {
-        if (c.id === editingCollection.id) {
-          return {
-            ...c,
-            name: nameInput.trim(),
-            description: descInput.trim(),
-            category: categoryInput,
-            coverUrl: coverUrlInput,
-            status: statusInput,
-            activityIds: selectedActivityIds
-          };
-        }
-        return c;
-      }));
-      setSaveSuccessMsg(`✓ تم تحديث المجموعة "${nameInput}" بنجاح`);
+      setCollections((prev) =>
+        prev.map((c) => {
+          if (c.id === editingCollection.id) {
+            return {
+              ...c,
+              name: nameInput.trim(),
+              description: descInput.trim(),
+              category: categoryInput,
+              coverUrl: coverUrlInput,
+              status: statusInput,
+              activityIds: selectedActivityIds
+            };
+          }
+          return c;
+        })
+      );
+      setSaveSuccessMsg(`✓ تم تحديث المجموعة «${nameInput}» بنجاح`);
     } else {
-      // Create new
       const newCol: ActivityCollection = {
         id: `col-${Date.now().toString().slice(-4)}`,
         name: nameInput.trim(),
@@ -212,8 +244,8 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
         ownerId: currentUser.id,
         ownerName: currentUser.name
       };
-      setCollections(prev => [newCol, ...prev]);
-      setSaveSuccessMsg(`✓ تم إنشاء وإضافة المجموعة "${newCol.name}" بنجاح`);
+      setCollections((prev) => [newCol, ...prev]);
+      setSaveSuccessMsg(`✓ تم إنشاء وإضافة المجموعة «${newCol.name}» بنجاح`);
     }
 
     setTimeout(() => setSaveSuccessMsg(''), 3000);
@@ -225,53 +257,82 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
   };
 
   const handleConfirmDeleteCollection = (id: string) => {
-    setCollections(prev => prev.filter(c => c.id !== id));
+    setCollections((prev) => prev.filter((c) => c.id !== id));
     setConfirmDeleteId(null);
     setSaveSuccessMsg('تم حذف المجموعة بنجاح');
     setTimeout(() => setSaveSuccessMsg(''), 3000);
   };
 
-  const filteredCollections = ownerCollections.filter(c => {
+  const filteredCollections = ownerCollections.filter((c) => {
     const matchesFilter = selectedFilter === 'all' || c.status === selectedFilter;
-    const matchesSearch = c.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
-                          c.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                          c.category.toLowerCase().includes(searchQuery.toLowerCase());
+    const q = searchQuery.toLowerCase();
+    const matchesSearch =
+      c.name.toLowerCase().includes(q) ||
+      c.description.toLowerCase().includes(q) ||
+      c.category.toLowerCase().includes(q);
     return matchesFilter && matchesSearch;
+  });
+
+  const filteredCatalogEntries = allCatalogEntries.filter(({ item }) => {
+    const q = itemPickerSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      item.name.toLowerCase().includes(q) ||
+      (item.primaryCategory || '').toLowerCase().includes(q) ||
+      (item.location?.city || '').toLowerCase().includes(q)
+    );
   });
 
   return (
     <div className="space-y-6 max-w-[1400px] mx-auto text-right" dir="rtl">
       {/* Top Header */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-xs text-cyan-400 font-semibold mb-1">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2 text-xs text-cyan-400 font-semibold">
             <Layers className="w-4 h-4" />
-            <span>إدارة نشاط · تنظيم العروض المجمعة</span>
+            <span>إدارة نشاط · تنظيم وتصنيف صفحة العميل</span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-bold text-white flex items-center gap-2.5">
-            <span>إضافة وإدارة المجموعات (Collections)</span>
+          <h1 className="text-xl sm:text-2xl font-bold text-white flex flex-wrap items-center gap-2.5">
+            <span>إدارة المجموعات (Collections)</span>
             <span className="text-xs bg-cyan-950 text-cyan-300 border border-cyan-800/40 px-2.5 py-1 rounded-full font-mono">
               {ownerCollections.length} مجموعات
             </span>
           </h1>
-          <p className="text-xs text-slate-400 mt-1">
-            قسّم أنشطتك السياحية إلى مجموعات وباقات جاذبة مثل رحلات اليوم الواحد، عروض الصيف، أو مغامرات السفاري واليخوت لزيادة المبيعات.
+          <p className="text-xs text-slate-400 max-w-3xl leading-relaxed">
+            المجموعات هي أقسام تنظيمية تجمع <strong className="text-slate-200">الأنشطة والرحلات</strong> معاً
+            (مثل: رحلات بحرية، رحلات غوص، رحلات سفاري) لتسهيل التصفح في صفحة العميل — بخلاف «الباقات» التي تُباع بسعر موحّد مخفّض.
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 w-full md:w-auto justify-end">
+        <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto justify-end">
+          {onNavigateToSiteSettings && (
+            <button
+              type="button"
+              onClick={onNavigateToSiteSettings}
+              className="flex items-center gap-2 px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-xs font-bold rounded-xl transition-all cursor-pointer"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+              <span>ترتيب وإظهار المجموعات في الموقع</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleOpenCreateModal}
             className="flex items-center gap-2 px-4 py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white text-xs sm:text-sm font-bold rounded-xl shadow-lg shadow-cyan-900/30 transition-all cursor-pointer"
           >
-            {showCreateModal && !editingCollection ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-            <span>{showCreateModal && !editingCollection ? 'إغلاق نموذج الإنشاء' : '+ إنشاء مجموعة جديدة'}</span>
+            {showCreateModal && !editingCollection ? (
+              <X className="w-4 h-4" />
+            ) : (
+              <Plus className="w-4 h-4" />
+            )}
+            <span>
+              {showCreateModal && !editingCollection ? 'إغلاق نموذج الإنشاء' : '+ إنشاء مجموعة جديدة'}
+            </span>
           </button>
         </div>
       </div>
 
-      {/* Inline Create / Edit Collection Section (Inside the Page) */}
+      {/* Inline Create / Edit Collection Section */}
       {showCreateModal && (
         <div
           ref={formContainerRef}
@@ -282,7 +343,7 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
             <div className="flex items-center gap-2">
               <FolderPlus className="w-5 h-5 text-cyan-400" />
               <h3 className="text-base font-bold text-white">
-                {editingCollection ? 'تعديل المجموعة السياحية' : 'إضافة مجموعة جديدة (داخل الصفحة)'}
+                {editingCollection ? 'تعديل المجموعة السياحية' : 'إضافة مجموعة جديدة للأنشطة والرحلات'}
               </h3>
             </div>
             <button
@@ -296,14 +357,16 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
           </div>
 
           <form onSubmit={handleSaveCollection} className="p-5 space-y-4">
-            {/* Name & Description */}
+            {/* Name & Category & Status */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <div>
-                <label className="text-xs text-slate-300 font-semibold block mb-1">اسم المجموعة / الباقة *</label>
+                <label className="text-xs text-slate-300 font-semibold block mb-1">
+                  اسم المجموعة الظاهر للعملاء *
+                </label>
                 <input
                   type="text"
                   required
-                  placeholder="مثال: رحلات اليوم الواحد، مغامرات الغردقة VIP، عروض العائلات..."
+                  placeholder="مثال: رحلات بحرية، رحلات غوص، رحلات سفاري، رحلات اليوم الواحد..."
                   value={nameInput}
                   onChange={(e) => setNameInput(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-cyan-500 placeholder-slate-500"
@@ -312,29 +375,34 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs text-slate-300 font-semibold block mb-1">تصنيف المجموعة</label>
+                  <label className="text-xs text-slate-300 font-semibold block mb-1">
+                    تصنيف المجموعة
+                  </label>
                   <select
                     value={categoryInput}
                     onChange={(e) => setCategoryInput(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white focus:border-cyan-500 font-medium"
                   >
-                    <option value="رحلات بحرية ويخوت">رحلات بحرية ويخوت</option>
-                    <option value="سفاري وصحراء">سفاري وصحراء</option>
-                    <option value="غوص وسنوركلينج">غوص وسنوركلينج</option>
+                    <option value="رحلات بحرية">رحلات بحرية</option>
+                    <option value="رحلات غوص">رحلات غوص</option>
+                    <option value="رحلات سفاري">رحلات سفاري</option>
+                    <option value="رحلات اليوم الواحد">رحلات اليوم الواحد</option>
                     <option value="عائلي وترفيهي">عائلي وترفيهي</option>
-                    <option value="باقات VIP حصرية">باقات VIP حصرية</option>
+                    <option value="تجارب VIP خاصة">تجارب VIP خاصة</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="text-xs text-slate-300 font-semibold block mb-1">حالة المجموعة في المنصة</label>
+                  <label className="text-xs text-slate-300 font-semibold block mb-1">
+                    حالة المجموعة
+                  </label>
                   <select
                     value={statusInput}
                     onChange={(e) => setStatusInput(e.target.value as 'active' | 'draft')}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white focus:border-cyan-500 font-medium"
                   >
-                    <option value="active">نشطة (ظاهرة في المتجر والكتالوج)</option>
-                    <option value="draft">مسودة (غير معلنة مؤقتاً)</option>
+                    <option value="active">نشطة (متاحة للعرض في صفحة العميل)</option>
+                    <option value="draft">مسودة (مخفية عن العملاء مؤقتاً)</option>
                   </select>
                 </div>
               </div>
@@ -345,20 +413,20 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
               <label className="text-xs text-slate-300 font-semibold block mb-1">وصف المجموعة</label>
               <textarea
                 rows={2}
-                placeholder="اكتب نبذة تسويقية جذابة تشرح مزايا الأنشطة المجمعة معاً..."
+                placeholder="اكتب نبذة مختصرة تعرّف العميل بنوع الأنشطة والرحلات داخل هذه المجموعة..."
                 value={descInput}
                 onChange={(e) => setDescInput(e.target.value)}
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-cyan-500 placeholder-slate-500 resize-none"
               />
             </div>
 
-            {/* Standard Activity-Grade Media Uploader + Storage Quota Gauge */}
+            {/* Standard Media Uploader */}
             <StandardMediaUploader
-              title="Media / وسائط وصور المجموعة"
+              title="Media / صورة غلاف المجموعة"
               initialFiles={collectionAssets}
-              maxFiles={12}
+              maxFiles={6}
               ownerTier={currentUser.tier || 'افتراضي'}
-              storageDescription="الحدود مرتبطة بباقة صاحب النشاط. الصور المرفوعة للمجموعات تشارك نفس مكتبة الوسائط وحدود التخزين."
+              storageDescription="الحدود مرتبطة بحصة التخزين الخاصة بحسابك."
               onUpdate={(files) => {
                 setCollectionAssets(files);
                 const cover = files[0];
@@ -366,21 +434,32 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
               }}
             />
 
-            {/* Link Activities */}
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs text-slate-300 font-semibold">اختر الأنشطة المضمنة في هذه المجموعة:</label>
-                <span className="text-[11px] text-cyan-400 font-mono">
-                  {selectedActivityIds.length} تم تحديدهم
-                </span>
+            {/* Link Activities & Trips */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs text-slate-300 font-semibold">
+                  اختر الأنشطة والرحلات المضمنة في هذه المجموعة:
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={itemPickerSearch}
+                    onChange={(e) => setItemPickerSearch(e.target.value)}
+                    placeholder="بحث بالاسم أو المدينة..."
+                    className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-[11px] text-white focus:outline-none focus:border-cyan-500"
+                  />
+                  <span className="text-[11px] text-cyan-400 font-mono">
+                    {selectedActivityIds.length} تم تحديدهم
+                  </span>
+                </div>
               </div>
-              <div className="max-h-44 overflow-y-auto bg-slate-950 border border-slate-800 rounded-xl p-2.5 space-y-1.5">
-                {activities.map((act) => {
-                  const isChecked = selectedActivityIds.includes(act.id);
+              <div className="max-h-52 overflow-y-auto bg-slate-950 border border-slate-800 rounded-xl p-2.5 space-y-1.5">
+                {filteredCatalogEntries.map(({ item, kind }) => {
+                  const isChecked = selectedActivityIds.includes(item.id);
                   return (
                     <div
-                      key={act.id}
-                      onClick={() => handleToggleActivitySelection(act.id)}
+                      key={`${kind}-${item.id}`}
+                      onClick={() => handleToggleActivitySelection(item.id)}
                       className={`flex items-center justify-between p-2 rounded-lg cursor-pointer transition text-xs ${
                         isChecked
                           ? 'bg-cyan-950/40 border border-cyan-800/50 text-white'
@@ -394,10 +473,20 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
                           onChange={() => {}}
                           className="rounded border-slate-700 text-cyan-600 focus:ring-0"
                         />
-                        <span className="truncate">{act.name}</span>
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded font-bold shrink-0 ${
+                            kind === 'trip'
+                              ? 'bg-emerald-950 text-emerald-300 border border-emerald-700/40'
+                              : 'bg-cyan-950 text-cyan-300 border border-cyan-800/40'
+                          }`}
+                        >
+                          {kind === 'trip' ? 'رحلة' : 'نشاط'}
+                        </span>
+                        <span className="truncate">{item.name}</span>
                       </div>
-                      <span className="text-[10px] text-slate-500 font-mono shrink-0 mr-2">
-                        {act.pricing?.egyptianB2C?.adultEGP || 0} ج.م
+                      <span className="text-[10px] text-slate-400 font-mono shrink-0 mr-2">
+                        {item.location?.city ? `${item.location.city} · ` : ''}
+                        {item.pricing?.egyptianB2C?.adultEGP || 0} ج.م
                       </span>
                     </div>
                   );
@@ -432,7 +521,7 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
             <Check className="w-4 h-4 text-emerald-400" />
             <span>{saveSuccessMsg}</span>
           </div>
-          <span className="text-[10px] text-emerald-400 font-mono">قاعدة البيانات محدثة</span>
+          <span className="text-[10px] text-emerald-400 font-mono">محدثة فوراً في صفحة العميل</span>
         </div>
       )}
 
@@ -442,7 +531,7 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
           <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
-            placeholder="ابحث باسم المجموعة أو الفئة..."
+            placeholder="ابحث باسم المجموعة أو التصنيف..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="w-full bg-slate-950 border border-slate-800 rounded-lg pr-9 pl-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500 placeholder-slate-500"
@@ -470,7 +559,7 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            نشطة ({ownerCollections.filter(c => c.status === 'active').length})
+            نشطة ({ownerCollections.filter((c) => c.status === 'active').length})
           </button>
           <button
             type="button"
@@ -481,7 +570,7 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            مسودة ({ownerCollections.filter(c => c.status === 'draft').length})
+            مسودة ({ownerCollections.filter((c) => c.status === 'draft').length})
           </button>
         </div>
       </div>
@@ -489,7 +578,9 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
       {/* Collections Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {filteredCollections.map((col) => {
-          const linkedActivities = activities.filter(a => col.activityIds.includes(a.id));
+          const linkedEntries = allCatalogEntries.filter(({ item }) =>
+            col.activityIds.includes(item.id)
+          );
           return (
             <div
               key={col.id}
@@ -504,19 +595,19 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/30 to-transparent" />
-                  
-                  {/* Status Badge */}
+
                   <div className="absolute top-3 right-3 flex items-center gap-2">
-                    <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold shadow-sm ${
-                      col.status === 'active'
-                        ? 'bg-emerald-500/90 text-white'
-                        : 'bg-amber-500/90 text-slate-950'
-                    }`}>
-                      {col.status === 'active' ? 'نشطة في المتجر' : 'مسودة قيد الإعداد'}
+                    <span
+                      className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold shadow-sm ${
+                        col.status === 'active'
+                          ? 'bg-emerald-500/90 text-white'
+                          : 'bg-amber-500/90 text-slate-950'
+                      }`}
+                    >
+                      {col.status === 'active' ? 'نشطة في المتجر' : 'مسودة مخفية'}
                     </span>
                   </div>
 
-                  {/* Category Pill */}
                   <div className="absolute bottom-3 right-3">
                     <span className="text-[10px] bg-slate-900/90 text-cyan-300 border border-cyan-500/30 px-2.5 py-1 rounded-lg backdrop-blur-sm font-semibold flex items-center gap-1.5">
                       <Tag className="w-3 h-3 text-cyan-400" />
@@ -524,10 +615,9 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
                     </span>
                   </div>
 
-                  {/* Activities Count */}
                   <div className="absolute bottom-3 left-3">
                     <span className="text-[10px] bg-slate-950/80 text-white px-2 py-0.5 rounded font-mono border border-slate-800">
-                      {col.activityIds.length} أنشطة مضمنة
+                      {linkedEntries.length} نشاط / رحلة
                     </span>
                   </div>
                 </div>
@@ -541,25 +631,36 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
                     {col.description}
                   </p>
 
-                  {/* Linked Activities Preview */}
+                  {/* Linked Items Preview */}
                   <div className="pt-2 border-t border-slate-800/80">
-                    <span className="text-[11px] text-slate-500 block mb-1 font-medium">الأنشطة المندرجة بالمجموعة:</span>
-                    {linkedActivities.length > 0 ? (
+                    <span className="text-[11px] text-slate-500 block mb-1 font-medium">
+                      الأنشطة والرحلات المندرجة بالمجموعة:
+                    </span>
+                    {linkedEntries.length > 0 ? (
                       <div className="space-y-1">
-                        {linkedActivities.slice(0, 2).map(act => (
-                          <div key={act.id} className="text-[11px] text-slate-300 flex items-center gap-1.5 truncate">
-                            <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shrink-0" />
-                            <span className="truncate">{act.name}</span>
+                        {linkedEntries.slice(0, 3).map(({ item, kind }) => (
+                          <div
+                            key={`${col.id}-${kind}-${item.id}`}
+                            className="text-[11px] text-slate-300 flex items-center gap-1.5 truncate"
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                kind === 'trip' ? 'bg-emerald-400' : 'bg-cyan-400'
+                              }`}
+                            />
+                            <span className="truncate">{item.name}</span>
                           </div>
                         ))}
-                        {linkedActivities.length > 2 && (
+                        {linkedEntries.length > 3 && (
                           <span className="text-[10px] text-slate-500 font-mono block">
-                            + {linkedActivities.length - 2} أنشطة إضافية أخرى
+                            + {linkedEntries.length - 3} عناصر إضافية أخرى
                           </span>
                         )}
                       </div>
                     ) : (
-                      <span className="text-[11px] text-amber-400/80 italic">لم يتم ربط أنشطة بعد بهذه المجموعة</span>
+                      <span className="text-[11px] text-amber-400/80 italic">
+                        لم يتم ربط أنشطة أو رحلات بعد بهذه المجموعة
+                      </span>
                     )}
                   </div>
                 </div>
@@ -612,7 +713,6 @@ export const CollectionsManager: React.FC<CollectionsManagerProps> = ({
           );
         })}
       </div>
-
     </div>
   );
 };

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Activity } from '../types/activity';
 import type { EquipmentItem } from '../types/equipment';
 import type { LogisticsVehicle } from '../types/logistics';
@@ -9,9 +9,36 @@ import type {
   PlatformResourceItem,
   UserFavoritesData
 } from '../types/favorites';
+import { loadUserFavoritesFromDb, saveUserFavoritesToDb } from '../db/localPlatformExtrasDb';
+import { fetchDomainStore, saveDomainStore } from '../services/serverStoreSync';
 import type { LogAuditEventInput } from './useAuditLogStore';
 
 const USER_FAVORITES_STORAGE_KEY = 'zanoza_user_favorites_v1';
+
+function normalizeFavoritesMap(raw: unknown): Record<string, UserFavoritesData> {
+  if (!raw || typeof raw !== 'object') return {};
+  const normalized: Record<string, UserFavoritesData> = {};
+  for (const [uid, data] of Object.entries(raw as Record<string, Partial<UserFavoritesData>>)) {
+    if (data && typeof data === 'object') {
+      normalized[uid] = {
+        favoriteActivityIds: Array.isArray(data.favoriteActivityIds)
+          ? data.favoriteActivityIds
+          : [],
+        favoriteResourceIds: Array.isArray(data.favoriteResourceIds)
+          ? data.favoriteResourceIds
+          : [],
+        favoriteEquipmentIds: Array.isArray(data.favoriteEquipmentIds)
+          ? data.favoriteEquipmentIds
+          : [],
+        favoriteLogisticsIds: Array.isArray(data.favoriteLogisticsIds)
+          ? data.favoriteLogisticsIds
+          : [],
+        folders: Array.isArray(data.folders) ? data.folders : []
+      };
+    }
+  }
+  return normalized;
+}
 
 const EMPTY_USER_FAVORITES: UserFavoritesData = {
   favoriteActivityIds: [],
@@ -34,33 +61,37 @@ export function useFavoritesStore(
     try {
       const raw = window.localStorage.getItem(USER_FAVORITES_STORAGE_KEY);
       if (!raw) return {};
-      const parsed = JSON.parse(raw) as Record<string, Partial<UserFavoritesData>>;
-      if (!parsed || typeof parsed !== 'object') return {};
-      const normalized: Record<string, UserFavoritesData> = {};
-      for (const [uid, data] of Object.entries(parsed)) {
-        if (data && typeof data === 'object') {
-          normalized[uid] = {
-            favoriteActivityIds: Array.isArray(data.favoriteActivityIds)
-              ? data.favoriteActivityIds
-              : [],
-            favoriteResourceIds: Array.isArray(data.favoriteResourceIds)
-              ? data.favoriteResourceIds
-              : [],
-            favoriteEquipmentIds: Array.isArray(data.favoriteEquipmentIds)
-              ? data.favoriteEquipmentIds
-              : [],
-            favoriteLogisticsIds: Array.isArray(data.favoriteLogisticsIds)
-              ? data.favoriteLogisticsIds
-              : [],
-            folders: Array.isArray(data.folders) ? data.folders : []
-          };
-        }
-      }
-      return normalized;
+      return normalizeFavoritesMap(JSON.parse(raw));
     } catch {
       return {};
     }
   });
+  const hasHydratedRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      loadUserFavoritesFromDb(),
+      fetchDomainStore<Record<string, UserFavoritesData>>('user_favorites').catch(() => null)
+    ])
+      .then(([localMap, srvMap]) => {
+        if (!active) return;
+        const normSrv = normalizeFavoritesMap(srvMap);
+        const normLocal = normalizeFavoritesMap(localMap);
+        const merged: Record<string, UserFavoritesData> = { ...normLocal, ...normSrv };
+        if (Object.keys(merged).length > 0) {
+          setFavoritesByUser(merged);
+          void saveUserFavoritesToDb(merged);
+        }
+        hasHydratedRef.current = true;
+      })
+      .catch(() => {
+        if (active) hasHydratedRef.current = true;
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const platformResources: PlatformResourceItem[] = [];
   const validActivityIdSet = new Set(activities.map((a) => a.id));
@@ -156,6 +187,10 @@ export function useFavoritesStore(
       window.localStorage.setItem(USER_FAVORITES_STORAGE_KEY, JSON.stringify(favoritesByUser));
     } catch {
       // ignore storage errors
+    }
+    if (hasHydratedRef.current) {
+      void saveUserFavoritesToDb(favoritesByUser);
+      void saveDomainStore('user_favorites', favoritesByUser);
     }
   }, [favoritesByUser]);
 

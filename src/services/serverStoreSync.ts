@@ -1,3 +1,5 @@
+import { idbReadDomainTable, idbWriteDomainTable } from '../db/unifiedLocalDb';
+
 export type ServerStoreDomain =
   | 'bookings_activities'
   | 'bookings_trips'
@@ -15,7 +17,25 @@ export type ServerStoreDomain =
   | 'user_permissions'
   | 'partner_documents'
   | 'partner_request_decisions'
-  | 'trip_cost_records';
+  | 'trip_cost_records'
+  | 'owner_themes'
+  | 'owner_site_settings'
+  | 'owner_custom_templates'
+  | 'subscriber_resale_markups'
+  | 'activity_collections'
+  | 'tour_packages'
+  | 'partner_role_types'
+  | 'master_documents_catalog'
+  | 'about_zanoza'
+  | 'pricing_properties'
+  | 'master_addons'
+  | 'user_favorites'
+  | 'support_inquiries'
+  | 'creation_editor_presets'
+  | 'pricing_settings'
+  | 'coordinator_dispatches'
+  | 'partner_penalties'
+  | 'coordinator_notifications';
 
 let inMemoryBearerToken: string | null = null;
 
@@ -40,18 +60,25 @@ export async function fetchDomainStore<T>(domain: ServerStoreDomain): Promise<T 
     const res = await fetch(`/api/store/${encodeURIComponent(domain)}`, {
       headers: buildAuthHeaders()
     });
-    if (!res.ok) return null;
-    const json = (await res.json()) as { data?: T | null };
-    return json?.data ?? null;
+    if (res.ok) {
+      const json = (await res.json()) as { data?: T | null };
+      if (json?.data !== null && json?.data !== undefined) {
+        void idbWriteDomainTable(domain, json.data);
+        return json.data;
+      }
+    }
   } catch {
-    return null;
+    // Fall back to unified IndexedDB Local Database
   }
+
+  return await idbReadDomainTable<T>(domain);
 }
 
 export async function saveDomainStore<T>(
   domain: ServerStoreDomain,
   data: T
 ): Promise<boolean> {
+  void idbWriteDomainTable(domain, data);
   try {
     const res = await fetch(`/api/store/${encodeURIComponent(domain)}`, {
       method: 'PUT',

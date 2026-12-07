@@ -9,6 +9,7 @@ import type { Activity, PricingPropertyItem } from './types/activity';
 import type { EquipmentItem } from './types/equipment';
 import type { PersonProfile } from './types/personProfile';
 import type { TripRecord } from './types/trip';
+import type { RegisteredSupplierRecord } from './types/supplierJournal';
 import {
   INITIAL_CUSTOMER_REVIEWS,
   type CustomerReviewRecord,
@@ -17,6 +18,7 @@ import {
   type InTripAddonRequestRecord,
   type ResourceMaintenanceBlock
 } from './types/finance';
+import type { CustomerSupportInquiry } from './types/support';
 import {
   AppUser,
   SYSTEM_USERS,
@@ -62,8 +64,11 @@ import { TripBooking, INITIAL_TRIP_BOOKINGS } from './components/bookings/Bookin
 import { FavoritesHub } from './components/favorites/FavoritesHub';
 import { LogisticsManagement } from './components/logistics/LogisticsManagement';
 import { PlatformAuditLogsView } from './components/audit/PlatformAuditLogsView';
+import { SubscriberSiteSettingsView } from './components/theme/SubscriberSiteSettingsView';
 import { ThemeAppearanceStudio } from './components/theme/ThemeAppearanceStudio';
+import { TemplateDesignerStudio } from './components/theme/TemplateDesignerStudio';
 import { UnifiedMasterReferenceHub } from './components/reference/UnifiedMasterReferenceHub';
+import { DatabaseSchemasView } from './components/reference/DatabaseSchemasView';
 import { PersonProfilesHub } from './components/profiles/PersonProfilesHub';
 import {
   LoginOnboardingPage,
@@ -77,6 +82,10 @@ import {
 import { CustomerStorefrontView } from './components/storefront/CustomerStorefrontView';
 import { DriverFieldPortalView } from './components/logistics/DriverFieldPortalView';
 import { PartnerPortalHub, vehicleBelongsToPartner } from './components/partner/PartnerPortalHub';
+import {
+  PartnerWelcomePortal,
+  type PartnerPortalOnboardingPayload
+} from './components/partner/PartnerWelcomePortal';
 import { OccupancyCalendarView } from './components/equipment/OccupancyCalendarView';
 import { UserManagementView } from './components/users/UserManagementView';
 import {
@@ -84,6 +93,13 @@ import {
   saveDomainStore,
   setInMemoryAuthToken
 } from './services/serverStoreSync';
+import {
+  loadPricingPropertiesFromDb,
+  loadSupportInquiriesFromDb,
+  savePricingPropertiesToDb,
+  saveSupportInquiriesToDb
+} from './db/localPlatformExtrasDb';
+import { idbReadDomainTable, idbWriteDomainTable } from './db/unifiedLocalDb';
 import { activityBelongsToOwner, saveActivityToDb } from './db/localActivitiesDb';
 import { saveTripToDb } from './db/localTripsDb';
 import { equipmentBelongsToEditableUser } from './utils/assetCustodyHelpers';
@@ -101,9 +117,14 @@ import {
   evaluateCancellationRefund,
   hasActiveOfferForCustomer
 } from './utils/bookingPricing';
+import {
+  normalizeCustomerLanguage,
+  resolveCustomerLanguageForNationality
+} from './utils/i18nJson';
 import { useAuditLogStore } from './hooks/useAuditLogStore';
 import { buildBlankActivityForUser, useActivitiesStore } from './hooks/useActivitiesStore';
 import { buildBlankTripForUser, useTripsStore } from './hooks/useTripsStore';
+import { useTranslationsStore } from './hooks/useTranslationsStore';
 import { useSupplierCustodyStore } from './hooks/useSupplierCustodyStore';
 import { usePersonProfilesStore } from './hooks/usePersonProfilesStore';
 import {
@@ -120,8 +141,19 @@ import { useFavoritesStore } from './hooks/useFavoritesStore';
 import { useMasterAddonsStore } from './hooks/useMasterAddonsStore';
 import { useMasterReferenceStore } from './hooks/useMasterReferenceStore';
 import { useOwnerThemeStore } from './hooks/useOwnerThemeStore';
+import { useSiteSettingsStore } from './hooks/useSiteSettingsStore';
 import { useUserPermissionsStore } from './hooks/useUserPermissionsStore';
 import { usePartnerPortalStore } from './hooks/usePartnerPortalStore';
+import { usePackagesStore } from './hooks/usePackagesStore';
+import {
+  applySubscriberProfitToExperience,
+  isResaleEntryVisibleOnChannel,
+  useSubscriberResaleStore
+} from './hooks/useSubscriberResaleStore';
+import { resolveTemplateDesignTokens } from './types/theme';
+import { DEFAULT_PLATFORM_GOVERNANCE_SETTINGS } from './types/coordinator';
+import { useCoordinatorStore } from './hooks/useCoordinatorStore';
+import { CoordinatorDispatchView } from './components/coordinator/CoordinatorDispatchView';
 
 // Re-export PricingPropertiesManager reference if needed by external consumers
 export { PricingPropertiesManager };
@@ -151,12 +183,80 @@ function readJsonArrayStorage<T>(key: string, fallback: T[]): T[] {
 function getDefaultNavKeyForUser(user?: AppUser): NavigationItemKey {
   const roleKey = resolveUserRoleKey(user);
   if (roleKey === 'customer') return 'customer_storefront';
-  if (roleKey === 'driver' || roleKey === 'equipment_owner') return 'partner_portal_home';
-  if (roleKey === 'tour_guide' || roleKey === 'delegate') return 'partner_earnings';
+  if (roleKey === 'trip_coordinator') return 'coordinator_dispatch';
+  if (
+    roleKey === 'driver' ||
+    roleKey === 'equipment_owner' ||
+    roleKey === 'tour_guide' ||
+    roleKey === 'delegate' ||
+    roleKey === 'bazaar_owner'
+  ) {
+    return 'partner_portal_home';
+  }
   return 'dashboard';
 }
 
+function parsePartnerPortalRouteFromWindow(): {
+  isPartnerRoute: boolean;
+  portalVariantLabel: string;
+  inviteSubscriberId?: string;
+  inviteCompanyName?: string;
+  preselectedRoleCodes: string[];
+} {
+  if (typeof window === 'undefined') {
+    return {
+      isPartnerRoute: false,
+      portalVariantLabel: 'Service & Operating Partner Portal',
+      preselectedRoleCodes: []
+    };
+  }
+  const hostname = (window.location.hostname || '').toLowerCase();
+  const pathname = (window.location.pathname || '').toLowerCase();
+  const params = new URLSearchParams(window.location.search || '');
+  const portalParam = (params.get('portal') || '').trim().toLowerCase();
+  const inviteParam = (params.get('invite') || '').trim().slice(0, 80);
+  const companyParam = (params.get('company') || '').trim().slice(0, 100);
+  const rolesParam = (params.get('roles') || '')
+    .split(',')
+    .map((s) => s.trim().slice(0, 50))
+    .filter(Boolean);
+
+  const isHostPartner = hostname.startsWith('partner.') || hostname.startsWith('partners.');
+  const isPathPartner =
+    pathname.startsWith('/partner-welcome') ||
+    pathname.startsWith('/partner-join') ||
+    pathname.startsWith('/service-partner') ||
+    pathname.startsWith('/operating-partner');
+  const isQueryPartner =
+    portalParam === 'partner' ||
+    portalParam === 'service-partner' ||
+    portalParam === 'operating-partner';
+
+  const variant =
+    portalParam === 'service-partner' || pathname.startsWith('/service-partner')
+      ? 'Service Partner Portal'
+      : portalParam === 'operating-partner' || pathname.startsWith('/operating-partner')
+        ? 'Operating Partner Portal'
+        : 'Service & Operating Partner Portal';
+
+  return {
+    isPartnerRoute: isHostPartner || isPathPartner || isQueryPartner,
+    portalVariantLabel: variant,
+    inviteSubscriberId: inviteParam || undefined,
+    inviteCompanyName: companyParam || undefined,
+    preselectedRoleCodes: rolesParam
+  };
+}
+
 export default function App() {
+  const [initialPartnerRoute] = useState(() => parsePartnerPortalRouteFromWindow());
+  const [isPartnerOnboardingView, setIsPartnerOnboardingView] = useState<boolean>(
+    () => initialPartnerRoute.isPartnerRoute
+  );
+  const [isPartnerPortalAdminPreview, setIsPartnerPortalAdminPreview] = useState<boolean>(false);
+  const [partnerPortalInviteId, setPartnerPortalInviteId] = useState<string | undefined>(
+    () => initialPartnerRoute.inviteSubscriberId
+  );
   const [currentUser, setCurrentUser] = useState<AppUser>(() => {
     try {
       const savedUserId = window.localStorage.getItem(CURRENT_USER_STORAGE_KEY);
@@ -191,6 +291,8 @@ export default function App() {
 
   const [isEditingActivity, setIsEditingActivity] = useState(false);
   const [isEditingTrip, setIsEditingTrip] = useState(false);
+  const [marketplaceExcludeOwnDefault, setMarketplaceExcludeOwnDefault] = useState(false);
+  const [marketplacePickerNonce, setMarketplacePickerNonce] = useState(0);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [showSpecGuideModal, setShowSpecGuideModal] = useState(false);
@@ -198,7 +300,7 @@ export default function App() {
   const [customerPortalSection, setCustomerPortalSection] =
     useState<CustomerPortalSection>('catalog');
   const [customerCurrency, setCustomerCurrency] = useState<'EGP' | 'EUR'>('EGP');
-  const [customerLang, setCustomerLang] = useState<string>('ar');
+  const [customerLang, setCustomerLang] = useState<string>('en');
   const [focusedTripCostRecordId, setFocusedTripCostRecordId] = useState<string | null>(null);
   const [additionsHubInit, setAdditionsHubInit] = useState<{
     block?: 'equipment' | 'vehicle' | 'person' | 'operational_cost';
@@ -225,12 +327,116 @@ export default function App() {
   } | null>(null);
   const [partnerAddAssetTrigger, setPartnerAddAssetTrigger] = useState(0);
 
-  const [activityCollections, setActivityCollections] = useState<ActivityCollection[]>(
-    INITIAL_ACTIVITY_COLLECTIONS
+  const [activityCollections, setActivityCollections] = useState<ActivityCollection[]>(() =>
+    readJsonArrayStorage<ActivityCollection>(
+      'zanoza_activity_collections_v1',
+      INITIAL_ACTIVITY_COLLECTIONS
+    )
   );
+  const collectionsHydratedRef = useRef(false);
+  useEffect(() => {
+    let active = true;
+    fetchDomainStore<ActivityCollection[]>('activity_collections')
+      .then((srvData) => {
+        if (!active) return;
+        if (Array.isArray(srvData) && srvData.length > 0) {
+          setActivityCollections(srvData);
+        } else {
+          void saveDomainStore('activity_collections', activityCollections);
+        }
+        collectionsHydratedRef.current = true;
+      })
+      .catch(() => {
+        collectionsHydratedRef.current = true;
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'zanoza_activity_collections_v1',
+        JSON.stringify(activityCollections)
+      );
+    } catch {
+      // ignore storage errors
+    }
+    if (collectionsHydratedRef.current) {
+      void saveDomainStore('activity_collections', activityCollections);
+    }
+  }, [activityCollections]);
   const [pricingProperties, setPricingProperties] = useState<PricingPropertyItem[]>(
     INITIAL_PRICING_PROPERTIES
   );
+  const pricingPropertiesHydratedRef = useRef(false);
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      loadPricingPropertiesFromDb(INITIAL_PRICING_PROPERTIES),
+      fetchDomainStore<PricingPropertyItem[]>('pricing_properties').catch(() => null)
+    ])
+      .then(([localProps, srvProps]) => {
+        if (!active) return;
+        if (Array.isArray(srvProps) && srvProps.length > 0) {
+          setPricingProperties(srvProps);
+          void savePricingPropertiesToDb(srvProps);
+        } else if (Array.isArray(localProps) && localProps.length > 0) {
+          setPricingProperties(localProps);
+          void saveDomainStore('pricing_properties', localProps);
+        }
+        pricingPropertiesHydratedRef.current = true;
+      })
+      .catch(() => {
+        if (active) pricingPropertiesHydratedRef.current = true;
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!pricingPropertiesHydratedRef.current) return;
+    void savePricingPropertiesToDb(pricingProperties);
+    void saveDomainStore('pricing_properties', pricingProperties);
+  }, [pricingProperties]);
+
+  const [supportInquiries, setSupportInquiries] = useState<CustomerSupportInquiry[]>([]);
+  const supportInquiriesHydratedRef = useRef(false);
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      loadSupportInquiriesFromDb(),
+      fetchDomainStore<CustomerSupportInquiry[]>('support_inquiries').catch(() => null)
+    ])
+      .then(([localItems, srvItems]) => {
+        if (!active) return;
+        const map = new Map<string, CustomerSupportInquiry>();
+        for (const item of [...(srvItems || []), ...(localItems || [])]) {
+          if (item?.id && !map.has(item.id)) {
+            map.set(item.id, item);
+          }
+        }
+        const merged = Array.from(map.values()).sort((a, b) =>
+          (b.createdAt || '').localeCompare(a.createdAt || '')
+        );
+        if (merged.length > 0) {
+          setSupportInquiries(merged);
+          void saveSupportInquiriesToDb(merged);
+        }
+        supportInquiriesHydratedRef.current = true;
+      })
+      .catch(() => {
+        if (active) supportInquiriesHydratedRef.current = true;
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!supportInquiriesHydratedRef.current) return;
+    void saveSupportInquiriesToDb(supportInquiries);
+    void saveDomainStore('support_inquiries', supportInquiries);
+  }, [supportInquiries]);
   const [activityBookings, setActivityBookings] = useState<BookingRequest[]>(() =>
     readJsonArrayStorage<BookingRequest>(ACTIVITY_BOOKINGS_STORAGE_KEY, INITIAL_BOOKING_REQUESTS)
   );
@@ -422,6 +628,10 @@ export default function App() {
                 ...DEFAULT_PLATFORM_PRICING_SETTINGS.tax,
                 ...(parsed.tax || {})
               },
+              governance: {
+                ...DEFAULT_PLATFORM_GOVERNANCE_SETTINGS,
+                ...(parsed.governance || {})
+              },
               updatedAt: parsed.updatedAt || ''
             };
           }
@@ -429,9 +639,14 @@ export default function App() {
       } catch {
         // ignore storage errors
       }
-      return DEFAULT_PLATFORM_PRICING_SETTINGS;
+      return {
+        ...DEFAULT_PLATFORM_PRICING_SETTINGS,
+        governance: DEFAULT_PLATFORM_GOVERNANCE_SETTINGS
+      };
     }
   );
+  const governanceSettings =
+    platformPricingSettings.governance || DEFAULT_PLATFORM_GOVERNANCE_SETTINGS;
 
   // Platform-wide Audit Trail Store (القاعدة الثالثة)
   const { auditLogs, logAuditEvent, deleteAuditLogs } = useAuditLogStore();
@@ -441,9 +656,18 @@ export default function App() {
     partnerRequestDecisions,
     addPartnerDocument,
     updatePartnerDocument,
+    updatePartnerDocumentsStatusForUser,
     deletePartnerDocument,
     updateRequestDecision
   } = usePartnerPortalStore(currentUser, logAuditEvent);
+
+  const {
+    translationRecords,
+    hasLoadedTranslations,
+    upsertTranslationRecord,
+    syncEntityTranslationsOnSave,
+    removeEntityTranslations
+  } = useTranslationsStore();
 
   // Domain Stores
   const {
@@ -459,7 +683,10 @@ export default function App() {
     removeEquipmentReference,
     syncEquipmentActivityLinks,
     renameCategoryPathPrefix
-  } = useActivitiesStore(currentUser, logAuditEvent);
+  } = useActivitiesStore(currentUser, logAuditEvent, {
+    onSyncEntityTranslations: syncEntityTranslationsOnSave,
+    onRemoveEntityTranslations: removeEntityTranslations
+  });
 
   const {
     trips,
@@ -469,7 +696,16 @@ export default function App() {
     toggleTripStatus,
     removeTripEquipmentReference,
     renameTripCategoryPathPrefix
-  } = useTripsStore(currentUser, logAuditEvent);
+  } = useTripsStore(currentUser, logAuditEvent, {
+    onSyncEntityTranslations: syncEntityTranslationsOnSave,
+    onRemoveEntityTranslations: removeEntityTranslations
+  });
+
+  const {
+    packages: tourPackages,
+    upsertPackage,
+    deletePackage
+  } = usePackagesStore(currentUser, logAuditEvent);
 
   const {
     registeredSuppliers,
@@ -522,6 +758,7 @@ export default function App() {
     pendingClaimsForCurrentUser,
     outgoingClaimsForCurrentUser,
     createOrUpdatePersonProfile,
+    updatePartnerVerificationStatus,
     requestPlatformSignupAndMatchPhone,
     approveClaimAndIsolateControls,
     rejectClaimRequest,
@@ -577,34 +814,114 @@ export default function App() {
     return Array.from(map.values());
   }, [basePlatformUsers, managedUsersAsAppUsers]);
 
+  const {
+    currentSiteSettings,
+    siteSettingsByOwner,
+    getSiteSettingsForOwner,
+    updateCurrentUserSiteSettings,
+    resetCurrentUserSiteSettings
+  } = useSiteSettingsStore(currentUser, logAuditEvent);
+
   const platformCompaniesForSignup = React.useMemo(() => {
-    const byCompany = new Map<string, { id: string; companyName: string; ownerName: string }>();
+    const byCompany = new Map<
+      string,
+      {
+        id: string;
+        companyName: string;
+        ownerName: string;
+        siteName?: string;
+        siteTagline?: string;
+        domain?: string;
+        logoUrl?: string;
+        coverImageUrl?: string;
+        sitePolicy?: string;
+        cancellationPolicySummary?: string;
+        privacyPolicySummary?: string;
+        contactPhone?: string;
+        contactEmail?: string;
+        city?: string;
+      }
+    >();
     unifiedPlatformUsers.forEach((u) => {
       const role = resolveUserRoleKey(u);
       if (role === 'customer' || role === 'driver') return;
       const comp = (u.companyName || '').trim();
       if (!comp || byCompany.has(comp)) return;
-      byCompany.set(comp, { id: u.id, companyName: comp, ownerName: u.name });
+      const site = getSiteSettingsForOwner(u);
+      byCompany.set(comp, {
+        id: u.id,
+        companyName: comp,
+        ownerName: u.name,
+        siteName: site.siteName,
+        siteTagline: site.siteTagline,
+        domain: site.domain,
+        logoUrl: site.logoUrl,
+        coverImageUrl: site.coverImageUrl,
+        sitePolicy: site.sitePolicy,
+        cancellationPolicySummary: site.cancellationPolicySummary,
+        privacyPolicySummary: site.privacyPolicySummary,
+        contactPhone: site.contactPhone,
+        contactEmail: site.contactEmail,
+        city: site.city
+      });
     });
     return Array.from(byCompany.values());
-  }, [unifiedPlatformUsers]);
+  }, [unifiedPlatformUsers, getSiteSettingsForOwner, siteSettingsByOwner]);
+
+  const registeredSuppliersWithSubscribers = React.useMemo<RegisteredSupplierRecord[]>(() => {
+    const result: RegisteredSupplierRecord[] = [...registeredSuppliers];
+    const normalizePh = (ph?: string) => (ph || '').replace(/[\s\-()]/g, '').trim();
+    unifiedPlatformUsers.forEach((u) => {
+      if (u.id === currentUser.id) return;
+      if (resolveUserRoleKey(u) !== 'subscriber_owner') return;
+      const alreadyExists = result.some(
+        (s) =>
+          s.id === u.id ||
+          s.linkedPlatformUserId === u.id ||
+          (normalizePh(u.phone) && normalizePh(s.phone) === normalizePh(u.phone)) ||
+          (s.name.trim() === u.name.trim() &&
+            s.companyName.trim() === (u.companyName || '').trim())
+      );
+      if (!alreadyExists) {
+        result.push({
+          id: u.id,
+          name: u.name,
+          companyName: u.companyName || u.name,
+          phone: u.phone || '',
+          tier: u.tier || 'مشترك',
+          platformStatus: 'subscribed',
+          linkedPlatformUserId: u.id,
+          addedByUserId: currentUser.id,
+          addedByUserName: currentUser.name,
+          createdAt: new Date().toISOString().split('T')[0]
+        });
+      }
+    });
+    return result;
+  }, [registeredSuppliers, unifiedPlatformUsers, currentUser.id, currentUser.name]);
 
   const handleCompleteCustomerProfile = useCallback(
     (data: {
       name: string;
       phone: string;
       nationality: string;
+      preferredLanguage?: string;
       customerScope: 'platform' | 'company';
       registeredCompanyId?: string;
       registeredCompanyName?: string;
       registrationSource?: 'platform_signup' | 'company_page';
     }) => {
       if (resolveUserRoleKey(currentUser) !== 'customer') return;
+      const nextPreferredLang = resolveCustomerLanguageForNationality(
+        data.nationality,
+        data.preferredLanguage || currentUser.preferredLanguage
+      );
       const updatedUser: AppUser = {
         ...currentUser,
         name: data.name,
         phone: data.phone,
         nationality: data.nationality,
+        preferredLanguage: nextPreferredLang,
         customerScope: data.customerScope,
         registeredCompanyId:
           data.customerScope === 'company' ? data.registeredCompanyId : undefined,
@@ -616,6 +933,7 @@ export default function App() {
       };
       setCurrentUser(updatedUser);
       setCustomerCurrency(resolveAutoCurrencyByNationality(data.nationality));
+      setCustomerLang(nextPreferredLang);
 
       const existingManaged = managedUsers.find((m) => m.userId === currentUser.id);
       if (existingManaged) {
@@ -625,12 +943,13 @@ export default function App() {
             personName: data.name,
             phone: data.phone,
             nationality: data.nationality,
+            preferredLanguage: nextPreferredLang,
             customerScope: data.customerScope,
             registeredCompanyId: updatedUser.registeredCompanyId,
             registeredCompanyName: updatedUser.registeredCompanyName,
             registrationSource: updatedUser.registrationSource
           },
-          `استكمل العميل «${data.name}» تحديد الجنسية (${data.nationality}) ونطاق التسجيل (${data.customerScope === 'company' ? data.registeredCompanyName || 'شركة' : 'منصة'})`
+          `استكمل العميل «${data.name}» تحديد الجنسية (${data.nationality}) واللغة (${nextPreferredLang.toUpperCase()}) ونطاق التسجيل (${data.customerScope === 'company' ? data.registeredCompanyName || 'شركة' : 'منصة'})`
         );
       } else {
         addManagedUser({
@@ -640,8 +959,9 @@ export default function App() {
           companyName:
             data.customerScope === 'company'
               ? data.registeredCompanyName || 'عميل شركة'
-              : 'عميل منصة زانوزا',
+              : 'عميل منصة SanoSa',
           nationality: data.nationality,
+          preferredLanguage: nextPreferredLang,
           customerScope: data.customerScope,
           registeredCompanyId: updatedUser.registeredCompanyId,
           registeredCompanyName: updatedUser.registeredCompanyName,
@@ -655,15 +975,40 @@ export default function App() {
     [addManagedUser, currentUser, managedUsers, updateManagedUser]
   );
 
-  // Lock customerCurrency automatically to registered nationality whenever a customer is active
+  // Lock customerCurrency & customerLang automatically to registered customer profile whenever a customer becomes active
   useEffect(() => {
-    if (resolveUserRoleKey(currentUser) === 'customer' && currentUser.nationality) {
-      const autoCurr = resolveAutoCurrencyByNationality(currentUser.nationality);
-      if (customerCurrency !== autoCurr) {
-        setCustomerCurrency(autoCurr);
+    if (resolveUserRoleKey(currentUser) === 'customer') {
+      if (currentUser.nationality) {
+        const autoCurr = resolveAutoCurrencyByNationality(currentUser.nationality);
+        if (customerCurrency !== autoCurr) {
+          setCustomerCurrency(autoCurr);
+        }
       }
+      const nextCustomerLang = normalizeCustomerLanguage(
+        currentUser.preferredLanguage,
+        currentUser.nationality
+      );
+      setCustomerLang(nextCustomerLang);
     }
-  }, [currentUser, customerCurrency]);
+  }, [currentUser.id, currentUser.roleKey, currentUser.nationality, currentUser.preferredLanguage]);
+
+  const handleCustomerLangChange = useCallback(
+    (nextLang: string) => {
+      setCustomerLang(nextLang);
+      if (
+        resolveUserRoleKey(currentUser) === 'customer' &&
+        (nextLang === 'ar' || nextLang === 'en' || nextLang === 'de' || nextLang === 'ru')
+      ) {
+        const normalized = normalizeCustomerLanguage(nextLang);
+        setCurrentUser((prev) => ({ ...prev, preferredLanguage: normalized }));
+        const existingManaged = managedUsers.find((m) => m.userId === currentUser.id);
+        if (existingManaged && existingManaged.preferredLanguage !== normalized) {
+          updateManagedUser(currentUser.id, { preferredLanguage: normalized });
+        }
+      }
+    },
+    [currentUser, managedUsers, updateManagedUser]
+  );
 
   const currentUserAllowedNavKeys = React.useMemo(
     () => getAllowedNavKeysForUser(currentUser),
@@ -673,7 +1018,11 @@ export default function App() {
   // Ensure currentNavKey respects the active user's role & custom permissions
   useEffect(() => {
     const isPartnerRole = isDriverOrEquipmentOwnerRole(currentUser);
-    if (isPartnerRole && !currentNavKey.startsWith('partner_portal_')) {
+    if (
+      isPartnerRole &&
+      !currentNavKey.startsWith('partner_portal_') &&
+      currentNavKey !== 'customer_storefront'
+    ) {
       setCurrentNavKey('partner_portal_home');
       return;
     }
@@ -825,6 +1174,7 @@ export default function App() {
     createManualWallet,
     syncBookingFinance,
     creditWalletsFromTripCostRecord,
+    recordPartnerPenaltyDeduction,
     markAllocationRefundSettled,
     handleInitiateTransfer,
     handleApproveTransfer,
@@ -833,6 +1183,33 @@ export default function App() {
     handleRequestSettlement,
     handleAuditSettlement
   } = useFinanceStore(currentUser, logAuditEvent);
+
+  const {
+    dispatches: coordinatorDispatches,
+    penalties: coordinatorPenalties,
+    notifications: coordinatorNotifications,
+    createBroadcastDispatch,
+    createInternalAgreement,
+    acceptBroadcastOffer,
+    rejectBroadcastOffer,
+    withdrawAcceptedOffer,
+    cancelAndReassignDispatch,
+    markDispatchCompleted,
+    pushNewBookingNotification,
+    markNotificationRead,
+    markAllNotificationsRead
+  } = useCoordinatorStore({
+    onAuditSummary: (summary, entityId, entityName) => {
+      logAuditEvent({
+        actor: currentUser,
+        action: 'update',
+        domain: 'booking',
+        entityId,
+        entityName,
+        summary
+      });
+    }
+  });
 
   const {
     ownerCostProfiles,
@@ -901,6 +1278,9 @@ export default function App() {
     meetingPointsRef,
     costCatalogRef,
     costCatalogCategories,
+    partnerRoleTypes,
+    masterDocumentsCatalog,
+    aboutZanoza,
     createSpecGroup,
     updateSpecGroup,
     deleteSpecGroup,
@@ -929,26 +1309,158 @@ export default function App() {
     createCostCatalogRef,
     updateCostCatalogRef,
     deleteCostCatalogRef,
+    createPartnerRoleType,
+    updatePartnerRoleType,
+    deletePartnerRoleType,
+    createMasterDocumentRef,
+    updateMasterDocumentRef,
+    deleteMasterDocumentRef,
+    updateAboutZanozaProfile,
+    resetAboutZanozaProfile,
     resetGroupsAndInclusionsCatalogs
   } = useMasterReferenceStore(currentUser, logAuditEvent);
 
   const {
     currentTheme,
+    customTemplates,
+    getThemeForOwner,
+    getCustomTemplatesForOwner,
     updateCurrentUserTheme,
-    resetCurrentUserTheme
+    resetCurrentUserTheme,
+    saveCustomTemplate,
+    deleteCustomTemplate
   } = useOwnerThemeStore(currentUser, logAuditEvent);
+
+  const {
+    markupsByKey: subscriberResaleMarkups,
+    upsertResaleMarkup: upsertSubscriberResaleMarkup,
+    removeResaleMarkup: removeSubscriberResaleMarkup
+  } = useSubscriberResaleStore(currentUser, logAuditEvent);
+
+  const [storefrontPreviewOwnerId, setStorefrontPreviewOwnerId] = useState<string>(currentUser.id);
+  const [editingCustomTemplateId, setEditingCustomTemplateId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (resolveUserRoleKey(currentUser) !== 'customer') {
+      setStorefrontPreviewOwnerId(currentUser.id);
+    }
+  }, [currentUser.id, currentUser.roleKey]);
+
+  const resolvedStorefrontOwner = React.useMemo<AppUser>(() => {
+    const roleKey = resolveUserRoleKey(currentUser);
+    if (roleKey === 'customer') {
+      if (currentUser.customerScope === 'company') {
+        const matched = unifiedPlatformUsers.find(
+          (u) =>
+            resolveUserRoleKey(u) !== 'customer' &&
+            ((currentUser.registeredCompanyId && u.id === currentUser.registeredCompanyId) ||
+              (currentUser.registeredCompanyName &&
+                (u.companyName || '').trim() === currentUser.registeredCompanyName.trim()))
+        );
+        if (matched) return matched;
+        return {
+          ...SYSTEM_USERS[0],
+          id: currentUser.registeredCompanyId || 'user-ahmed',
+          companyName: currentUser.registeredCompanyName || currentUser.companyName
+        };
+      }
+      return unifiedPlatformUsers.find((u) => u.id === 'user-ahmed') || SYSTEM_USERS[0];
+    }
+
+    if (currentNavKey === 'customer_storefront') {
+      if (storefrontPreviewOwnerId === 'platform') {
+        return unifiedPlatformUsers.find((u) => u.id === 'user-ahmed') || SYSTEM_USERS[0];
+      }
+      return (
+        unifiedPlatformUsers.find((u) => u.id === storefrontPreviewOwnerId) || currentUser
+      );
+    }
+
+    return currentUser;
+  }, [currentUser, currentNavKey, storefrontPreviewOwnerId, unifiedPlatformUsers]);
+
+  const effectiveStorefrontSiteSettings = React.useMemo(
+    () => getSiteSettingsForOwner(resolvedStorefrontOwner),
+    [getSiteSettingsForOwner, resolvedStorefrontOwner]
+  );
+
+  const effectiveAppliedTheme = React.useMemo(() => {
+    const isCustomerView =
+      resolveUserRoleKey(currentUser) === 'customer' || currentNavKey === 'customer_storefront';
+    return isCustomerView ? getThemeForOwner(resolvedStorefrontOwner.id) : currentTheme;
+  }, [currentUser, currentNavKey, resolvedStorefrontOwner.id, getThemeForOwner, currentTheme]);
+
+  const effectiveDesignTokens = React.useMemo(
+    () => resolveTemplateDesignTokens(effectiveAppliedTheme, customTemplates),
+    [effectiveAppliedTheme, customTemplates]
+  );
 
   useEffect(() => {
     const root = document.documentElement;
     root.style.setProperty(
       '--zanoza-font',
-      `'${currentTheme.fontFamily}', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`
+      `'${effectiveAppliedTheme.fontFamily}', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`
     );
-    root.setAttribute('data-zanoza-template', currentTheme.templateId);
-    root.setAttribute('data-zanoza-accent', currentTheme.colorPreset);
-    root.setAttribute('data-zanoza-scale', currentTheme.fontScale);
-    root.setAttribute('data-zanoza-radius', currentTheme.radiusMode);
-  }, [currentTheme]);
+    root.setAttribute(
+      'data-zanoza-template',
+      effectiveDesignTokens.isCustomTemplate ? 'custom' : effectiveAppliedTheme.templateId
+    );
+    root.setAttribute('data-zanoza-is-light', effectiveDesignTokens.isLight ? 'true' : 'false');
+    root.setAttribute('data-zanoza-accent', effectiveAppliedTheme.colorPreset);
+    root.setAttribute('data-zanoza-scale', effectiveAppliedTheme.fontScale);
+    root.setAttribute('data-zanoza-radius', effectiveAppliedTheme.radiusMode);
+
+    if (effectiveDesignTokens.isCustomTemplate) {
+      root.style.setProperty('--zanoza-canvas', effectiveDesignTokens.canvasBg);
+      root.style.setProperty('--zanoza-surface', effectiveDesignTokens.cardBg);
+      root.style.setProperty('--zanoza-surface-alt', effectiveDesignTokens.subSurfaceBg);
+      root.style.setProperty('--zanoza-surface-subtle', effectiveDesignTokens.subSurfaceBg);
+      root.style.setProperty('--zanoza-sidebar-bg', effectiveDesignTokens.sidebarHeaderBg);
+      root.style.setProperty('--zanoza-header-bg', effectiveDesignTokens.sidebarHeaderBg);
+      root.style.setProperty('--zanoza-border', effectiveDesignTokens.borderColor);
+      root.style.setProperty('--zanoza-border-width', effectiveDesignTokens.borderWidth);
+      root.style.setProperty('--zanoza-text', effectiveDesignTokens.textPrimary);
+      root.style.setProperty('--zanoza-text-secondary', effectiveDesignTokens.textSecondary);
+      root.style.setProperty('--zanoza-text-muted', effectiveDesignTokens.textMuted);
+      root.style.setProperty('--zanoza-button-text', effectiveDesignTokens.buttonTextHex);
+      root.style.setProperty('--zanoza-accent', effectiveDesignTokens.accentPrimary);
+      root.style.setProperty('--zanoza-accent-hover', effectiveDesignTokens.accentHover);
+      root.style.setProperty('--zanoza-accent-soft', effectiveDesignTokens.accentSoft);
+      root.style.setProperty('--zanoza-accent-text', effectiveDesignTokens.accentText);
+      root.style.setProperty('--zanoza-accent-border', effectiveDesignTokens.accentBorder);
+    } else {
+      [
+        '--zanoza-canvas',
+        '--zanoza-surface',
+        '--zanoza-surface-alt',
+        '--zanoza-surface-subtle',
+        '--zanoza-sidebar-bg',
+        '--zanoza-header-bg',
+        '--zanoza-border',
+        '--zanoza-border-width',
+        '--zanoza-text',
+        '--zanoza-text-secondary',
+        '--zanoza-text-muted',
+        '--zanoza-button-text'
+      ].forEach((prop) => root.style.removeProperty(prop));
+
+      if (effectiveAppliedTheme.colorPreset === 'custom') {
+        root.style.setProperty('--zanoza-accent', effectiveDesignTokens.accentPrimary);
+        root.style.setProperty('--zanoza-accent-hover', effectiveDesignTokens.accentHover);
+        root.style.setProperty('--zanoza-accent-soft', effectiveDesignTokens.accentSoft);
+        root.style.setProperty('--zanoza-accent-text', effectiveDesignTokens.accentText);
+        root.style.setProperty('--zanoza-accent-border', effectiveDesignTokens.accentBorder);
+      } else {
+        [
+          '--zanoza-accent',
+          '--zanoza-accent-hover',
+          '--zanoza-accent-soft',
+          '--zanoza-accent-text',
+          '--zanoza-accent-border'
+        ].forEach((prop) => root.style.removeProperty(prop));
+      }
+    }
+  }, [effectiveAppliedTheme, effectiveDesignTokens]);
 
   // Persist user & nav selection
   useEffect(() => {
@@ -967,40 +1479,78 @@ export default function App() {
     }
   }, [currentNavKey]);
 
-  // Load persisted central pricing settings from server
+  // Load persisted central pricing settings from server (with IndexedDB fallback)
   useEffect(() => {
     let active = true;
     fetch('/api/pricing-settings')
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { settings?: PlatformPricingSettings | null } | null) => {
-        if (!active || !data?.settings) return;
+      .then(async (data: { settings?: PlatformPricingSettings | null } | null) => {
+        if (!active) return;
+        const rawSettings =
+          data?.settings ||
+          (await idbReadDomainTable<PlatformPricingSettings>('pricing_settings').catch(() => null));
+        if (!active || !rawSettings) return;
         const normalized: PlatformPricingSettings = {
           serviceFee: {
             ...DEFAULT_PLATFORM_PRICING_SETTINGS.serviceFee,
-            ...(data.settings.serviceFee || {}),
-            feeType: data.settings.serviceFee?.feeType === 'fixed' ? 'fixed' : 'percentage'
+            ...(rawSettings.serviceFee || {}),
+            feeType: rawSettings.serviceFee?.feeType === 'fixed' ? 'fixed' : 'percentage'
           },
           tax: {
             ...DEFAULT_PLATFORM_PRICING_SETTINGS.tax,
-            ...(data.settings.tax || {})
+            ...(rawSettings.tax || {})
           },
-          updatedAt: data.settings.updatedAt || ''
+          governance: {
+            ...DEFAULT_PLATFORM_GOVERNANCE_SETTINGS,
+            ...(rawSettings.governance || {})
+          },
+          updatedAt: rawSettings.updatedAt || ''
         };
         setPlatformPricingSettings(normalized);
+        void idbWriteDomainTable('pricing_settings', normalized);
         try {
           window.localStorage.setItem(PLATFORM_PRICING_SETTINGS_KEY, JSON.stringify(normalized));
         } catch {
           // ignore storage errors
         }
       })
-      .catch(() => undefined);
+      .catch(async () => {
+        const localSettings = await idbReadDomainTable<PlatformPricingSettings>(
+          'pricing_settings'
+        ).catch(() => null);
+        if (active && localSettings) {
+          setPlatformPricingSettings({
+            ...localSettings,
+            governance: {
+              ...DEFAULT_PLATFORM_GOVERNANCE_SETTINGS,
+              ...(localSettings.governance || {})
+            }
+          });
+        }
+      });
     return () => {
       active = false;
     };
   }, []);
 
+  const handleSubmitSupportInquiry = (inquiry: CustomerSupportInquiry) => {
+    setSupportInquiries((prev) => {
+      const deduped = prev.filter((item) => item.id !== inquiry.id);
+      return [inquiry, ...deduped];
+    });
+    logAuditEvent({
+      actor: currentUser,
+      action: 'create',
+      domain: 'booking',
+      entityId: inquiry.id,
+      entityName: inquiry.subject,
+      summary: `أرسل ${inquiry.customerName || currentUser.name} طلب دعم فني: «${inquiry.subject}»`
+    });
+  };
+
   const handleSavePlatformPricingSettings = async (next: PlatformPricingSettings) => {
     setPlatformPricingSettings(next);
+    void idbWriteDomainTable('pricing_settings', next);
     logAuditEvent({
       actor: currentUser,
       action: 'update',
@@ -1024,6 +1574,7 @@ export default function App() {
         const data = (await res.json()) as { settings?: PlatformPricingSettings };
         if (data.settings) {
           setPlatformPricingSettings(data.settings);
+          void idbWriteDomainTable('pricing_settings', data.settings);
           try {
             window.localStorage.setItem(
               PLATFORM_PRICING_SETTINGS_KEY,
@@ -1188,10 +1739,25 @@ export default function App() {
     if (key !== 'activity_add' && pausedEquipmentDraftForActivity) {
       setPausedEquipmentDraftForActivity(null);
     }
+    setMarketplaceExcludeOwnDefault(false);
+    setMarketplacePickerNonce((n) => n + 1);
     setIsEditingActivity(false);
     setIsEditingTrip(false);
     setPreviewActivity(null);
     setCurrentNavKey(key);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenPartnerActivitiesPicker = () => {
+    if (pausedEquipmentDraftForActivity) {
+      setPausedEquipmentDraftForActivity(null);
+    }
+    setMarketplaceExcludeOwnDefault(true);
+    setMarketplacePickerNonce((n) => n + 1);
+    setIsEditingActivity(false);
+    setIsEditingTrip(false);
+    setPreviewActivity(null);
+    setCurrentNavKey('activity_marketplace');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -1329,7 +1895,8 @@ export default function App() {
         personProfiles,
         users: unifiedPlatformUsers,
         wallets,
-        platformPricingSettings
+        platformPricingSettings,
+        coordinatorDispatches
       });
 
       syncBookingFinance(allocation);
@@ -1350,6 +1917,7 @@ export default function App() {
     },
     [
       activities,
+      coordinatorDispatches,
       equipments,
       logisticsVehicles,
       ownerCostProfiles,
@@ -1362,6 +1930,51 @@ export default function App() {
       unifiedPlatformUsers,
       wallets
     ]
+  );
+
+  const resyncBookingById = useCallback(
+    (bookingId: string, bookingKind: 'activity_booking' | 'trip_booking') => {
+      if (bookingKind === 'activity_booking') {
+        const target = activityBookings.find((b) => b.id === bookingId);
+        if (target) runFinanceSyncForBooking(target, 'activity_booking');
+      } else {
+        const target = tripBookings.find((tb) => tb.id === bookingId);
+        if (target) runFinanceSyncForBooking(target, 'trip_booking');
+      }
+    },
+    [activityBookings, runFinanceSyncForBooking, tripBookings]
+  );
+
+  const notifyCoordinatorForBooking = useCallback(
+    (booking: BookingRequest | TripBooking, bookingKind: 'activity_booking' | 'trip_booking') => {
+      const entityId = 'activityId' in booking ? booking.activityId : undefined;
+      const activityName =
+        'activityName' in booking ? booking.activityName : booking.tripTitle;
+      const matched =
+        bookingKind === 'activity_booking'
+          ? activities.find((a) => a.id === entityId || a.name === activityName)
+          : trips.find((t) => t.id === entityId || t.name === activityName) ||
+            activities.find((a) => a.id === entityId || a.name === activityName);
+      const companyOwnerId = matched?.owner?.id || currentUser.parentSubscriberId || currentUser.id;
+      const companyName =
+        matched?.owner?.companyName ||
+        matched?.owner?.name ||
+        currentUser.companyName ||
+        'الشركة';
+      const tripDate = 'tripDate' in booking ? booking.tripDate : booking.departureDate;
+      const slotLabel = 'slotLabel' in booking ? booking.slotLabel : booking.departureTime;
+      pushNewBookingNotification({
+        companyOwnerId,
+        companyName,
+        bookingId: booking.id,
+        bookingCode: booking.bookingCode,
+        activityName,
+        customerName: booking.customerName,
+        tripDate,
+        slotLabel
+      });
+    },
+    [activities, currentUser.companyName, currentUser.id, currentUser.parentSubscriberId, pushNewBookingNotification, trips]
   );
 
   const restoreActivitySlotOnCancel = useCallback((req: BookingRequest) => {
@@ -1540,6 +2153,7 @@ export default function App() {
     if (booking.paymentStatus === 'paid' || booking.paymentStatus === 'deposit') {
       runFinanceSyncForBooking(booking, 'activity_booking');
     }
+    notifyCoordinatorForBooking(booking, 'activity_booking');
     if (!booking.id.startsWith('pub-req-')) {
       void fetch('/api/public/bookings', {
         method: 'POST',
@@ -1564,6 +2178,7 @@ export default function App() {
     if (tripBooking.paymentStatus === 'paid' || tripBooking.paymentStatus === 'deposit') {
       runFinanceSyncForBooking(tripBooking, 'trip_booking');
     }
+    notifyCoordinatorForBooking(tripBooking, 'trip_booking');
   };
 
   const handleCancelCustomerBooking = async (
@@ -1898,6 +2513,16 @@ export default function App() {
     ) {
       updateTripSlotsAndStats(updatedTripBooking, -1);
     }
+    if (updatedTripBooking.status === 'completed') {
+      coordinatorDispatches.forEach((d) => {
+        if (
+          d.bookingId === updatedTripBooking.id &&
+          (d.overallStatus === 'assigned' || d.overallStatus === 'internal_agreed')
+        ) {
+          markDispatchCompleted(d.id);
+        }
+      });
+    }
     runFinanceSyncForBooking(updatedTripBooking, 'trip_booking');
   };
 
@@ -2011,6 +2636,14 @@ export default function App() {
     setActivityBookings((prev) =>
       prev.map((r) => (r.id === req.id ? completedBooking : r))
     );
+    coordinatorDispatches.forEach((d) => {
+      if (
+        d.bookingId === req.id &&
+        (d.overallStatus === 'assigned' || d.overallStatus === 'internal_agreed')
+      ) {
+        markDispatchCompleted(d.id);
+      }
+    });
     logAuditEvent({
       actor: currentUser,
       action: 'status_change',
@@ -2087,6 +2720,14 @@ export default function App() {
           runFinanceSyncForBooking(completed, 'trip_booking');
         }
       }
+      coordinatorDispatches.forEach((d) => {
+        if (
+          d.bookingId === bookingId &&
+          (d.overallStatus === 'assigned' || d.overallStatus === 'internal_agreed')
+        ) {
+          markDispatchCompleted(d.id);
+        }
+      });
     }
     logAuditEvent({
       actor: currentUser,
@@ -2156,23 +2797,107 @@ export default function App() {
     return activeActs + activeTrips;
   }, [activityBookings, tripBookings]);
 
+  const coordinatorUnreadCount = React.useMemo(() => {
+    const rk = resolveUserRoleKey(currentUser);
+    const companyId = currentUser.parentSubscriberId || currentUser.id;
+    return coordinatorNotifications.filter((n) => {
+      if (n.read) return false;
+      if (rk === 'platform_admin') return true;
+      return !n.companyOwnerId || n.companyOwnerId === companyId || n.companyOwnerId === currentUser.id;
+    }).length;
+  }, [coordinatorNotifications, currentUser]);
+
   const isCustomerShell = resolveUserRoleKey(currentUser) === 'customer';
   const todayIsoForCatalog = new Date().toISOString().split('T')[0];
-  const visibleCustomerItems = React.useMemo(
-    () =>
-      [...activities, ...trips].filter((item) =>
-        isExperienceVisibleForCustomer(item, currentUser)
-      ),
-    [activities, trips, currentUser]
-  );
+  const visibleCustomerItems = React.useMemo(() => {
+    const base = [...activities, ...trips].filter((item) =>
+      isExperienceVisibleForCustomer(item, currentUser)
+    );
+    if (currentUser.customerScope === 'company' && currentUser.registeredCompanyId) {
+      const existingIds = new Set(base.map((it) => it.id));
+      const enabledMarkups = Object.values(subscriberResaleMarkups).filter(
+        (entry) =>
+          entry &&
+          entry.subscriberId === currentUser.registeredCompanyId &&
+          isResaleEntryVisibleOnChannel(entry, 'company_storefront')
+      );
+      if (enabledMarkups.length > 0) {
+        const resaleMap = new Map(enabledMarkups.map((e) => [e.activityId, e]));
+        [...activities, ...trips].forEach((item) => {
+          if (item.status !== 'published' || existingIds.has(item.id)) return;
+          const entry = resaleMap.get(item.id);
+          if (entry) {
+            existingIds.add(item.id);
+            base.push(
+              applySubscriberProfitToExperience(item, entry, {
+                assignSubscriberAsOwner: true
+              })
+            );
+          }
+        });
+      }
+    } else if (currentUser.customerScope !== 'company') {
+      const platformMarkups = Object.values(subscriberResaleMarkups).filter((entry) =>
+        isResaleEntryVisibleOnChannel(entry, 'platform_storefront')
+      );
+      if (platformMarkups.length > 0) {
+        const actById = new Map(activities.map((a) => [a.id, a]));
+        const tripById = new Map(trips.map((t) => [t.id, t]));
+        const addedPlatformIds = new Set(base.map((it) => it.id));
+
+        platformMarkups.forEach((entry) => {
+          const srcItem =
+            entry.activityKind === 'trip'
+              ? tripById.get(entry.activityId) || actById.get(entry.activityId)
+              : actById.get(entry.activityId) || tripById.get(entry.activityId);
+          if (!srcItem || srcItem.status !== 'published') return;
+          if (srcItem.owner?.id === entry.subscriberId) return;
+          if (addedPlatformIds.has(entry.id)) return;
+
+          addedPlatformIds.add(entry.id);
+          base.push(
+            applySubscriberProfitToExperience(srcItem, entry, {
+              overrideCatalogId: entry.id,
+              assignSubscriberAsOwner: true
+            })
+          );
+        });
+      }
+    }
+    return base;
+  }, [activities, trips, currentUser, subscriberResaleMarkups]);
   const visibleCustomerItemIdSet = React.useMemo(
     () => new Set(visibleCustomerItems.map((it) => it.id)),
     [visibleCustomerItems]
   );
   const customerCatalogCount = visibleCustomerItems.length;
-  const customerActiveCollectionsCount = activityCollections.filter(
-    (c) => c.status === 'active' && c.activityIds.some((id) => visibleCustomerItemIdSet.has(id))
-  ).length;
+  const customerActiveCollectionsCount = React.useMemo(() => {
+    const prefs = effectiveStorefrontSiteSettings?.collectionPreferences || [];
+    const prefMap = new Map(prefs.map((p) => [p.collectionId, p]));
+    return activityCollections.filter((c) => {
+      if (c.status !== 'active') return false;
+      const pref = prefMap.get(c.id);
+      if (pref && pref.visible === false) return false;
+      return c.activityIds.some((id) => visibleCustomerItemIdSet.has(id));
+    }).length;
+  }, [activityCollections, visibleCustomerItemIdSet, effectiveStorefrontSiteSettings]);
+  const customerActivePackagesCount = React.useMemo(
+    () =>
+      tourPackages.filter((p) => {
+        if (p.status !== 'active') return false;
+        const isCompClient =
+          resolveUserRoleKey(currentUser) === 'customer' &&
+          currentUser.customerScope === 'company' &&
+          Boolean(currentUser.registeredCompanyId);
+        if (isCompClient) {
+          return (
+            p.ownerId === currentUser.registeredCompanyId || p.channels?.companyWebsite === true
+          );
+        }
+        return p.channels?.zanozaPlatform !== false;
+      }).length,
+    [tourPackages, currentUser]
+  );
   const customerActiveOffersCount = visibleCustomerItems.filter((item) =>
     hasActiveOfferForCustomer(
       item,
@@ -2195,16 +2920,16 @@ export default function App() {
       ...unifiedPlatformUsers
         .filter((u) => {
           const rk = resolveUserRoleKey(u);
-          return rk === 'delegate' || rk === 'driver' || rk === 'tour_guide';
+          return rk === 'delegate' || rk === 'bazaar_owner' || rk === 'tour_guide';
         })
         .map((u) => ({ id: u.id, name: u.name, role: u.role })),
       ...personProfiles
-        .filter((p) => p.roles.includes('crew_rep') || p.roles.includes('driver_vehicle_owner'))
+        .filter((p) => p.roles.includes('crew_rep'))
         .filter((p) => !unifiedPlatformUsers.some((u) => u.id === p.linkedUserId))
         .map((p) => ({
           id: p.linkedUserId || p.id,
           name: p.name,
-          role: p.roles.includes('crew_rep') ? 'مندوب / طاقم' : 'سائق'
+          role: 'مندوب / طاقم'
         }))
     ],
     [unifiedPlatformUsers, personProfiles]
@@ -2213,7 +2938,14 @@ export default function App() {
   const registeredCustomersForBookings = React.useMemo(() => {
     const byKey = new Map<
       string,
-      { id: string; name: string; phone: string; nationality?: string; label?: string }
+      {
+        id: string;
+        name: string;
+        phone: string;
+        nationality?: string;
+        preferredLanguage?: string;
+        label?: string;
+      }
     >();
     const ownerId = currentUser.id;
     const ownerCompanyClean = (currentUser.companyName || '').trim();
@@ -2246,6 +2978,7 @@ export default function App() {
       name: string;
       phone: string;
       nationality?: string;
+      preferredLanguage?: string;
     }) => {
       const cleanName = (entry.name || '').trim();
       const cleanPhone = (entry.phone || '').trim();
@@ -2257,6 +2990,7 @@ export default function App() {
         name: cleanName,
         phone: cleanPhone,
         nationality: entry.nationality,
+        preferredLanguage: entry.preferredLanguage,
         label: cleanPhone ? `${cleanName} — ${cleanPhone}` : cleanName
       });
     };
@@ -2267,7 +3001,8 @@ export default function App() {
           id: mu.userId,
           name: mu.personName,
           phone: mu.phone || '',
-          nationality: mu.nationality
+          nationality: mu.nationality,
+          preferredLanguage: mu.preferredLanguage
         });
       }
     }
@@ -2278,7 +3013,8 @@ export default function App() {
           id: u.id,
           name: u.name,
           phone: u.phone || '',
-          nationality: u.nationality
+          nationality: u.nationality,
+          preferredLanguage: u.preferredLanguage
         });
       }
     }
@@ -2286,24 +3022,206 @@ export default function App() {
     return Array.from(byKey.values());
   }, [managedUsers, unifiedPlatformUsers, currentUser.id, currentUser.companyName]);
 
+  const currentUserPersonProfile = React.useMemo(() => {
+    const cleanPh = (currentUser.phone || '').replace(/[^\d+]/g, '').trim();
+    return (
+      personProfiles.find(
+        (p) =>
+          p.linkedUserId === currentUser.id ||
+          (cleanPh && (p.phone || '').replace(/[^\d+]/g, '').trim() === cleanPh)
+      ) || null
+    );
+  }, [personProfiles, currentUser.id, currentUser.phone]);
+
+  const handleOpenPartnerWelcomePreview = useCallback((inviteSubscriberId?: string) => {
+    setPartnerPortalInviteId(inviteSubscriberId);
+    setIsPartnerPortalAdminPreview(true);
+    setIsPartnerOnboardingView(true);
+  }, []);
+
+  const exitPartnerOnboardingUrl = useCallback(() => {
+    setIsPartnerOnboardingView(false);
+    setIsPartnerPortalAdminPreview(false);
+    if (typeof window !== 'undefined') {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('portal');
+        url.searchParams.delete('invite');
+        url.searchParams.delete('company');
+        url.searchParams.delete('roles');
+        window.history.replaceState({}, '', url.toString());
+      } catch {
+        // ignore URL cleanup error
+      }
+    }
+  }, []);
+
+  const handleCompletePartnerOnboarding = useCallback(
+    async (payload: PartnerPortalOnboardingPayload) => {
+      const {
+        token,
+        user,
+        selectedRoles,
+        personRoles,
+        country,
+        city,
+        bioNotes,
+        onboardingFields,
+        uploadedDocuments,
+        inviteSubscriberId,
+        inviteCompanyName,
+        createdVehicle,
+        createdEquipment
+      } = payload;
+
+      setInMemoryAuthToken(token);
+      setAuthToken(token);
+      setCurrentUser(user);
+
+      const noteSegments = [
+        `الصفات المختارة: ${selectedRoles.map((r) => r.name).join(' + ')}`,
+        country ? `الدولة: ${country}` : '',
+        city ? `المدينة: ${city}` : '',
+        inviteCompanyName ? `بدعوة من: ${inviteCompanyName}` : '',
+        bioNotes || ''
+      ].filter(Boolean);
+
+      await createOrUpdatePersonProfile({
+        id: `prof-${user.id}`,
+        name: user.name,
+        companyName: user.companyName,
+        phone: user.phone,
+        email: user.email,
+        tier: 'شريك قيد المراجعة',
+        roles: personRoles.length > 0 ? personRoles : ['platform_member'],
+        notes: noteSegments.join(' · '),
+        linkedUserId: user.id,
+        subscriptionStatus: 'native_member',
+        verificationStatus: 'pending_review',
+        partnerRoleTypeIds: selectedRoles.map((r) => r.id),
+        partnerOnboardingFields: onboardingFields,
+        invitedBySubscriberId: inviteSubscriberId,
+        invitedByCompanyName: inviteCompanyName
+      });
+
+      for (const doc of uploadedDocuments) {
+        addPartnerDocument({
+          ...doc,
+          ownerUserId: user.id,
+          status: 'pending_review'
+        });
+      }
+
+      if (createdVehicle) {
+        createVehicle(createdVehicle);
+      }
+      if (createdEquipment) {
+        createEquipment(createdEquipment);
+      }
+
+      void refreshAuthStatus();
+      exitPartnerOnboardingUrl();
+      setCurrentNavKey(getDefaultNavKeyForUser(user));
+    },
+    [
+      addPartnerDocument,
+      createEquipment,
+      createOrUpdatePersonProfile,
+      createVehicle,
+      exitPartnerOnboardingUrl,
+      refreshAuthStatus
+    ]
+  );
+
+  const handleApprovePartnerVerification = useCallback(
+    async (profile: PersonProfile, nextStatus: 'verified' | 'rejected') => {
+      await updatePartnerVerificationStatus(profile.id, nextStatus);
+      const targetUserId = profile.linkedUserId;
+      if (targetUserId) {
+        updatePartnerDocumentsStatusForUser(
+          targetUserId,
+          nextStatus === 'verified' ? 'valid' : 'pending_review'
+        );
+        if (currentUser.id === targetUserId) {
+          setCurrentUser((prev) => ({
+            ...prev,
+            partnerVerificationStatus: nextStatus
+          }));
+        }
+        if (authToken) {
+          void fetch('/api/auth/partner-verification', {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${authToken}`
+            },
+            body: JSON.stringify({ userId: targetUserId, status: nextStatus })
+          })
+            .then(() => refreshAuthStatus())
+            .catch(() => undefined);
+        }
+      }
+    },
+    [
+      authToken,
+      currentUser.id,
+      refreshAuthStatus,
+      updatePartnerDocumentsStatusForUser,
+      updatePartnerVerificationStatus
+    ]
+  );
+
   return (
     <div
-      data-zanoza-template={currentTheme.templateId}
-      data-zanoza-accent={currentTheme.colorPreset}
-      data-zanoza-radius={currentTheme.radiusMode}
-      style={{ fontFamily: `'${currentTheme.fontFamily}', sans-serif` }}
+      data-zanoza-template={
+        effectiveDesignTokens.isCustomTemplate ? 'custom' : effectiveAppliedTheme.templateId
+      }
+      data-zanoza-is-light={effectiveDesignTokens.isLight ? 'true' : 'false'}
+      data-zanoza-accent={effectiveAppliedTheme.colorPreset}
+      data-zanoza-radius={effectiveAppliedTheme.radiusMode}
+      style={{ fontFamily: `'${effectiveAppliedTheme.fontFamily}', sans-serif` }}
       className="min-h-screen bg-slate-950 text-slate-100 flex flex-col selection:bg-cyan-500/20 selection:text-cyan-200"
     >
-      {isCustomerShell ? (
+      {isPartnerOnboardingView ? (
+        <PartnerWelcomePortal
+          aboutZanoza={aboutZanoza}
+          partnerRoleTypes={partnerRoleTypes}
+          allPlatformUsers={unifiedPlatformUsers}
+          personProfiles={personProfiles}
+          countriesRef={countriesRef}
+          citiesRef={citiesRef}
+          meetingPointsRef={meetingPointsRef}
+          equipmentUnitKinds={equipmentUnitKinds}
+          equipmentTypes={equipmentTypes}
+          manufacturers={manufacturers}
+          manufacturerModels={manufacturerModels}
+          portalVariantLabel={initialPartnerRoute.portalVariantLabel}
+          inviteSubscriberId={partnerPortalInviteId}
+          inviteCompanyNameParam={initialPartnerRoute.inviteCompanyName}
+          preselectedRoleCodes={initialPartnerRoute.preselectedRoleCodes}
+          isAdminPreview={isPartnerPortalAdminPreview}
+          onExitPortal={exitPartnerOnboardingUrl}
+          onLoginSuccess={(token, user) => {
+            setInMemoryAuthToken(token);
+            setAuthToken(token);
+            setCurrentUser(user);
+            void refreshAuthStatus();
+            exitPartnerOnboardingUrl();
+            setCurrentNavKey(getDefaultNavKeyForUser(user));
+          }}
+          onCompletePartnerOnboarding={handleCompletePartnerOnboarding}
+        />
+      ) : isCustomerShell ? (
         <CustomerMasterLayout
           activeSection={customerPortalSection}
           onSelectSection={setCustomerPortalSection}
           currency={customerCurrency}
           onChangeCurrency={setCustomerCurrency}
           lang={customerLang}
-          onChangeLang={setCustomerLang}
+          onChangeLang={handleCustomerLangChange}
           catalogCount={customerCatalogCount}
           collectionsCount={customerActiveCollectionsCount}
+          packagesCount={customerActivePackagesCount}
           offersCount={customerActiveOffersCount}
           myBookingsCount={customerMyBookingsCount}
           favoritesCount={favoriteIds.length}
@@ -2313,11 +3231,13 @@ export default function App() {
           onSwitchUser={setCurrentUser}
           onOpenAuthModal={() => setShowAuthModal(true)}
           isAuthenticatedSession={Boolean(authToken)}
+          siteSettings={effectiveStorefrontSiteSettings}
         >
           <CustomerStorefrontView
             activities={activities}
             trips={trips}
             activityCollections={activityCollections}
+            tourPackages={tourPackages}
             equipments={equipments}
             logisticsVehicles={logisticsVehicles}
             maintenanceBlocks={maintenanceBlocks}
@@ -2328,7 +3248,9 @@ export default function App() {
             driverMissions={driverMissions}
             inTripRequests={inTripRequests}
             currentUser={currentUser}
+            allUsers={unifiedPlatformUsers}
             companies={platformCompaniesForSignup}
+            siteSettings={effectiveStorefrontSiteSettings}
             onCompleteCustomerProfile={handleCompleteCustomerProfile}
             favoriteIds={favoriteIds}
             onToggleFavorite={handleToggleFavorite}
@@ -2344,9 +3266,15 @@ export default function App() {
             currency={customerCurrency}
             onChangeCurrency={setCustomerCurrency}
             lang={customerLang}
-            onChangeLang={setCustomerLang}
+            onChangeLang={handleCustomerLangChange}
             onSaveActivity={handleSaveActivityWithSupplierJournal}
             onSaveTrip={handleSaveTripWithSupplierJournal}
+            translationRecords={translationRecords}
+            hasLoadedTranslations={hasLoadedTranslations}
+            onUpsertTranslationRecord={upsertTranslationRecord}
+            subscriberResaleMarkups={subscriberResaleMarkups}
+            supportInquiries={supportInquiries}
+            onSubmitSupportInquiry={handleSubmitSupportInquiry}
             isStandaloneCustomerShell
           />
         </CustomerMasterLayout>
@@ -2374,6 +3302,7 @@ export default function App() {
             partnerRequestsCount={partnerRequestsCount}
             partnerAssetsCount={partnerAssetsCount}
             partnerDocumentsCount={partnerDocumentsCount}
+            coordinatorUnreadCount={coordinatorUnreadCount}
             primaryAssetCodeLabel={primaryAssetCodeLabel}
             onQuickAddPartnerAsset={handleQuickAddPartnerAsset}
             currentUser={currentUser}
@@ -2447,20 +3376,115 @@ export default function App() {
                   onAddDocument={addPartnerDocument}
                   onUpdateDocument={updatePartnerDocument}
                   onDeleteDocument={deletePartnerDocument}
+                  coordinatorDispatches={coordinatorDispatches}
+                  governanceSettings={governanceSettings}
+                  partnerPenalties={coordinatorPenalties}
+                  onAcceptCoordinatorOffer={(dispatchId, candidateIds, assetInfo) => {
+                    const res = acceptBroadcastOffer(dispatchId, candidateIds, assetInfo);
+                    if (res.ok && res.updated) {
+                      resyncBookingById(res.updated.bookingId, res.updated.bookingKind);
+                    }
+                    return { ok: res.ok, error: res.error };
+                  }}
+                  onRejectCoordinatorOffer={rejectBroadcastOffer}
+                  onWithdrawCoordinatorOffer={(dispatchId, candidateIds, reason, gov) => {
+                    const res = withdrawAcceptedOffer(dispatchId, candidateIds, reason, gov);
+                    if (res.penalty) {
+                      recordPartnerPenaltyDeduction(res.penalty);
+                    }
+                    const target = coordinatorDispatches.find((d) => d.id === dispatchId);
+                    if (target) {
+                      resyncBookingById(target.bookingId, target.bookingKind);
+                    }
+                    return { penalty: res.penalty, graceExempt: res.graceExempt };
+                  }}
+                  onOpenCustomerBooking={() => handleNavSelect('customer_storefront')}
+                />
+              )}
+
+              {currentNavKey === 'coordinator_dispatch' && (
+                <CoordinatorDispatchView
+                  currentUser={currentUser}
+                  allUsers={unifiedPlatformUsers}
+                  activities={activities}
+                  trips={trips}
+                  activityBookings={activityBookings}
+                  tripBookings={tripBookings}
+                  resaleMarkupsByKey={subscriberResaleMarkups}
+                  personProfiles={personProfiles}
+                  equipments={equipments}
+                  logisticsVehicles={logisticsVehicles}
+                  dispatches={coordinatorDispatches}
+                  penalties={coordinatorPenalties}
+                  notifications={coordinatorNotifications}
+                  governance={governanceSettings}
+                  onCreateBroadcastDispatch={(input) => {
+                    const created = createBroadcastDispatch(input);
+                    resyncBookingById(created.bookingId, created.bookingKind);
+                    return created;
+                  }}
+                  onCreateInternalAgreement={(input) => {
+                    const created = createInternalAgreement(input);
+                    resyncBookingById(created.bookingId, created.bookingKind);
+                    return created;
+                  }}
+                  onCancelAndReassignDispatch={(dispatchId, reason, applyPenalty, gov) => {
+                    const res = cancelAndReassignDispatch(dispatchId, reason, applyPenalty, gov);
+                    if (res.penalty) {
+                      recordPartnerPenaltyDeduction(res.penalty);
+                    }
+                    if (res.cancelled) {
+                      resyncBookingById(res.cancelled.bookingId, res.cancelled.bookingKind);
+                    }
+                    return res;
+                  }}
+                  onMarkDispatchCompleted={(dispatchId) => {
+                    markDispatchCompleted(dispatchId);
+                    const target = coordinatorDispatches.find((d) => d.id === dispatchId);
+                    if (target) {
+                      resyncBookingById(target.bookingId, target.bookingKind);
+                    }
+                  }}
+                  onMarkNotificationRead={markNotificationRead}
+                  onMarkAllNotificationsRead={markAllNotificationsRead}
+                  onCreateCompanyPersonProfile={(inp) =>
+                    createOrUpdatePersonProfile({
+                      id: inp.id,
+                      name: inp.name,
+                      phone: inp.phone,
+                      companyName: inp.companyName,
+                      roles: inp.roles,
+                      notes: inp.notes,
+                      tier: 'طاقم داخلي',
+                      subscriptionStatus: 'external_pending',
+                      verificationStatus: 'verified'
+                    })
+                  }
                 />
               )}
 
               {currentNavKey === 'dashboard' && (
                 <DashboardOverview
                   activities={activities}
+                  trips={trips}
                   equipments={equipments}
                   partnersCount={partners.length}
                   logisticsVehicles={logisticsVehicles}
                   currentUserId={currentUser.id}
+                  currentUser={currentUser}
+                  partnerVerificationStatus={
+                    currentUserPersonProfile?.verificationStatus ||
+                    currentUser.partnerVerificationStatus
+                  }
                   wallets={wallets}
                   collections={collections}
                   transfers={transfers}
                   settlements={settlements}
+                  platformPricingSettings={platformPricingSettings}
+                  subscriberResaleMarkups={subscriberResaleMarkups}
+                  onUpsertSubscriberResaleMarkup={upsertSubscriberResaleMarkup}
+                  onRemoveSubscriberResaleMarkup={removeSubscriberResaleMarkup}
+                  onOpenPartnerActivitiesPicker={handleOpenPartnerActivitiesPicker}
                   onNavigate={setCurrentNavKey}
                 />
               )}
@@ -2527,6 +3551,7 @@ export default function App() {
                   activities={activities}
                   trips={trips}
                   activityCollections={activityCollections}
+                  tourPackages={tourPackages}
                   equipments={equipments}
                   logisticsVehicles={logisticsVehicles}
                   maintenanceBlocks={maintenanceBlocks}
@@ -2537,7 +3562,11 @@ export default function App() {
                   driverMissions={driverMissions}
                   inTripRequests={inTripRequests}
                   currentUser={currentUser}
+                  allUsers={unifiedPlatformUsers}
                   companies={platformCompaniesForSignup}
+                  siteSettings={effectiveStorefrontSiteSettings}
+                  previewOwnerId={storefrontPreviewOwnerId}
+                  onChangePreviewOwnerId={setStorefrontPreviewOwnerId}
                   onCompleteCustomerProfile={handleCompleteCustomerProfile}
                   favoriteIds={favoriteIds}
                   onToggleFavorite={handleToggleFavorite}
@@ -2549,9 +3578,17 @@ export default function App() {
                   onRescheduleTripBooking={handleRescheduleTripBooking}
                   onAddReview={handleAddCustomerReview}
                   lang={customerLang}
-                  onChangeLang={setCustomerLang}
+                  onChangeLang={handleCustomerLangChange}
                   onSaveActivity={handleSaveActivityWithSupplierJournal}
                   onSaveTrip={handleSaveTripWithSupplierJournal}
+                  translationRecords={translationRecords}
+                  hasLoadedTranslations={hasLoadedTranslations}
+                  onUpsertTranslationRecord={upsertTranslationRecord}
+                  subscriberResaleMarkups={subscriberResaleMarkups}
+                  onUpsertSubscriberResaleMarkup={upsertSubscriberResaleMarkup}
+                  onRemoveSubscriberResaleMarkup={removeSubscriberResaleMarkup}
+                  supportInquiries={supportInquiries}
+                  onSubmitSupportInquiry={handleSubmitSupportInquiry}
                 />
               )}
 
@@ -2614,6 +3651,18 @@ export default function App() {
               onCreateCostCatalogRef={createCostCatalogRef}
               onUpdateCostCatalogRef={updateCostCatalogRef}
               onDeleteCostCatalogRef={deleteCostCatalogRef}
+              partnerRoleTypes={partnerRoleTypes}
+              onCreatePartnerRoleType={createPartnerRoleType}
+              onUpdatePartnerRoleType={updatePartnerRoleType}
+              onDeletePartnerRoleType={deletePartnerRoleType}
+              masterDocumentsCatalog={masterDocumentsCatalog}
+              onCreateMasterDocument={createMasterDocumentRef}
+              onUpdateMasterDocument={updateMasterDocumentRef}
+              onDeleteMasterDocument={deleteMasterDocumentRef}
+              onOpenPartnerWelcomePreview={handleOpenPartnerWelcomePreview}
+              aboutZanoza={aboutZanoza}
+              onUpdateAboutZanoza={updateAboutZanozaProfile}
+              onResetAboutZanoza={resetAboutZanozaProfile}
               onResetAllMasterReference={async () => {
                 await Promise.all([
                   handleResetCategories(),
@@ -2629,6 +3678,7 @@ export default function App() {
             currentNavKey={currentNavKey}
             currentUser={currentUser}
             activities={activities}
+            trips={trips}
             equipments={equipments}
             equipmentTypes={equipmentTypes}
             equipmentUnitKinds={equipmentUnitKinds}
@@ -2675,11 +3725,14 @@ export default function App() {
             onUpdateActivityPricing={updateActivityPricing}
             onAddCategoryToTree={handleAddCategoryToTree}
             onPreviewActivity={(act, clientMode) => {
-              setPreviewEntityKind('activity');
+              const kindHint = (act as { _kind?: 'activity' | 'trip'; entityKind?: 'trip' });
+              const resolvedKind =
+                kindHint._kind === 'trip' || kindHint.entityKind === 'trip' ? 'trip' : 'activity';
+              setPreviewEntityKind(resolvedKind);
               setPreviewClientMode(clientMode);
               setPreviewActivity(act);
             }}
-            registeredSuppliers={registeredSuppliers}
+            registeredSuppliers={registeredSuppliersWithSubscribers}
             supplierJournals={supplierJournals}
             onAddRegisteredSupplier={addRegisteredSupplier}
             onSubscribeSupplierToPlatform={subscribeSupplierToPlatform}
@@ -2695,6 +3748,12 @@ export default function App() {
             onSaveCostProfile={saveCostProfile}
             onSyncCostItemsToLedger={syncOperationalCostItemsToLedger}
             onOpenOperationalCosts={handleOpenOperationalCostsForEntity}
+            subscriberResaleMarkups={subscriberResaleMarkups}
+            onUpsertSubscriberResaleMarkup={upsertSubscriberResaleMarkup}
+            onRemoveSubscriberResaleMarkup={removeSubscriberResaleMarkup}
+            marketplaceExcludeOwnDefault={marketplaceExcludeOwnDefault}
+            marketplacePickerNonce={marketplacePickerNonce}
+            onOpenPartnerActivitiesPicker={handleOpenPartnerActivitiesPicker}
           />
 
           {(currentNavKey === 'person_profiles' ||
@@ -2727,6 +3786,9 @@ export default function App() {
               }}
               onSwitchUser={handleSwitchToSubscribedUser}
               onNavigate={handleNavSelect}
+              partnerDocuments={partnerDocuments}
+              onApprovePartnerVerification={handleApprovePartnerVerification}
+              onOpenPartnerWelcomePreview={handleOpenPartnerWelcomePreview}
             />
           )}
 
@@ -2884,7 +3946,7 @@ export default function App() {
             onClearCompare={() => setSelectedCompareIds([])}
             currentUser={currentUser}
             onAuditLog={logAuditEvent}
-            registeredSuppliers={registeredSuppliers}
+            registeredSuppliers={registeredSuppliersWithSubscribers}
             supplierJournals={supplierJournals}
             onAddRegisteredSupplier={addRegisteredSupplier}
             onSubscribeSupplierToPlatform={subscribeSupplierToPlatform}
@@ -2901,6 +3963,9 @@ export default function App() {
             onSaveCostProfile={saveCostProfile}
             onSyncCostItemsToLedger={syncOperationalCostItemsToLedger}
             onOpenOperationalCosts={handleOpenOperationalCostsForEntity}
+            packages={tourPackages}
+            onSavePackage={upsertPackage}
+            onDeletePackage={deletePackage}
           />
 
           <BookingsSection
@@ -2924,7 +3989,10 @@ export default function App() {
             onOwnerCancelActivityBooking={handleOwnerCancelActivityBooking}
             onOwnerCancelTripBooking={handleOwnerCancelTripBooking}
             onSettleBookingRefund={handleSettleBookingRefund}
-            onBookingMutated={(booking, kind) => runFinanceSyncForBooking(booking, kind)}
+            onBookingMutated={(booking, kind) => {
+              runFinanceSyncForBooking(booking, kind);
+              notifyCoordinatorForBooking(booking, kind);
+            }}
             onTripBookingStatusUpdated={handleTripBookingStatusUpdated}
             partnerOptions={partnerOptionsForBookings}
             currentUser={currentUser}
@@ -3037,6 +4105,7 @@ export default function App() {
               key={currentUser.id}
               currentUser={currentUser}
               activities={activities}
+              translationRecords={translationRecords}
               favoriteActivityIds={favoriteIds}
               onToggleFavoriteActivity={handleToggleFavorite}
               onPreviewActivity={(act) => {
@@ -3088,6 +4157,8 @@ export default function App() {
             />
           )}
 
+          {currentNavKey === 'database_schemas' && <DatabaseSchemasView />}
+
           {(currentNavKey === 'user_management' ||
             currentNavKey === 'user_add' ||
             currentNavKey === 'user_permissions') && (
@@ -3121,19 +4192,71 @@ export default function App() {
             />
           )}
 
+          {currentNavKey === 'site_basic_settings' && (
+            <SubscriberSiteSettingsView
+              currentUser={currentUser}
+              siteSettings={currentSiteSettings}
+              currentTheme={currentTheme}
+              customTemplates={getCustomTemplatesForOwner(currentUser.id)}
+              activityCollections={activityCollections}
+              onUpdateSiteSettings={updateCurrentUserSiteSettings}
+              onResetSiteSettings={resetCurrentUserSiteSettings}
+              onNavigateToThemeStudio={() => handleNavSelect('owner_theme_studio')}
+              onPreviewStorefront={() => {
+                setStorefrontPreviewOwnerId(currentUser.id);
+                handleNavSelect('customer_storefront');
+              }}
+            />
+          )}
+
           {currentNavKey === 'owner_theme_studio' && (
             <ThemeAppearanceStudio
               currentUser={currentUser}
               currentTheme={currentTheme}
+              customTemplates={getCustomTemplatesForOwner(currentUser.id)}
+              siteSettings={currentSiteSettings}
               onUpdateTheme={updateCurrentUserTheme}
               onResetTheme={resetCurrentUserTheme}
+              onSaveCustomTemplate={saveCustomTemplate}
+              onNavigateToSiteSettings={() => handleNavSelect('site_basic_settings')}
+              onNavigateToTemplateDesigner={() => {
+                setEditingCustomTemplateId(null);
+                handleNavSelect('site_template_designer');
+              }}
+              onEditCustomTemplate={(tplId) => {
+                setEditingCustomTemplateId(tplId);
+                handleNavSelect('site_template_designer');
+              }}
+              onDeleteCustomTemplate={deleteCustomTemplate}
+              onPreviewStorefront={() => {
+                setStorefrontPreviewOwnerId(currentUser.id);
+                handleNavSelect('customer_storefront');
+              }}
+            />
+          )}
+
+          {currentNavKey === 'site_template_designer' && (
+            <TemplateDesignerStudio
+              currentUser={currentUser}
+              currentTheme={currentTheme}
+              siteSettings={currentSiteSettings}
+              customTemplates={getCustomTemplatesForOwner(currentUser.id)}
+              editingTemplateId={editingCustomTemplateId}
+              onClearEditingTemplate={() => setEditingCustomTemplateId(null)}
+              onSaveCustomTemplate={saveCustomTemplate}
+              onDeleteCustomTemplate={deleteCustomTemplate}
+              onNavigateToThemeSelector={() => handleNavSelect('owner_theme_studio')}
+              onPreviewStorefront={() => {
+                setStorefrontPreviewOwnerId(currentUser.id);
+                handleNavSelect('customer_storefront');
+              }}
             />
           )}
         </main>
 
         <footer className="border-t border-slate-800/80 bg-slate-950/80 py-4 text-center text-xs text-slate-500">
           <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-3">
-            <span>منصة ZanoZa السياحية (Siyahia) · نظام إدارة الأنشطة واليخوت والمحافظ المالية</span>
+            <span>منصة SanoSa السياحية (Siyahia) · نظام إدارة الأنشطة واليخوت والمحافظ المالية</span>
             <span className="font-mono text-[11px] text-slate-600">
               15 وحدة تشغيلية · 122 نقطة فنية معتمدة
             </span>
@@ -3148,6 +4271,10 @@ export default function App() {
         onClose={() => setPreviewActivity(null)}
         onOpenInEditor={(act) => {
           setPreviewActivity(null);
+          if ((act as { _resellerProfitApplied?: boolean })._resellerProfitApplied) {
+            setCurrentNavKey('activity_manage');
+            return;
+          }
           if (previewEntityKind === 'trip') {
             setSelectedTripForEdit(act as TripRecord);
             setIsEditingTrip(true);
@@ -3210,6 +4337,7 @@ export default function App() {
         isAuthenticatedSession={Boolean(authToken)}
         authStatus={authStatus}
         companies={platformCompaniesForSignup}
+        partnerRoleTypes={partnerRoleTypes}
         activities={activities}
         equipmentTypes={equipmentTypes}
         equipmentProperties={equipmentProperties}
@@ -3250,9 +4378,13 @@ export default function App() {
             token,
             user,
             selectedBlock,
+            country,
             city,
             licenseId,
             bioNotes,
+            partnerRoleTypeId,
+            partnerOnboardingFields,
+            uploadedDocuments,
             createdVehicle,
             createdEquipment
           } = payload;
@@ -3268,6 +4400,7 @@ export default function App() {
           if (selectedBlock.roleKey !== 'customer') {
             const noteSegments = [
               `التخصص: ${selectedBlock.title}`,
+              country ? `الدولة: ${country}` : '',
               city ? `المدينة: ${city}` : '',
               licenseId ? `رقم الترخيص / الكود: ${licenseId}` : '',
               bioNotes ? bioNotes : ''
@@ -3286,8 +4419,27 @@ export default function App() {
                   : ['platform_member'],
               notes: noteSegments.join(' · '),
               linkedUserId: user.id,
-              subscriptionStatus: 'native_member'
+              subscriptionStatus: 'native_member',
+              verificationStatus:
+                selectedBlock.roleKey !== 'subscriber_owner' &&
+                selectedBlock.roleKey !== 'trip_coordinator'
+                  ? 'pending_review'
+                  : uploadedDocuments && uploadedDocuments.length > 0
+                    ? 'pending_review'
+                    : undefined,
+              partnerRoleTypeIds: partnerRoleTypeId ? [partnerRoleTypeId] : undefined,
+              partnerOnboardingFields
             });
+
+            if (uploadedDocuments && uploadedDocuments.length > 0) {
+              for (const doc of uploadedDocuments) {
+                addPartnerDocument({
+                  ...doc,
+                  ownerUserId: user.id,
+                  status: 'pending_review'
+                });
+              }
+            }
 
             if (createdVehicle) {
               createVehicle(createdVehicle);

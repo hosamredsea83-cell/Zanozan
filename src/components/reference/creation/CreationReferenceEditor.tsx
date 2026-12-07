@@ -25,11 +25,18 @@ import type {
 } from '../../../types/masterReference';
 import type { LogisticsVehicle } from '../../../types/logistics';
 import { resolveCategoryByPath } from '../../../utils/masterReferenceResolver';
+import { validateExternalOwnerProfitMargin } from '../../../utils/externalOwnerProfit';
 import { Save, Check, CheckCircle2, AlertTriangle, Compass, Plus } from 'lucide-react';
 import type { Asset } from '../../shared';
 import { CreationReferenceTwoColumnView } from './CreationReferenceTwoColumnView';
 import { ActivityCollection } from '../../activities/CollectionsManager';
 import { loadWaypointsBankFromDb, saveWaypointsToBankDb } from '../../../db/localWaypointsDb';
+import {
+  loadCreationEditorPresetsFromDb,
+  saveCreationEditorPresetsToDb,
+  type CreationEditorPresetsRecord
+} from '../../../db/localPlatformExtrasDb';
+import { fetchDomainStore, saveDomainStore } from '../../../services/serverStoreSync';
 import { AppUser } from '../../../types/auth';
 import {
   getCostProfileLinkedEntities,
@@ -107,6 +114,7 @@ export interface CreationReferenceEditorProps {
   }) => InclusionCatalogItem;
   onNavigateToCustomSpecs?: () => void;
   onNavigateToAddonsLibrary?: () => void;
+  onNavigateToAddSubscriberUser?: () => void;
   categoryTree?: CategoryNode[];
   onAddCategoryToTree?: (path: string[], newName: string) => void;
   isNewActivity?: boolean;
@@ -179,6 +187,7 @@ export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = (
   onCreateInclusionItem,
   onNavigateToCustomSpecs,
   onNavigateToAddonsLibrary,
+  onNavigateToAddSubscriberUser,
   categoryTree: externalCategoryTree,
   onAddCategoryToTree,
   isNewActivity,
@@ -321,6 +330,123 @@ export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = (
     INITIAL_STORED_PRICING_PACKAGES
   );
 
+  const editorPresetsHydratedRef = React.useRef(false);
+  const editorPresetsMapRef = React.useRef<
+    Record<'activity' | 'trip', CreationEditorPresetsRecord> | null
+  >(null);
+
+  useEffect(() => {
+    let active = true;
+    const kind = terms.kind;
+    const defaultChannels = buildLocalizedChannels(terms, !isNew);
+    const defaultChannelIds = new Set(defaultChannels.map((c) => c.id));
+    const mergeById = <T extends { id: string }>(defaults: T[], extras: T[]): T[] => {
+      const seen = new Set(defaults.map((item) => item.id));
+      const merged = [...defaults];
+      for (const ext of extras) {
+        if (ext?.id && !seen.has(ext.id)) {
+          seen.add(ext.id);
+          merged.push(ext);
+        }
+      }
+      return merged;
+    };
+
+    Promise.all([
+      loadCreationEditorPresetsFromDb(),
+      fetchDomainStore<Partial<Record<'activity' | 'trip', CreationEditorPresetsRecord>>>(
+        'creation_editor_presets'
+      ).catch(() => null)
+    ])
+      .then(([localMap, srvMap]) => {
+        if (!active) return;
+        const resolvedMap: Record<'activity' | 'trip', CreationEditorPresetsRecord> = {
+          activity: srvMap?.activity?.id ? srvMap.activity : localMap.activity,
+          trip: srvMap?.trip?.id ? srvMap.trip : localMap.trip
+        };
+        editorPresetsMapRef.current = resolvedMap;
+        const record = resolvedMap[kind];
+        if (record) {
+          if (Array.isArray(record.statuses) && record.statuses.length > 0) {
+            setStoredStatuses(mergeById(INITIAL_STORED_STATUSES, record.statuses));
+          }
+          if (Array.isArray(record.customChannels) && record.customChannels.length > 0) {
+            const customOnly = record.customChannels.filter((c) => !defaultChannelIds.has(c.id));
+            setStoredChannels(mergeById(defaultChannels, customOnly));
+          }
+          if (Array.isArray(record.durations) && record.durations.length > 0) {
+            setStoredDurations(mergeById(INITIAL_STORED_DURATIONS, record.durations));
+          }
+          if (Array.isArray(record.pricingPackages) && record.pricingPackages.length > 0) {
+            setStoredPricingPackages(
+              mergeById(INITIAL_STORED_PRICING_PACKAGES, record.pricingPackages)
+            );
+          }
+          if (Array.isArray(record.mediaLibrary) && record.mediaLibrary.length > 0) {
+            setStoredMediaLibrary(mergeById(INITIAL_STORED_MEDIA_LIBRARY, record.mediaLibrary));
+          }
+        }
+        editorPresetsHydratedRef.current = true;
+      })
+      .catch(() => {
+        if (active) editorPresetsHydratedRef.current = true;
+      });
+    return () => {
+      active = false;
+    };
+  }, [terms.kind]);
+
+  useEffect(() => {
+    if (!editorPresetsHydratedRef.current) return;
+    const kind = terms.kind;
+    const defaultStatusIds = new Set(INITIAL_STORED_STATUSES.map((s) => s.id));
+    const defaultDurationIds = new Set(INITIAL_STORED_DURATIONS.map((d) => d.id));
+    const defaultPkgIds = new Set(INITIAL_STORED_PRICING_PACKAGES.map((p) => p.id));
+    const defaultMediaIds = new Set(INITIAL_STORED_MEDIA_LIBRARY.map((m) => m.id));
+    const standardChannelIds = new Set([
+      'ownerStorefront',
+      'tourismMarketplace',
+      'mobileApp',
+      'b2bAgents'
+    ]);
+
+    const currentRecord: CreationEditorPresetsRecord = {
+      id: kind,
+      statuses: storedStatuses.filter((s) => !defaultStatusIds.has(s.id)),
+      customChannels: storedChannels.filter((c) => !standardChannelIds.has(c.id)),
+      durations: storedDurations.filter((d) => !defaultDurationIds.has(d.id)),
+      pricingPackages: storedPricingPackages.filter((p) => !defaultPkgIds.has(p.id)),
+      mediaLibrary: storedMediaLibrary.filter((m) => !defaultMediaIds.has(m.id)),
+      updatedAt: new Date().toISOString()
+    };
+
+    const existingMap = editorPresetsMapRef.current;
+    const emptyOther = (id: 'activity' | 'trip'): CreationEditorPresetsRecord => ({
+      id,
+      statuses: [],
+      customChannels: [],
+      durations: [],
+      pricingPackages: [],
+      mediaLibrary: [],
+      updatedAt: ''
+    });
+    const nextMap: Record<'activity' | 'trip', CreationEditorPresetsRecord> = {
+      activity:
+        kind === 'activity' ? currentRecord : existingMap?.activity || emptyOther('activity'),
+      trip: kind === 'trip' ? currentRecord : existingMap?.trip || emptyOther('trip')
+    };
+    editorPresetsMapRef.current = nextMap;
+    void saveCreationEditorPresetsToDb(nextMap);
+    void saveDomainStore('creation_editor_presets', nextMap);
+  }, [
+    terms.kind,
+    storedStatuses,
+    storedChannels,
+    storedDurations,
+    storedPricingPackages,
+    storedMediaLibrary
+  ]);
+
   // Quick Inline Add Inputs State
   const [newCityInput, setNewCityInput] = useState('');
   const [showAddCityModal, setShowAddCityModal] = useState(false);
@@ -459,6 +585,13 @@ export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = (
       active: true
     };
     setStoredChannels((prev) => [...prev, newChan]);
+    setFormData((prev) => ({
+      ...prev,
+      channels: {
+        ...prev.channels,
+        customChannelIds: Array.from(new Set([...(prev.channels?.customChannelIds || []), id]))
+      }
+    }));
     setNewChannelName('');
     setNewChannelDesc('');
     setShowAddChannelModal(false);
@@ -672,7 +805,7 @@ export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = (
   const [localRegisteredOwners, setLocalRegisteredOwners] =
     useState<RegisteredOwnerItem[]>(INITIAL_REGISTERED_OWNERS);
   const registeredOwners: RegisteredOwnerItem[] = React.useMemo(() => {
-    if (registeredSuppliers && registeredSuppliers.length > 0) {
+    if (registeredSuppliers !== undefined) {
       return registeredSuppliers.map((s) => ({
         id: s.id,
         name: s.name,
@@ -724,7 +857,13 @@ export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = (
               prev.supplierCustody?.addedByCompanyName ||
               currentUser?.companyName ||
               activePageOwner.companyName,
-            claimedUserId: matchedSup?.linkedPlatformUserId
+            claimedUserId: matchedSup?.linkedPlatformUserId,
+            creatorProfitMargin: prev.supplierCustody?.creatorProfitMargin ?? {
+              profitType: 'percentage',
+              profitValueEGP: 0,
+              profitValueEUR: 0,
+              calculationBasis: 'deduct_from_selling_price'
+            }
           }
         };
       });
@@ -757,7 +896,13 @@ export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = (
           addedByUserId: currentUser?.id || activePageOwner.id,
           addedByUserName: currentUser?.name || activePageOwner.name,
           addedByCompanyName: currentUser?.companyName || activePageOwner.companyName,
-          claimedUserId: savedSup.linkedPlatformUserId
+          claimedUserId: savedSup.linkedPlatformUserId,
+          creatorProfitMargin: prev.supplierCustody?.creatorProfitMargin ?? {
+            profitType: 'percentage',
+            profitValueEGP: 0,
+            profitValueEUR: 0,
+            calculationBasis: 'deduct_from_selling_price'
+          }
         }
       }));
       return ownerObj;
@@ -782,7 +927,13 @@ export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = (
         supplierStatus: 'pending_signup',
         addedByUserId: currentUser?.id || activePageOwner.id,
         addedByUserName: currentUser?.name || activePageOwner.name,
-        addedByCompanyName: currentUser?.companyName || activePageOwner.companyName
+        addedByCompanyName: currentUser?.companyName || activePageOwner.companyName,
+        creatorProfitMargin: prev.supplierCustody?.creatorProfitMargin ?? {
+          profitType: 'percentage',
+          profitValueEGP: 0,
+          profitValueEUR: 0,
+          calculationBasis: 'deduct_from_selling_price'
+        }
       }
     }));
     return createdOwner;
@@ -1001,6 +1152,17 @@ export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = (
       errors.push(terms.validationStatusError);
     }
 
+    if (!isAccountOwner || Boolean(formData.supplierCustody?.isExternalSupplier)) {
+      const marginErr = validateExternalOwnerProfitMargin(
+        formData.pricing,
+        formData.supplierCustody?.creatorProfitMargin,
+        terms.definiteNoun
+      );
+      if (marginErr) {
+        errors.push(marginErr);
+      }
+    }
+
     if (overrides?.customValidate) {
       errors.push(...overrides.customValidate(formData));
     }
@@ -1040,6 +1202,31 @@ export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = (
     }
   };
 
+  const buildSavePayload = (): Activity => {
+    if (!isAccountOwner || formData.supplierCustody?.isExternalSupplier) {
+      return {
+        ...formData,
+        supplierCustody: {
+          isExternalSupplier: true,
+          supplierId: formData.supplierCustody?.supplierId || formData.owner?.id || '',
+          supplierStatus: formData.supplierCustody?.supplierStatus || 'pending_signup',
+          addedByUserId:
+            formData.supplierCustody?.addedByUserId || currentUser?.id || activePageOwner.id,
+          addedByUserName:
+            formData.supplierCustody?.addedByUserName || currentUser?.name || activePageOwner.name,
+          addedByCompanyName:
+            formData.supplierCustody?.addedByCompanyName ||
+            currentUser?.companyName ||
+            activePageOwner.companyName,
+          claimedUserId: formData.supplierCustody?.claimedUserId,
+          claimedAt: formData.supplierCustody?.claimedAt,
+          creatorProfitMargin: formData.supplierCustody?.creatorProfitMargin
+        }
+      };
+    }
+    return formData;
+  };
+
   const handleSaveAll = async () => {
     if (isSaving) return;
     const errors = validateForm();
@@ -1054,7 +1241,7 @@ export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = (
     setValidationErrors([]);
     setIsSaving(true);
     try {
-      await onSave(formData);
+      await onSave(buildSavePayload());
       syncCostProfileEntityNameIfNeeded();
       setShowSaveAlert(true);
       setTimeout(() => setShowSaveAlert(false), 2500);
@@ -1080,7 +1267,7 @@ export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = (
     setValidationErrors([]);
     setIsSaving(true);
     try {
-      await onSave(formData);
+      await onSave(buildSavePayload());
       onOpenOperationalCosts(terms.kind, formData.id);
     } finally {
       setIsSaving(false);
@@ -1090,7 +1277,7 @@ export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = (
   return (
     <div className="space-y-6 max-w-[1400px] mx-auto">
       {/* Top Header & Save Bar */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+      <div className="zanoza-hero-surface border rounded-2xl p-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-xs text-cyan-400 font-semibold mb-1">
             <Compass className="w-4 h-4" />
@@ -1266,8 +1453,10 @@ export const CreationReferenceEditor: React.FC<CreationReferenceEditorProps> = (
         specGroups={specGroups}
         inclusionsCatalog={inclusionsCatalog}
         categoryRecords={categoryRecords}
+        onCreateInclusionItem={onCreateInclusionItem}
         onNavigateToCustomSpecs={onNavigateToCustomSpecs}
         onNavigateToAddonsLibrary={onNavigateToAddonsLibrary}
+        onNavigateToAddSubscriberUser={onNavigateToAddSubscriberUser}
         storedDurations={storedDurations}
         setShowAddDurationModal={setShowAddDurationModal}
         storedStatuses={storedStatuses}

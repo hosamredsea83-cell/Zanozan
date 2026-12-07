@@ -15,7 +15,7 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import { NavigationItemKey } from './Sidebar';
-import { AppUser, isDriverOrEquipmentOwnerRole } from '../../types/auth';
+import { AppUser, isDriverOrEquipmentOwnerRole, resolveUserRoleKey } from '../../types/auth';
 
 interface NavbarProps {
   currentNavKey: NavigationItemKey;
@@ -63,6 +63,8 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const isDriverOrEquipmentPartner = isDriverOrEquipmentOwnerRole(currentUser);
+  const resolvedRoleKey = resolveUserRoleKey(currentUser);
+  const partnerUsesAssets = resolvedRoleKey === 'driver' || resolvedRoleKey === 'equipment_owner';
   const getBreadcrumbs = (key: NavigationItemKey) => {
     switch (key) {
       case 'dashboard':
@@ -72,11 +74,13 @@ export const Navbar: React.FC<NavbarProps> = ({
       case 'customer_storefront':
         return ['الجمهور والحجز المباشر', 'بوابة العميل والمتجر'];
       case 'unified_reference':
-        return ['الإعدادات', 'المرجع الموحد'];
+        return ['الإعدادات', 'إدارة المرجع'];
+      case 'database_schemas':
+        return ['الإعدادات', 'المخططات'];
       case 'activity_add':
         return ['إدارة نشاط', 'إضافة نشاط'];
       case 'activity_collections':
-        return ['إدارة نشاط', 'إضافة مجموعات (Collections)'];
+        return ['إدارة نشاط', 'إدارة المجموعات (Collections)'];
       case 'activity_manage':
         return ['إدارة نشاط', 'تعديل وإدارة الأنشطة'];
       case 'activity_marketplace':
@@ -127,7 +131,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       case 'compare_activities':
         return ['إدارة الرحلات', 'اختيار نشاط (مقارنة الأنشطة)'];
       case 'trips_combo':
-        return ['إدارة الرحلات', 'الرحلات المجمعة (Combo Packages)'];
+        return ['إدارة الرحلات', 'الباقات السياحية المخفضة (Packages)'];
       case 'trips_schedule':
         return ['إدارة الرحلات', 'جدول مواعيد الانطلاق (بند 9)'];
       case 'bookings_activities':
@@ -138,6 +142,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         return ['إدارة الحجوزات', 'إضافة مواعيد الحجز'];
       case 'bookings_in_trip_requests':
         return ['إدارة الحجوزات', 'طلبات أثناء الرحلة أو النشاط'];
+      case 'coordinator_dispatch':
+        return ['التشغيل والتنسيق', 'منسق الرحلات وتجهيز الطاقم'];
       case 'performance_approvals':
         return ['الاعتماد والجودة', 'الأداء والاعتماد'];
       case 'reports':
@@ -150,8 +156,12 @@ export const Navbar: React.FC<NavbarProps> = ({
         return ['إدارة المستخدمين', 'إضافة مستخدم'];
       case 'user_permissions':
         return ['إدارة المستخدمين', 'صلاحيات المستخدمين'];
+      case 'site_basic_settings':
+        return ['إعدادات الموقع', 'البيانات الأساسية للموقع'];
       case 'owner_theme_studio':
-        return ['تخصيص المظهر', 'القوالب والألوان والخطوط'];
+        return ['إعدادات الموقع', 'القوالب والألوان والخطوط'];
+      case 'site_template_designer':
+        return ['إعدادات الموقع', 'إضافة قالب'];
       case 'partner_portal_home':
         return ['بوابة الشريك', 'الرئيسية'];
       case 'partner_portal_requests':
@@ -178,6 +188,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         return 'customer_storefront';
       case 'unified_reference':
         return 'unified_reference';
+      case 'database_schemas':
+        return 'database_schemas';
       case 'activity_add':
       case 'activity_collections':
       case 'activity_manage':
@@ -219,6 +231,8 @@ export const Navbar: React.FC<NavbarProps> = ({
       case 'booking_availability':
       case 'bookings_in_trip_requests':
         return 'bookings_activities';
+      case 'coordinator_dispatch':
+        return 'coordinator_dispatch';
       case 'performance_approvals':
         return 'performance_approvals';
       case 'reports':
@@ -229,8 +243,10 @@ export const Navbar: React.FC<NavbarProps> = ({
       case 'user_add':
       case 'user_permissions':
         return 'user_add';
+      case 'site_basic_settings':
       case 'owner_theme_studio':
-        return 'owner_theme_studio';
+      case 'site_template_designer':
+        return 'site_basic_settings';
       case 'partner_portal_home':
       case 'partner_portal_requests':
       case 'partner_portal_wallet':
@@ -470,20 +486,22 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
 
             {isDriverOrEquipmentPartner ? (
-              <button
-                type="button"
-                onClick={() => {
-                  if (onQuickAddPartnerAsset) {
-                    onQuickAddPartnerAsset();
-                  } else {
-                    onSelectNav?.('partner_portal_assets');
-                  }
-                }}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-cyan-600 hover:bg-cyan-500 rounded-lg shadow-sm transition-colors whitespace-nowrap cursor-pointer"
-              >
-                <PlusCircle className="w-4 h-4" />
-                <span>+ إضافة وسيلة أخرى</span>
-              </button>
+              partnerUsesAssets ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onQuickAddPartnerAsset) {
+                      onQuickAddPartnerAsset();
+                    } else {
+                      onSelectNav?.('partner_portal_assets');
+                    }
+                  }}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-cyan-600 hover:bg-cyan-500 rounded-lg shadow-sm transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <PlusCircle className="w-4 h-4" />
+                  <span>{resolvedRoleKey === 'driver' ? '+ إضافة سيارة أخرى' : '+ إضافة معدة أخرى'}</span>
+                </button>
+              ) : null
             ) : (
               <button
                 onClick={onNewActivity}

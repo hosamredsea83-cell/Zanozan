@@ -52,7 +52,7 @@ export const DecisionGuideModal: React.FC<DecisionGuideModalProps> = ({ onNaviga
           <div>
             <h3 className="text-xl font-bold text-white flex items-center gap-2">
               <BookOpen className="w-5 h-5 text-cyan-400" />
-              وثيقة إدارة الأنشطة وقرارات منصة ZanoZa التجارية
+              وثيقة إدارة الأنشطة وقرارات منصة SanoSa التجارية
             </h3>
             <p className="text-xs text-slate-400 mt-1">
               المرجع الشامل للـ 15 محوراً والـ 122 نقطة تشغيلية والأقسام الـ 6 المعتمدة بالكامل.

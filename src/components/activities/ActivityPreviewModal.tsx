@@ -35,9 +35,9 @@ export const ActivityPreviewModal: React.FC<ActivityPreviewModalProps> = ({
   if (!activity) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
+    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
       <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-4xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+        <div className="zanoza-hero-surface border rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div>
             <span className="text-[11px] text-cyan-400 font-medium">{terms.previewModalTitle}</span>
             <h3 className="text-lg font-bold text-white">{activity.name}</h3>

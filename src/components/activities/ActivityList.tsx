@@ -1,13 +1,24 @@
 import React, { useMemo, useState } from 'react';
 import { Activity, ActivityStatus } from '../../types/activity';
+import type { TripRecord } from '../../types/trip';
 import { AppUser } from '../../types/auth';
 import { EquipmentItem, EquipmentTypeDefinition } from '../../types/equipment';
 import { 
   Search, MapPin, Clock, Users, ArrowUpRight, CheckCircle2, AlertCircle, 
-  PauseCircle, Archive, Edit3, Eye, Copy, Filter, Sparkles, Trash2, AlertTriangle, ShieldCheck
+  PauseCircle, Archive, Edit3, Eye, Copy, Filter, Sparkles, Trash2, AlertTriangle, ShieldCheck,
+  Store, TrendingUp, Lock, PlusCircle, Ship
 } from 'lucide-react';
 import { ActivityCardMediaGallery, ActivityCardAllProperties } from './ActivityCardSections';
 import { activityBelongsToOwner } from '../../db/localActivitiesDb';
+import {
+  applySubscriberProfitToExperience,
+  resolveResaleEntryChannels,
+  resolveSubscriberBaseCost,
+  type ResaleChannels,
+  type SubscriberActivityProfitEntry,
+  type UpsertSubscriberResaleInput
+} from '../../hooks/useSubscriberResaleStore';
+import { SubscriberProfitModal } from '../shared/SubscriberProfitModal';
 import {
   RegistryColumnFilterDropdown,
   RegistryFilterOption,
@@ -15,6 +26,26 @@ import {
   RegistrySortIcon,
   useRegistryTableState
 } from '../shared/RegistryTableControls';
+
+interface ResaleListMeta {
+  entry: SubscriberActivityProfitEntry;
+  sourceItem: Activity | TripRecord;
+  customizedItem: Activity;
+  kind: 'activity' | 'trip';
+  originalOwnerName: string;
+  channels: ResaleChannels;
+  baseCost: ReturnType<typeof resolveSubscriberBaseCost>;
+}
+
+const getActiveChannelTags = (ch: ResaleChannels): string[] => {
+  const tags: string[] = [];
+  if (ch.ownerStorefront) tags.push('صفحتك');
+  if (ch.tourismMarketplace) tags.push('المنصة');
+  if (ch.b2cCustomers) tags.push('B2C');
+  if (ch.mobileApp) tags.push('تطبيق');
+  if (ch.b2bAgencies) tags.push('وكالات B2B');
+  return tags;
+};
 
 type ActivityTableCol =
   | 'name'
@@ -58,6 +89,7 @@ const STATUS_LABELS: Record<ActivityStatus, string> = {
 
 interface ActivityListProps {
   activities: Activity[];
+  trips?: TripRecord[];
   currentUser?: AppUser;
   onSelectActivity: (activity: Activity) => void;
   onEditActivity: (activity: Activity) => void;
@@ -67,10 +99,15 @@ interface ActivityListProps {
   selectedCompareIds: string[];
   equipments?: EquipmentItem[];
   equipmentTypes?: EquipmentTypeDefinition[];
+  subscriberResaleMarkups?: Record<string, SubscriberActivityProfitEntry>;
+  onUpsertSubscriberResaleMarkup?: (input: UpsertSubscriberResaleInput) => void;
+  onRemoveSubscriberResaleMarkup?: (activityId: string, activityName?: string) => void;
+  onNavigateToMarketplace?: () => void;
 }
 
 export const ActivityList: React.FC<ActivityListProps> = ({
   activities,
+  trips = [],
   currentUser,
   onSelectActivity,
   onEditActivity,
@@ -79,26 +116,93 @@ export const ActivityList: React.FC<ActivityListProps> = ({
   onCompareActivity,
   selectedCompareIds,
   equipments = [],
-  equipmentTypes = []
+  equipmentTypes = [],
+  subscriberResaleMarkups = {},
+  onUpsertSubscriberResaleMarkup,
+  onRemoveSubscriberResaleMarkup,
+  onNavigateToMarketplace
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
+  const [sourceTab, setSourceTab] = useState<'all' | 'direct' | 'resale'>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
   const [deletingActivity, setDeletingActivity] = useState<Activity | null>(null);
+  const [deletingResaleMeta, setDeletingResaleMeta] = useState<ResaleListMeta | null>(null);
+  const [editingResaleMeta, setEditingResaleMeta] = useState<ResaleListMeta | null>(null);
   const tableState = useRegistryTableState<ActivityTableCol>(ACTIVITY_TABLE_COLUMNS);
 
-  // Data Isolation: The current user sees their own activities + pending external supplier items they added until claimed
-  const userActivities = currentUser
-    ? activities.filter((act) => activityBelongsToOwner(act, currentUser))
-    : activities;
+  // Direct activities owned by the current user
+  const directActivities = useMemo(
+    () =>
+      currentUser
+        ? activities.filter((act) => activityBelongsToOwner(act, currentUser))
+        : activities,
+    [activities, currentUser]
+  );
+
+  // Partner activities & trips imported by current subscriber with custom overrides, profit margin & channels
+  const { resaleItems, resaleMetaById } = useMemo(() => {
+    const list: ResaleListMeta[] = [];
+    const byId = new Map<string, ResaleListMeta>();
+    if (!currentUser) return { resaleItems: list, resaleMetaById: byId };
+
+    const actById = new Map(activities.map((a) => [a.id, a]));
+    const tripById = new Map(trips.map((t) => [t.id, t]));
+
+    Object.values(subscriberResaleMarkups).forEach((entry) => {
+      if (!entry || entry.subscriberId !== currentUser.id) return;
+      const srcItem =
+        entry.activityKind === 'trip'
+          ? tripById.get(entry.activityId) || actById.get(entry.activityId)
+          : actById.get(entry.activityId) || tripById.get(entry.activityId);
+      if (!srcItem) return;
+
+      const customized = applySubscriberProfitToExperience(srcItem, entry, {
+        overrideCatalogId: entry.id,
+        assignSubscriberAsOwner: true
+      });
+      const displayItem: Activity = {
+        ...customized,
+        status: entry.enabled ? 'published' : 'paused'
+      };
+
+      const meta: ResaleListMeta = {
+        entry,
+        sourceItem: srcItem,
+        customizedItem: displayItem,
+        kind: entry.activityKind,
+        originalOwnerName: srcItem.owner?.companyName || srcItem.owner?.name || 'شريك المنصة',
+        channels: resolveResaleEntryChannels(entry),
+        baseCost: resolveSubscriberBaseCost(srcItem)
+      };
+      list.push(meta);
+      byId.set(entry.id, meta);
+    });
+
+    return { resaleItems: list, resaleMetaById: byId };
+  }, [activities, trips, currentUser, subscriberResaleMarkups]);
+
+  const userActivities = useMemo(() => {
+    const resaleDisplayList = resaleItems.map((r) => r.customizedItem);
+    if (sourceTab === 'direct') return directActivities;
+    if (sourceTab === 'resale') return resaleDisplayList;
+    return [...directActivities, ...resaleDisplayList];
+  }, [directActivities, resaleItems, sourceTab]);
+
+  const allCombinedActivities = useMemo(
+    () => [...directActivities, ...resaleItems.map((r) => r.customizedItem)],
+    [directActivities, resaleItems]
+  );
 
   const filtered = userActivities.filter((act) => {
+    const meta = resaleMetaById.get(act.id);
     const matchesSearch =
       act.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       act.location.city.toLowerCase().includes(searchTerm.toLowerCase()) ||
       act.location.primarySite.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      act.owner.companyName.toLowerCase().includes(searchTerm.toLowerCase());
+      act.owner.companyName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (meta?.originalOwnerName.toLowerCase().includes(searchTerm.toLowerCase()) ?? false);
 
     const matchesStatus = statusFilter === 'all' || act.status === statusFilter;
     const matchesCategory = categoryFilter === 'all' || act.primaryCategory === categoryFilter;
@@ -319,46 +423,101 @@ export const ActivityList: React.FC<ActivityListProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-slate-400">باقة الاشتراك:</span>
-            <span className="font-mono text-cyan-300 font-bold bg-slate-950 px-2.5 py-1 rounded-lg border border-slate-800">
-              {currentUser.tier}
-            </span>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {onNavigateToMarketplace && (
+              <button
+                type="button"
+                onClick={onNavigateToMarketplace}
+                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+              >
+                <Store className="w-3.5 h-3.5" />
+                <PlusCircle className="w-3.5 h-3.5" />
+                <span>إضافة نشاط من المشتركين (بهامش ربح)</span>
+              </button>
+            )}
+            <div className="flex items-center gap-2">
+              <span className="text-slate-400">باقة الاشتراك:</span>
+              <span className="font-mono text-cyan-300 font-bold bg-slate-950 px-2.5 py-1 rounded-lg border border-slate-800">
+                {currentUser.tier}
+              </span>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Overview & Highlights strip (Reflecting User's Activities Only) */}
+      {/* Source Tabs: All / Direct Owned / Imported With Profit */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900/90 border border-slate-800 rounded-2xl p-3">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <button
+            type="button"
+            onClick={() => setSourceTab('all')}
+            className={`px-3.5 py-2 rounded-xl font-bold border transition-colors cursor-pointer ${
+              sourceTab === 'all'
+                ? 'bg-cyan-600 text-white border-cyan-500 shadow-sm'
+                : 'bg-slate-950 border-slate-800 text-slate-300 hover:text-white'
+            }`}
+          >
+            الكل ({allCombinedActivities.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSourceTab('direct')}
+            className={`px-3.5 py-2 rounded-xl font-bold border transition-colors cursor-pointer ${
+              sourceTab === 'direct'
+                ? 'bg-cyan-600 text-white border-cyan-500 shadow-sm'
+                : 'bg-slate-950 border-slate-800 text-slate-300 hover:text-white'
+            }`}
+          >
+            أنشطتي المباشرة ({directActivities.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSourceTab('resale')}
+            className={`px-3.5 py-2 rounded-xl font-bold border transition-colors cursor-pointer flex items-center gap-1.5 ${
+              sourceTab === 'resale'
+                ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
+                : 'bg-slate-950 border-slate-800 text-emerald-300 hover:border-emerald-500/40'
+            }`}
+          >
+            <TrendingUp className="w-3.5 h-3.5" />
+            <span>الأنشطة المضافة بهامش ربح ({resaleItems.length})</span>
+          </button>
+        </div>
+
+        <span className="text-[11px] text-slate-400">
+          النسخ المضافة من السوق محفوظة لحسابك فقط مع قفل سعر المالك الأصلي دون التأثير على النشاط الأصلي.
+        </span>
+      </div>
+
+      {/* Overview & Highlights strip */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-400 mb-1">أنشطتك المسجلة</div>
-          <div className="text-2xl font-bold font-mono text-white">{userActivities.length}</div>
-          <div className="text-[11px] text-slate-400 mt-1">المملوكة لحسابك الحالي</div>
+          <div className="text-xs text-slate-400 mb-1">أنشطتي المباشرة</div>
+          <div className="text-2xl font-bold font-mono text-white">{directActivities.length}</div>
+          <div className="text-[11px] text-slate-400 mt-1">المملوكة لحسابك مباشرة</div>
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-400 mb-1">الأنشطة النشطة (منشورة)</div>
-          <div className="text-2xl font-bold font-mono text-emerald-400">
-            {userActivities.filter((a) => a.status === 'published').length}
-          </div>
-          <div className="text-[11px] text-emerald-500/80 mt-1">متاحة للحجز بمتجر الأنشطة</div>
+          <div className="text-xs text-slate-400 mb-1">المضافة بهامش ربح</div>
+          <div className="text-2xl font-bold font-mono text-emerald-400">{resaleItems.length}</div>
+          <div className="text-[11px] text-emerald-500/80 mt-1">نسخ مخصّصة من السوق</div>
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-400 mb-1">بانتظار تدقيق المنصة</div>
+          <div className="text-xs text-slate-400 mb-1">نشطة ومتاحة للحجز</div>
           <div className="text-2xl font-bold font-mono text-amber-400">
-            {userActivities.filter((a) => a.status === 'pending_review').length}
+            {allCombinedActivities.filter((a) => a.status === 'published').length}
           </div>
-          <div className="text-[11px] text-amber-500/80 mt-1">أنشطة قيد المراجعة</div>
+          <div className="text-[11px] text-amber-500/80 mt-1">مباشرة + مخصّصة نشطة</div>
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-4">
           <div className="text-xs text-slate-400 mb-1">مجموع إيرادات أنشطتك</div>
           <div className="text-2xl font-bold font-mono text-cyan-400">
-            €{userActivities.reduce((acc, curr) => acc + curr.stats.revenueEUR, 0).toLocaleString()}
+            €{directActivities.reduce((acc, curr) => acc + curr.stats.revenueEUR, 0).toLocaleString()}
           </div>
           <div className="text-[11px] text-slate-400 mt-1">
-            ≈ {userActivities.reduce((acc, curr) => acc + curr.stats.revenueEGP, 0).toLocaleString()} ج.م
+            ≈ {directActivities.reduce((acc, curr) => acc + curr.stats.revenueEGP, 0).toLocaleString()} ج.م
           </div>
         </div>
       </div>
@@ -472,27 +631,75 @@ export const ActivityList: React.FC<ActivityListProps> = ({
 
       {/* Grid View */}
       {viewMode === 'grid' ? (
+        filtered.length === 0 ? (
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center space-y-3">
+            <Store className="w-10 h-10 mx-auto text-slate-600" />
+            <div className="text-sm font-bold text-white">
+              {sourceTab === 'resale'
+                ? 'لم تضف بعد أي نشاط أو رحلة بهامش ربح من السوق'
+                : 'لا توجد أنشطة مطابقة للبحث'}
+            </div>
+            <p className="text-xs text-slate-400 max-w-md mx-auto">
+              {sourceTab === 'resale'
+                ? 'يمكنك استعراض أنشطة ورحلات الشركاء في متجر الأنشطة وتخصيص الصور والبيانات وقنوات العرض مع إضافة هامش ربحك الخاص.'
+                : 'جرب تغيير كلمات البحث أو التبويب المختار.'}
+            </p>
+            {onNavigateToMarketplace && (
+              <button
+                type="button"
+                onClick={onNavigateToMarketplace}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Store className="w-3.5 h-3.5" />
+                <span>اختيار وإضافة نشاط من المشتركين بهامش ربح</span>
+              </button>
+            )}
+          </div>
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-6">
           {filtered.map((activity) => {
-            const isComparing = selectedCompareIds.includes(activity.id);
+            const resaleMeta = resaleMetaById.get(activity.id);
+            const isComparing = selectedCompareIds.includes(
+              resaleMeta ? resaleMeta.sourceItem.id : activity.id
+            );
 
             return (
               <div
                 key={activity.id}
-                className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden hover:border-slate-700 transition-all flex flex-col"
+                className={`bg-slate-900 border rounded-2xl overflow-hidden hover:border-slate-700 transition-all flex flex-col ${
+                  resaleMeta
+                    ? 'border-emerald-500/50 ring-1 ring-emerald-500/20'
+                    : 'border-slate-800'
+                }`}
               >
                 {/* Interactive Media Frame + All Sub-Images Gallery */}
                 <ActivityCardMediaGallery
                   activity={activity}
                   aspectClass="aspect-[16/9]"
                   topLeftOverlay={
-                    <div className="bg-slate-950/80 backdrop-blur-md px-2.5 py-1 rounded-lg border border-slate-800 text-xs">
-                      {getStatusBadge(activity.status)}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="bg-slate-950/80 backdrop-blur-md px-2.5 py-1 rounded-lg border border-slate-800 text-xs">
+                        {getStatusBadge(activity.status)}
+                      </div>
+                      {resaleMeta && (
+                        <span className="px-2 py-1 rounded-lg bg-emerald-950/90 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold flex items-center gap-1 backdrop-blur-md">
+                          {resaleMeta.kind === 'trip' ? (
+                            <Ship className="w-3 h-3" />
+                          ) : (
+                            <TrendingUp className="w-3 h-3" />
+                          )}
+                          <span>
+                            {resaleMeta.kind === 'trip' ? 'رحلة من السوق' : 'نشاط من السوق'} · هامش ربح
+                          </span>
+                        </span>
+                      )}
                     </div>
                   }
                   topRightOverlay={
                     <button
-                      onClick={() => onCompareActivity(activity)}
+                      onClick={() =>
+                        onCompareActivity(resaleMeta ? resaleMeta.sourceItem : activity)
+                      }
                       className={`text-xs px-2.5 py-1 rounded-lg backdrop-blur-md transition-colors ${
                         isComparing
                           ? 'bg-cyan-500 text-slate-950 font-semibold'
@@ -520,6 +727,63 @@ export const ActivityList: React.FC<ActivityListProps> = ({
 
                 {/* Content Body: All Activity Properties */}
                 <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
+                  {resaleMeta && (
+                    <div className="bg-emerald-950/25 border border-emerald-700/40 rounded-xl p-3 space-y-2 text-[11px]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-slate-300">
+                          المالك الأصلي (محمي):{' '}
+                          <strong className="text-white">{resaleMeta.originalOwnerName}</strong>
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-emerald-300 font-bold font-mono">
+                          <TrendingUp className="w-3 h-3" />+
+                          {resaleMeta.entry.profitType === 'percentage'
+                            ? `${resaleMeta.entry.profitValueEGP}% / ${resaleMeta.entry.profitValueEUR}%`
+                            : `${resaleMeta.entry.profitValueEGP} ج.م / €${resaleMeta.entry.profitValueEUR}`}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-slate-300 font-mono tabular-nums">
+                        <span className="inline-flex items-center gap-1 font-sans">
+                          <Lock className="w-3 h-3 text-amber-400" />
+                          <span>سعر الأصل المقفل:</span>
+                          <strong className="text-amber-300 font-mono">
+                            {(
+                              resaleMeta.baseCost.adultEGP || resaleMeta.baseCost.privateTotalEGP
+                            ).toLocaleString()}{' '}
+                            ج.م
+                          </strong>
+                        </span>
+                        <span className="font-sans text-emerald-300 font-bold">
+                          سعر البيع لعملائك:{' '}
+                          <strong className="font-mono">
+                            {(
+                              activity.pricing.egyptianB2C.adultEGP ||
+                              activity.pricing.egyptianB2C.privateTotalEGP ||
+                              0
+                            ).toLocaleString()}{' '}
+                            ج.م
+                          </strong>
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                        <span className="text-slate-400">قنوات العرض المختارة:</span>
+                        {getActiveChannelTags(resaleMeta.channels).length > 0 ? (
+                          getActiveChannelTags(resaleMeta.channels).map((tag) => (
+                            <span
+                              key={`${activity.id}-tag-${tag}`}
+                              className="px-2 py-0.5 rounded bg-cyan-950/60 border border-cyan-700/40 text-cyan-200 text-[10px] font-semibold"
+                            >
+                              {tag}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-amber-300">لا توجد قناة مفعلة حالياً</span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   <ActivityCardAllProperties
                     activity={activity}
                     equipments={equipments}
@@ -527,7 +791,7 @@ export const ActivityList: React.FC<ActivityListProps> = ({
                   />
 
                   {/* Rule 3 Audit Trail Stamp */}
-                  {(activity.createdByName || activity.updatedByName) && (
+                  {(activity.createdByName || activity.updatedByName) && !resaleMeta && (
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400 bg-slate-950/60 border border-slate-800/80 rounded-lg px-2.5 py-1.5">
                       {activity.createdByName && (
                         <span>
@@ -555,24 +819,47 @@ export const ActivityList: React.FC<ActivityListProps> = ({
                   {/* Action buttons */}
                   <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
-                      <button
-                        onClick={() => onEditActivity(activity)}
-                        className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors"
-                      >
-                        <Edit3 className="w-3.5 h-3.5 text-cyan-400" />
-                        <span>تعديل</span>
-                      </button>
-
-                      {onDeleteActivity && (
+                      {resaleMeta ? (
                         <button
-                          onClick={() => setDeletingActivity(activity)}
-                          className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-rose-400 hover:text-white bg-rose-950/30 hover:bg-rose-900/50 border border-rose-900/40 rounded-lg transition-colors"
-                          title="حذف هذا النشاط"
+                          type="button"
+                          onClick={() => setEditingResaleMeta(resaleMeta)}
+                          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-emerald-200 bg-emerald-700/30 hover:bg-emerald-700/50 border border-emerald-500/40 rounded-lg transition-colors cursor-pointer"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>حذف</span>
+                          <Edit3 className="w-3.5 h-3.5 text-emerald-300" />
+                          <span>تعديل النسخة والربح</span>
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => onEditActivity(activity)}
+                          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors"
+                        >
+                          <Edit3 className="w-3.5 h-3.5 text-cyan-400" />
+                          <span>تعديل</span>
                         </button>
                       )}
+
+                      {resaleMeta
+                        ? onRemoveSubscriberResaleMarkup && (
+                            <button
+                              type="button"
+                              onClick={() => setDeletingResaleMeta(resaleMeta)}
+                              className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-rose-400 hover:text-white bg-rose-950/30 hover:bg-rose-900/50 border border-rose-900/40 rounded-lg transition-colors cursor-pointer"
+                              title="إزالة من قائمتك دون المساس بالنشاط الأصلي"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>إزالة</span>
+                            </button>
+                          )
+                        : onDeleteActivity && (
+                            <button
+                              onClick={() => setDeletingActivity(activity)}
+                              className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-rose-400 hover:text-white bg-rose-950/30 hover:bg-rose-900/50 border border-rose-900/40 rounded-lg transition-colors"
+                              title="حذف هذا النشاط"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>حذف</span>
+                            </button>
+                          )}
 
                       <button
                         onClick={() => onSelectActivity(activity)}
@@ -584,24 +871,49 @@ export const ActivityList: React.FC<ActivityListProps> = ({
                     </div>
 
                     {/* Quick status switch dropdown */}
-                    <select
-                      value={activity.status}
-                      onChange={(e) => onToggleStatus(activity.id, e.target.value as ActivityStatus)}
-                      aria-label="تغيير حالة النشاط"
-                      className="bg-slate-950 border border-slate-800 text-xs rounded-lg px-2 py-1.5 text-slate-300 focus:outline-none focus:border-cyan-500/40"
-                    >
-                      <option value="published">نشر (متاح للحجز)</option>
-                      <option value="pending_review">طلب اعتماد المنصة</option>
-                      <option value="paused">إيقاف مؤقت</option>
-                      <option value="draft">مسودة داخلية</option>
-                      <option value="archived">أرشفة</option>
-                    </select>
+                    {resaleMeta ? (
+                      <select
+                        value={resaleMeta.entry.enabled ? 'published' : 'paused'}
+                        onChange={(e) => {
+                          if (!onUpsertSubscriberResaleMarkup) return;
+                          onUpsertSubscriberResaleMarkup({
+                            activityId: resaleMeta.sourceItem.id,
+                            activityKind: resaleMeta.kind,
+                            activityName: resaleMeta.entry.activityName,
+                            enabled: e.target.value === 'published',
+                            profitType: resaleMeta.entry.profitType,
+                            profitValueEGP: resaleMeta.entry.profitValueEGP,
+                            profitValueEUR: resaleMeta.entry.profitValueEUR,
+                            customOverrides: resaleMeta.entry.customOverrides
+                          });
+                        }}
+                        aria-label="تغيير حالة نشر نسخة المشترك"
+                        className="bg-slate-950 border border-slate-800 text-xs rounded-lg px-2 py-1.5 text-slate-300 focus:outline-none focus:border-emerald-500/40"
+                      >
+                        <option value="published">مفعّل بقنواتك المختارة</option>
+                        <option value="paused">موقوف مؤقتاً لديك</option>
+                      </select>
+                    ) : (
+                      <select
+                        value={activity.status}
+                        onChange={(e) => onToggleStatus(activity.id, e.target.value as ActivityStatus)}
+                        aria-label="تغيير حالة النشاط"
+                        className="bg-slate-950 border border-slate-800 text-xs rounded-lg px-2 py-1.5 text-slate-300 focus:outline-none focus:border-cyan-500/40"
+                      >
+                        <option value="published">نشر (متاح للحجز)</option>
+                        <option value="pending_review">طلب اعتماد المنصة</option>
+                        <option value="paused">إيقاف مؤقت</option>
+                        <option value="draft">مسودة داخلية</option>
+                        <option value="archived">أرشفة</option>
+                      </select>
+                    )}
                   </div>
                 </div>
               </div>
             );
           })}
         </div>
+        )
       ) : (
         /* High-Density Data Grid (Tabular Numerals + Multi-Select Column Filtering & Sorting) */
         <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
@@ -730,26 +1042,46 @@ export const ActivityList: React.FC<ActivityListProps> = ({
                     </td>
                   </tr>
                 ) : (
-                  tableFiltered.map((activity) => (
+                  tableFiltered.map((activity) => {
+                    const resaleMeta = resaleMetaById.get(activity.id);
+                    return (
                     <tr key={activity.id} className="hover:bg-slate-800/40 transition-colors">
                       <td className="py-3 px-4 font-tajawal text-slate-200">
-                        <div className="font-semibold text-sm line-clamp-1">{activity.name}</div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-sm line-clamp-1">{activity.name}</span>
+                          {resaleMeta && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold">
+                              {resaleMeta.kind === 'trip' ? 'رحلة من السوق' : 'نسخة بهامش ربح'}
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] text-slate-400">{activity.categoryPath.join(' › ')}</div>
-                        {(activity.createdByName || activity.updatedByName) && (
-                          <div className="text-[10px] text-slate-500 mt-1 flex flex-wrap gap-2">
-                            {activity.createdByName && (
-                              <span>
-                                أضافه: <span className="text-slate-300">{activity.createdByName}</span>
-                                {activity.createdAtTime ? ` (${activity.createdAtTime})` : ''}
-                              </span>
-                            )}
-                            {activity.updatedByName && (
-                              <span>
-                                تعديل: <span className="text-cyan-300">{activity.updatedByName}</span>
-                                {activity.updatedAtTime ? ` (${activity.updatedAtTime})` : ''}
+                        {resaleMeta ? (
+                          <div className="text-[10px] text-emerald-300/90 mt-1 flex flex-wrap gap-2">
+                            <span>المالك الأصلي: {resaleMeta.originalOwnerName}</span>
+                            {getActiveChannelTags(resaleMeta.channels).length > 0 && (
+                              <span className="text-cyan-300">
+                                ({getActiveChannelTags(resaleMeta.channels).join(' · ')})
                               </span>
                             )}
                           </div>
+                        ) : (
+                          (activity.createdByName || activity.updatedByName) && (
+                            <div className="text-[10px] text-slate-500 mt-1 flex flex-wrap gap-2">
+                              {activity.createdByName && (
+                                <span>
+                                  أضافه: <span className="text-slate-300">{activity.createdByName}</span>
+                                  {activity.createdAtTime ? ` (${activity.createdAtTime})` : ''}
+                                </span>
+                              )}
+                              {activity.updatedByName && (
+                                <span>
+                                  تعديل: <span className="text-cyan-300">{activity.updatedByName}</span>
+                                  {activity.updatedAtTime ? ` (${activity.updatedAtTime})` : ''}
+                                </span>
+                              )}
+                            </div>
+                          )
                         )}
                       </td>
                       <td className="py-3 px-4 font-tajawal text-slate-400">
@@ -758,10 +1090,20 @@ export const ActivityList: React.FC<ActivityListProps> = ({
                       </td>
                       <td className="py-3 px-4 font-tajawal">{getStatusBadge(activity.status)}</td>
                       <td className="py-3 px-4 text-left font-bold text-white">
-                        {activity.pricing.egyptianB2C.adultEGP.toLocaleString()} ج.م
+                        <div>{activity.pricing.egyptianB2C.adultEGP.toLocaleString()} ج.م</div>
+                        {resaleMeta && (
+                          <div className="text-[10px] font-normal text-amber-300/80">
+                            الأصل: {(resaleMeta.baseCost.adultEGP || resaleMeta.baseCost.privateTotalEGP).toLocaleString()} ج.م
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-left font-bold text-cyan-300">
-                        €{activity.pricing.foreignerB2C.adultEUR}
+                        <div>€{activity.pricing.foreignerB2C.adultEUR}</div>
+                        {resaleMeta && (
+                          <div className="text-[10px] font-normal text-amber-300/80">
+                            الأصل: €{resaleMeta.baseCost.adultEUR || resaleMeta.baseCost.privateTotalEUR}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-center font-tajawal text-slate-400">
                         {activity.duration.hours}س {activity.duration.minutes > 0 ? `${activity.duration.minutes}د` : ''} · {activity.minPax}-{activity.maxPax} فرد
@@ -771,25 +1113,47 @@ export const ActivityList: React.FC<ActivityListProps> = ({
                       </td>
                       <td className="py-3 px-4 text-center font-tajawal">
                         <div className="flex items-center justify-center gap-1.5">
-                          <button
-                            onClick={() => onEditActivity(activity)}
-                            className="px-2.5 py-1 text-xs bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded font-semibold transition-colors"
-                          >
-                            تحرير
-                          </button>
-                          {onDeleteActivity && (
+                          {resaleMeta ? (
                             <button
-                              onClick={() => setDeletingActivity(activity)}
-                              className="px-2 py-1 text-xs bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 border border-rose-800/40 rounded font-semibold transition-colors"
-                              title="حذف النشاط"
+                              type="button"
+                              onClick={() => setEditingResaleMeta(resaleMeta)}
+                              className="px-2.5 py-1 text-xs bg-emerald-700/30 hover:bg-emerald-700/50 text-emerald-300 border border-emerald-500/40 rounded font-semibold transition-colors cursor-pointer"
                             >
-                              حذف
+                              تخصيص والربح
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => onEditActivity(activity)}
+                              className="px-2.5 py-1 text-xs bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded font-semibold transition-colors"
+                            >
+                              تحرير
                             </button>
                           )}
+                          {resaleMeta
+                            ? onRemoveSubscriberResaleMarkup && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDeletingResaleMeta(resaleMeta)}
+                                  className="px-2 py-1 text-xs bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 border border-rose-800/40 rounded font-semibold transition-colors cursor-pointer"
+                                  title="إزالة من قائمتك"
+                                >
+                                  إزالة
+                                </button>
+                              )
+                            : onDeleteActivity && (
+                                <button
+                                  onClick={() => setDeletingActivity(activity)}
+                                  className="px-2 py-1 text-xs bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 border border-rose-800/40 rounded font-semibold transition-colors"
+                                  title="حذف النشاط"
+                                >
+                                  حذف
+                                </button>
+                              )}
                         </div>
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -855,6 +1219,69 @@ export const ActivityList: React.FC<ActivityListProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Delete Resale Copy Confirmation Modal (Never touches original activity) */}
+      {deletingResaleMeta && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in font-tajawal">
+          <div className="bg-slate-900 border border-rose-900/50 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center gap-3 text-rose-400">
+              <div className="p-2.5 rounded-xl bg-rose-950/50 border border-rose-800/40">
+                <AlertTriangle className="w-6 h-6" />
+              </div>
+              <div>
+                <h4 className="text-base font-bold text-white">إزالة النشاط المخصّص من قائمتك</h4>
+                <span className="text-xs text-emerald-300">النشاط الأصلي لدى الشريك يظل محفوظاً دون أي تغيير</span>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-300 leading-relaxed">
+              هل تريد إزالة <span className="font-bold text-white">&quot;{deletingResaleMeta.customizedItem.name}&quot;</span> من قائمة الأنشطة المضاف عليها هامش ربحك؟
+            </p>
+            <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 text-[11px] text-slate-400">
+              ستُحذف نسختك المخصّصة وإعدادات الربح والقنوات فقط، بينما يبقى النشاط الأصلي لدى المالك (<strong className="text-slate-200">{deletingResaleMeta.originalOwnerName}</strong>) كما هو دون أي مساس.
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeletingResaleMeta(null)}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold transition-colors"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (onRemoveSubscriberResaleMarkup) {
+                    onRemoveSubscriberResaleMarkup(
+                      deletingResaleMeta.sourceItem.id,
+                      deletingResaleMeta.customizedItem.name
+                    );
+                  }
+                  setDeletingResaleMeta(null);
+                }}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>تأكيد الإزالة من قائمتي</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Resale Customization Studio Modal (Edits subscriber copy only, keeps original owner & price locked) */}
+      {onUpsertSubscriberResaleMarkup && (
+        <SubscriberProfitModal
+          open={Boolean(editingResaleMeta)}
+          item={editingResaleMeta?.sourceItem || null}
+          itemKind={editingResaleMeta?.kind || 'activity'}
+          existingEntry={editingResaleMeta?.entry}
+          onClose={() => setEditingResaleMeta(null)}
+          onSave={onUpsertSubscriberResaleMarkup}
+          onRemove={onRemoveSubscriberResaleMarkup}
+        />
       )}
     </div>
   );

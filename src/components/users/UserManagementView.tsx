@@ -292,10 +292,12 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
       admin: 0,
       subscriber: 0,
       employee: 0,
+      trip_coordinator: 0,
       driver: 0,
       equipment_owner: 0,
       tour_guide: 0,
       delegate: 0,
+      bazaar_owner: 0,
       customer: 0
     };
     managedUsers.forEach((u) => {
@@ -321,7 +323,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
     setFormSubscriptionType('silver_pro');
     setFormPermissionMode('fixed_group');
     setFormNationality('مصر');
-    setFormPreferredLanguage('en');
+    setFormPreferredLanguage('ar');
     setFormCustomerScope('platform');
     setFormRegisteredCompanyId(availableCompanies[0]?.id || '');
     setFormError(null);
@@ -339,7 +341,9 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
     setFormSubscriptionType(record.subscriptionType);
     setFormPermissionMode(record.permissionMode);
     setFormNationality(record.nationality || 'مصر');
-    setFormPreferredLanguage(normalizeCustomerLanguage(record.preferredLanguage));
+    setFormPreferredLanguage(
+      normalizeCustomerLanguage(record.preferredLanguage, record.nationality || 'مصر')
+    );
     setFormCustomerScope(record.customerScope || 'platform');
     setFormRegisteredCompanyId(record.registeredCompanyId || availableCompanies[0]?.id || '');
     setFormError(null);
@@ -359,11 +363,16 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
 
     const linkedCompany =
       availableCompanies.find((c) => c.id === formRegisteredCompanyId) || availableCompanies[0];
+    const resolvedNat = formNationality.trim() || 'مصر';
     const customerFields =
       formFixedRole === 'customer'
         ? {
-            nationality: formNationality.trim() || 'مصر',
-            preferredLanguage: formPreferredLanguage,
+            nationality: resolvedNat,
+            preferredLanguage: isEgyptianNationality(resolvedNat)
+              ? ('ar' as const)
+              : formPreferredLanguage === 'ar'
+                ? ('en' as const)
+                : formPreferredLanguage,
             customerScope: formCustomerScope,
             registeredCompanyId: formCustomerScope === 'company' ? linkedCompany?.id : undefined,
             registeredCompanyName:
@@ -704,7 +713,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `zanoza-users-permissions-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `sanosa-users-permissions-${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -981,7 +990,15 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
                     </label>
                     <select
                       value={formNationality}
-                      onChange={(e) => setFormNationality(e.target.value)}
+                      onChange={(e) => {
+                        const nextNat = e.target.value;
+                        setFormNationality(nextNat);
+                        if (isEgyptianNationality(nextNat)) {
+                          setFormPreferredLanguage('ar');
+                        } else if (formPreferredLanguage === 'ar') {
+                          setFormPreferredLanguage('en');
+                        }
+                      }}
                       className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-cyan-500"
                     >
                       {CUSTOMER_NATIONALITY_OPTIONS.map((opt) => (
@@ -992,24 +1009,26 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
                     </select>
                   </div>
 
-                  <div>
-                    <label className="block text-slate-300 font-semibold mb-1.5">
-                      لغة العميل (صفحة العميل) *
-                    </label>
-                    <select
-                      value={formPreferredLanguage}
-                      onChange={(e) =>
-                        setFormPreferredLanguage(normalizeCustomerLanguage(e.target.value))
-                      }
-                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-cyan-500"
-                    >
-                      {CUSTOMER_LANGUAGE_OPTIONS.map((opt) => (
-                        <option key={opt.code} value={opt.code}>
-                          {opt.labelAr}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {!isEgyptianNationality(formNationality) && (
+                    <div>
+                      <label className="block text-slate-300 font-semibold mb-1.5">
+                        لغة العميل (صفحة العميل) *
+                      </label>
+                      <select
+                        value={formPreferredLanguage === 'ar' ? 'en' : formPreferredLanguage}
+                        onChange={(e) =>
+                          setFormPreferredLanguage(normalizeCustomerLanguage(e.target.value))
+                        }
+                        className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-cyan-500"
+                      >
+                        {CUSTOMER_LANGUAGE_OPTIONS.map((opt) => (
+                          <option key={opt.code} value={opt.code}>
+                            {opt.labelAr}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
                   <div>
                     <label className="block text-slate-300 font-semibold mb-1.5">
@@ -2157,7 +2176,15 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
                       </label>
                       <select
                         value={formNationality}
-                        onChange={(e) => setFormNationality(e.target.value)}
+                        onChange={(e) => {
+                          const nextNat = e.target.value;
+                          setFormNationality(nextNat);
+                          if (isEgyptianNationality(nextNat)) {
+                            setFormPreferredLanguage('ar');
+                          } else if (formPreferredLanguage === 'ar') {
+                            setFormPreferredLanguage('en');
+                          }
+                        }}
                         className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-cyan-500"
                       >
                         {CUSTOMER_NATIONALITY_OPTIONS.map((opt) => (
@@ -2173,27 +2200,29 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
                       </p>
                     </div>
 
-                    <div>
-                      <label className="block text-slate-300 font-semibold mb-1.5">
-                        لغة العميل (صفحة العميل) *
-                      </label>
-                      <select
-                        value={formPreferredLanguage}
-                        onChange={(e) =>
-                          setFormPreferredLanguage(normalizeCustomerLanguage(e.target.value))
-                        }
-                        className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-cyan-500"
-                      >
-                        {CUSTOMER_LANGUAGE_OPTIONS.map((opt) => (
-                          <option key={opt.code} value={opt.code}>
-                            {opt.labelAr}
-                          </option>
-                        ))}
-                      </select>
-                      <p className="text-[11px] text-slate-400 mt-1">
-                        تُفتح صفحة العميل بهذه اللغة تلقائياً عند دخوله.
-                      </p>
-                    </div>
+                    {!isEgyptianNationality(formNationality) && (
+                      <div>
+                        <label className="block text-slate-300 font-semibold mb-1.5">
+                          لغة العميل (صفحة العميل) *
+                        </label>
+                        <select
+                          value={formPreferredLanguage === 'ar' ? 'en' : formPreferredLanguage}
+                          onChange={(e) =>
+                            setFormPreferredLanguage(normalizeCustomerLanguage(e.target.value))
+                          }
+                          className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-cyan-500"
+                        >
+                          {CUSTOMER_LANGUAGE_OPTIONS.map((opt) => (
+                            <option key={opt.code} value={opt.code}>
+                              {opt.labelAr}
+                            </option>
+                          ))}
+                        </select>
+                        <p className="text-[11px] text-slate-400 mt-1">
+                          تُفتح صفحة العميل بهذه اللغة تلقائياً عند دخوله.
+                        </p>
+                      </div>
+                    )}
 
                     <div>
                       <label className="block text-slate-300 font-semibold mb-1.5">

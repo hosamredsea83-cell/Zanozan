@@ -169,7 +169,7 @@ export const InTripRequestsView: React.FC<InTripRequestsViewProps> = ({
       documentKind: 'end_of_day_invoice',
       code: inv.linkedBookingCode || inv.requests[0]?.requestCode || `EOD-${inv.tripDate}`,
       title: inv.targetTitle,
-      companyName: matchedAct?.owner?.companyName || 'ZanoZa · Siyahia',
+      companyName: matchedAct?.owner?.companyName || 'SanoSa · Siyahia',
       customerName: inv.customerName,
       customerPhone: inv.customerPhone,
       customerType: inv.customerType,
@@ -1086,7 +1086,7 @@ export const InTripRequestsView: React.FC<InTripRequestsViewProps> = ({
             <div className="max-h-80 overflow-y-auto divide-y divide-slate-800/80 border border-slate-800 rounded-lg bg-slate-900/50">
               {filteredDatabaseAddons.length === 0 ? (
                 <div className="p-6 text-center text-xs text-slate-400">
-                  لا توجد إضافات مطابقة في قاعدة البيانات. يمكنك إضافة إضافات جديدة من المرجع الموحد.
+                  لا توجد إضافات مطابقة في قاعدة البيانات. يمكنك إضافة إضافات جديدة من إدارة المرجع.
                 </div>
               ) : (
                 filteredDatabaseAddons.map((addon) => (

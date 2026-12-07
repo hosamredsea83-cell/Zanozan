@@ -29,8 +29,10 @@ import {
   BookOpen,
   UserCheck,
   Coins,
-  ExternalLink
+  ExternalLink,
+  Wrench
 } from 'lucide-react';
+import { CollapsibleCreationBlock } from './CollapsibleCreationBlock';
 import {
   Activity,
   CategoryRecord,
@@ -47,13 +49,15 @@ import {
   EquipmentTypeDefinition
 } from '../../../types/equipment';
 import type { MasterAddonItem } from '../../../types/addon';
-import type {
-  CityRecord,
-  CountryRecord,
-  EquipmentUnitKindItem,
-  InclusionCatalogItem,
-  MeetingPointRecord,
-  SpecGroupRecord
+import {
+  getInclusionKindMeta,
+  type CityRecord,
+  type CountryRecord,
+  type EquipmentUnitKindItem,
+  type InclusionCatalogItem,
+  type InclusionKind,
+  type MeetingPointRecord,
+  type SpecGroupRecord
 } from '../../../types/masterReference';
 import {
   LOGISTICS_CATEGORY_LABELS,
@@ -85,6 +89,11 @@ import { INITIAL_COLLECTIONS, ActivityCollection } from '../../activities/Collec
 import { ActivityEquipmentSelector } from '../../activities/ActivityEquipmentSelector';
 import { DynamicPricingRulesEditor } from '../../activities/DynamicPricingRulesEditor';
 import { ActivityPaidAddonsEditor } from '../../activities/ActivityPaidAddonsEditor';
+import { DirectProfitMarginPanel } from './DirectProfitMarginPanel';
+import {
+  PROFIT_MARGIN_VALIDATION_TAG,
+  formatExternalProfitMarginLabel
+} from '../../../utils/externalOwnerProfit';
 import { resolveCategoryCompatibility } from '../../../utils/masterReferenceResolver';
 import type { PersonProfile } from '../../../types/personProfile';
 import {
@@ -176,8 +185,14 @@ export interface CreationReferenceTwoColumnViewProps {
   specGroups?: SpecGroupRecord[];
   inclusionsCatalog?: InclusionCatalogItem[];
   categoryRecords?: CategoryRecord[];
+  onCreateInclusionItem?: (input: {
+    label: string;
+    kind: InclusionKind;
+    linkedCategoryIds?: string[];
+  }) => InclusionCatalogItem;
   onNavigateToCustomSpecs?: () => void;
   onNavigateToAddonsLibrary?: () => void;
+  onNavigateToAddSubscriberUser?: () => void;
   storedDurations?: StoredDurationPreset[];
   setShowAddDurationModal?: (show: boolean) => void;
   storedStatuses?: StoredStatusOption[];
@@ -300,8 +315,10 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
   specGroups = [],
   inclusionsCatalog = [],
   categoryRecords = [],
+  onCreateInclusionItem,
   onNavigateToCustomSpecs,
   onNavigateToAddonsLibrary,
+  onNavigateToAddSubscriberUser,
   storedStatuses = [],
   setShowAddStatusModal,
   totalStorageBytes = 0,
@@ -341,6 +358,118 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
   onDirectOpenOperationalCosts
 }) => {
   const hiddenSections = overrides?.hiddenSections || [];
+  type CreationBlockKey =
+    | 'basic_info'
+    | 'media'
+    | 'category'
+    | 'highlights'
+    | 'pricing'
+    | 'inventory'
+    | 'logistics'
+    | 'variants'
+    | 'equipment'
+    | 'resources'
+    | 'specs'
+    | 'inclusions'
+    | 'safety'
+    | 'seo'
+    | 'operationalCosts'
+    | 'status'
+    | 'duration'
+    | 'publishing'
+    | 'organization'
+    | 'themeTemplate';
+
+  const DEFAULT_OPEN_BLOCKS: Record<CreationBlockKey, boolean> = {
+    basic_info: true,
+    media: false,
+    category: true,
+    highlights: false,
+    pricing: true,
+    inventory: false,
+    logistics: false,
+    variants: false,
+    equipment: false,
+    resources: false,
+    specs: false,
+    inclusions: false,
+    safety: false,
+    seo: false,
+    operationalCosts: false,
+    status: true,
+    duration: false,
+    publishing: true,
+    organization: true,
+    themeTemplate: false
+  };
+
+  const [editorMode, setEditorMode] = useState<'quick' | 'advanced'>('quick');
+  const [openBlocks, setOpenBlocks] = useState<Record<CreationBlockKey, boolean>>(DEFAULT_OPEN_BLOCKS);
+  const toggleBlock = (key: CreationBlockKey) => {
+    setOpenBlocks((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+  const setAllBlocks = (openVal: boolean) => {
+    setOpenBlocks({
+      basic_info: openVal,
+      media: openVal,
+      category: openVal,
+      highlights: openVal,
+      pricing: openVal,
+      inventory: openVal,
+      logistics: openVal,
+      variants: openVal,
+      equipment: openVal,
+      resources: openVal,
+      specs: openVal,
+      inclusions: openVal,
+      safety: openVal,
+      seo: openVal,
+      operationalCosts: openVal,
+      status: openVal,
+      duration: openVal,
+      publishing: openVal,
+      organization: openVal,
+      themeTemplate: openVal
+    });
+  };
+  const resetEssentialBlocks = () => {
+    setOpenBlocks(DEFAULT_OPEN_BLOCKS);
+  };
+
+  useEffect(() => {
+    if (validationErrors.length === 0) return;
+    setOpenBlocks((prev) => {
+      const next = { ...prev };
+      if (
+        validationErrors.some(
+          (e) => e.includes(terms.validationNameError) || e.includes(terms.validationDescriptionError)
+        )
+      ) {
+        next.basic_info = true;
+      }
+      if (validationErrors.some((e) => e.includes('صورة'))) {
+        next.media = true;
+      }
+      if (validationErrors.some((e) => e.includes(terms.validationPriceError))) {
+        next.pricing = true;
+      }
+      if (validationErrors.some((e) => e.includes(PROFIT_MARGIN_VALIDATION_TAG))) {
+        next.pricing = true;
+        next.organization = true;
+      }
+      if (validationErrors.some((e) => e.includes(terms.validationStatusError))) {
+        next.status = true;
+      }
+      return next;
+    });
+  }, [
+    validationErrors,
+    terms.validationNameError,
+    terms.validationDescriptionError,
+    terms.validationPriceError,
+    terms.validationStatusError
+  ]);
+
   const resolvedCostProfiles = React.useMemo(() => {
     if (linkedCostProfiles && linkedCostProfiles.length > 0) return linkedCostProfiles;
     return linkedCostProfile ? [linkedCostProfile] : [];
@@ -353,10 +482,87 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
   const [sellWhenOutOfStock, setSellWhenOutOfStock] = useState(false);
   const [activityType, setActivityType] = useState(formData.tripNature || '');
   const [newHighlightInput, setNewHighlightInput] = useState('');
+  type GuidelineFieldKey =
+    | 'importantInfo'
+    | 'whatToBring'
+    | 'notAllowed'
+    | 'knowBeforeYouGo'
+    | 'notSuitableFor';
+  const [newGuidelineInputs, setNewGuidelineInputs] = useState<Record<GuidelineFieldKey, string>>({
+    importantInfo: '',
+    whatToBring: '',
+    notAllowed: '',
+    knowBeforeYouGo: '',
+    notSuitableFor: ''
+  });
+
+  const handleToggleStringArrayItem = (
+    field:
+      | 'highlights'
+      | 'importantInfo'
+      | 'whatToBring'
+      | 'notAllowed'
+      | 'knowBeforeYouGo'
+      | 'notSuitableFor',
+    label: string,
+    sectionTitleAr: string
+  ) => {
+    const clean = label.trim();
+    if (!clean) return;
+    const current = (formData[field] as string[] | undefined) || [];
+    const exists = current.includes(clean);
+    setFormData((prev) => {
+      const prevArr = (prev[field] as string[] | undefined) || [];
+      return {
+        ...prev,
+        [field]: exists ? prevArr.filter((v) => v !== clean) : [...prevArr, clean]
+      };
+    });
+    notifyDbSuccess(
+      exists
+        ? `تمت إزالة "${clean}" من ${sectionTitleAr}`
+        : `✓ تمت إضافة "${clean}" إلى ${sectionTitleAr}`
+    );
+  };
+
+  const handleCreateAndSelectGuideline = (
+    field: GuidelineFieldKey,
+    kind: InclusionKind,
+    sectionTitleAr: string
+  ) => {
+    const clean = (newGuidelineInputs[field] || '').trim();
+    if (!clean) return;
+    if (onCreateInclusionItem && masterCompat.selectedCategoryRecord) {
+      onCreateInclusionItem({
+        label: clean,
+        kind,
+        linkedCategoryIds: [masterCompat.selectedCategoryRecord.id]
+      });
+    }
+    setFormData((prev) => {
+      const prevArr = (prev[field] as string[] | undefined) || [];
+      if (prevArr.some((v) => v.trim().toLowerCase() === clean.toLowerCase())) {
+        return prev;
+      }
+      return {
+        ...prev,
+        [field]: [...prevArr, clean]
+      };
+    });
+    setNewGuidelineInputs((prev) => ({ ...prev, [field]: '' }));
+    notifyDbSuccess(`✓ تم حفظ "${clean}" في المرجع الموحد وربطه بالفئة وإضافته إلى ${sectionTitleAr}`);
+  };
 
   const handleAddHighlightItem = (rawValue?: string) => {
     const clean = (rawValue ?? newHighlightInput).trim();
     if (!clean) return;
+    if (rawValue === undefined && onCreateInclusionItem && masterCompat.selectedCategoryRecord) {
+      onCreateInclusionItem({
+        label: clean,
+        kind: 'highlights',
+        linkedCategoryIds: [masterCompat.selectedCategoryRecord.id]
+      });
+    }
     setFormData((prev) => {
       const existing = prev.highlights || [];
       if (existing.some((h) => h.trim().toLowerCase() === clean.toLowerCase())) {
@@ -542,6 +748,10 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
   const [newOwnerCompanyInput, setNewOwnerCompanyInput] = useState('');
   const [newOwnerPhoneInput, setNewOwnerPhoneInput] = useState('');
   const [newOwnerTierInput, setNewOwnerTierInput] = useState('شخصي');
+  const [ownerSearchQuery, setOwnerSearchQuery] = useState('');
+  const [ownerDropdownOpen, setOwnerDropdownOpen] = useState(false);
+  const [ownerSearchError, setOwnerSearchError] = useState<string | null>(null);
+  const ownerPickerRef = useRef<HTMLDivElement>(null);
   const [showAllSupplierJournals, setShowAllSupplierJournals] = useState(false);
   const [confirmSubscribeSupplier, setConfirmSubscribeSupplier] = useState(false);
   const [isSubscribingSupplier, setIsSubscribingSupplier] = useState(false);
@@ -550,6 +760,100 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
     migratedActivitiesCount: number;
     migratedTripsCount: number;
   } | null>(null);
+
+  useEffect(() => {
+    const validMatch = registeredOwners.find(
+      (o) =>
+        o.id === formData.owner?.id ||
+        o.name.trim() === (formData.owner?.name || '').trim()
+    );
+    setOwnerSearchQuery(validMatch ? validMatch.name : '');
+    setOwnerSearchError(null);
+  }, [formData.owner?.id, formData.owner?.name, registeredOwners]);
+
+  useEffect(() => {
+    const handleClickOutsideOwner = (e: MouseEvent) => {
+      if (ownerPickerRef.current && !ownerPickerRef.current.contains(e.target as Node)) {
+        setOwnerDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutsideOwner);
+    return () => document.removeEventListener('mousedown', handleClickOutsideOwner);
+  }, []);
+
+  const selectRegisteredOwnerStrict = (selected: RegisteredOwnerItem) => {
+    const matchedSup = registeredSuppliers.find(
+      (s) =>
+        s.id === selected.id ||
+        s.linkedPlatformUserId === selected.id ||
+        (s.name === selected.name && s.companyName === selected.companyName)
+    );
+    setConfirmSubscribeSupplier(false);
+    setSubscribedResultNotice(null);
+    setOwnerSearchError(null);
+    setOwnerSearchQuery(selected.name);
+    setOwnerDropdownOpen(false);
+    setFormData((prev) => ({
+      ...prev,
+      owner: {
+        ...prev.owner,
+        id: matchedSup?.linkedPlatformUserId || selected.id,
+        name: selected.name,
+        companyName: selected.companyName,
+        phone: selected.phone,
+        tier: selected.tier
+      },
+      supplierCustody: {
+        isExternalSupplier: true,
+        supplierId: matchedSup?.id || selected.id,
+        supplierStatus: matchedSup?.platformStatus || 'pending_signup',
+        addedByUserId:
+          prev.supplierCustody?.addedByUserId ||
+          currentUser?.id ||
+          'user-ahmed',
+        addedByUserName:
+          prev.supplierCustody?.addedByUserName ||
+          currentUser?.name ||
+          'صاحب الصفحة',
+        addedByCompanyName:
+          prev.supplierCustody?.addedByCompanyName ||
+          currentUser?.companyName,
+        claimedUserId: matchedSup?.linkedPlatformUserId,
+        creatorProfitMargin: prev.supplierCustody?.creatorProfitMargin ?? {
+          profitType: 'percentage',
+          profitValueEGP: 0,
+          profitValueEUR: 0,
+          calculationBasis: 'deduct_from_selling_price'
+        }
+      }
+    }));
+    notifyDbSuccess(`✓ تم تعيين المورد: ${selected.name} — ستُحفظ الأسعار في يومياته`);
+  };
+
+  const commitStrictOwnerSearch = () => {
+    const typed = ownerSearchQuery.trim();
+    const currentValid = registeredOwners.find(
+      (o) =>
+        o.id === formData.owner?.id ||
+        o.name.trim() === (formData.owner?.name || '').trim()
+    );
+    if (!typed) {
+      setOwnerSearchQuery(currentValid ? currentValid.name : '');
+      setOwnerSearchError(null);
+      setOwnerDropdownOpen(false);
+      return;
+    }
+    const exactMatch = registeredOwners.find(
+      (o) => o.name.trim().toLowerCase() === typed.toLowerCase()
+    );
+    if (exactMatch) {
+      selectRegisteredOwnerStrict(exactMatch);
+      return;
+    }
+    setOwnerSearchError('يُقبل فقط اختيار اسم موجود في قائمة المسجلين مسبقاً.');
+    setOwnerSearchQuery(currentValid ? currentValid.name : '');
+    setOwnerDropdownOpen(false);
+  };
 
   const handleAddNewOwner = async () => {
     if (!newOwnerNameInput.trim() || !newOwnerCompanyInput.trim()) return;
@@ -578,7 +882,13 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
           supplierStatus: 'pending_signup',
           addedByUserId: currentUser?.id || 'user-ahmed',
           addedByUserName: currentUser?.name || 'صاحب الصفحة',
-          addedByCompanyName: currentUser?.companyName
+          addedByCompanyName: currentUser?.companyName,
+          creatorProfitMargin: prev.supplierCustody?.creatorProfitMargin ?? {
+            profitType: 'percentage',
+            profitValueEGP: 0,
+            profitValueEUR: 0,
+            calculationBasis: 'deduct_from_selling_price'
+          }
         }
       }));
       notifyDbSuccess(terms.ownerAssignSuccessMessage(newOwner.name));
@@ -676,6 +986,12 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
         categoryPath: [],
         equipmentIds: [],
         metaGroups: [],
+        highlights: [],
+        importantInfo: [],
+        whatToBring: [],
+        notAllowed: [],
+        knowBeforeYouGo: [],
+        notSuitableFor: [],
         inclusions: {
           ...prev.inclusions,
           meals: [],
@@ -705,12 +1021,26 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
     const allowedEqIds = new Set(nextCompat.compatibleEquipments.map((e) => e.id));
     const allowedIncLabels = new Set(nextCompat.compatibleInclusions.map((i) => i.label));
     const allowedExcLabels = new Set(nextCompat.compatibleExclusions.map((e) => e.label));
+    const allowedHlLabels = new Set(nextCompat.compatibleHighlights.map((h) => h.label));
+    const allowedImpLabels = new Set(nextCompat.compatibleImportantInfo.map((i) => i.label));
+    const allowedBringLabels = new Set(nextCompat.compatibleWhatToBring.map((i) => i.label));
+    const allowedNotAllowedLabels = new Set(nextCompat.compatibleNotAllowed.map((i) => i.label));
+    const allowedKnowLabels = new Set(nextCompat.compatibleKnowBeforeGo.map((i) => i.label));
+    const allowedNotSuitableLabels = new Set(
+      nextCompat.compatibleNotSuitableFor.map((i) => i.label)
+    );
     const allowedAddonIds = new Set(nextCompat.compatibleMasterAddons.map((a) => a.id));
 
     setFormData((prev) => ({
       ...prev,
       categoryPath: path,
       equipmentIds: (prev.equipmentIds || []).filter((id) => allowedEqIds.has(id)),
+      highlights: (prev.highlights || []).filter((h) => allowedHlLabels.has(h)),
+      importantInfo: (prev.importantInfo || []).filter((v) => allowedImpLabels.has(v)),
+      whatToBring: (prev.whatToBring || []).filter((v) => allowedBringLabels.has(v)),
+      notAllowed: (prev.notAllowed || []).filter((v) => allowedNotAllowedLabels.has(v)),
+      knowBeforeYouGo: (prev.knowBeforeYouGo || []).filter((v) => allowedKnowLabels.has(v)),
+      notSuitableFor: (prev.notSuitableFor || []).filter((v) => allowedNotSuitableLabels.has(v)),
       inclusions: {
         ...prev.inclusions,
         meals: (prev.inclusions.meals || []).filter((m) => allowedIncLabels.has(m)),
@@ -851,132 +1181,145 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
     notifyDbSuccess(`✓ تم تحديد "${spec.label}" داخل مجموعة "${targetTitle}"`);
   };
 
+  const imageCount = formData.media.filter((m) => m.type === 'image').length;
+  const videoCount = formData.media.filter((m) => m.type === 'video').length;
+  const specsCount = (formData.metaGroups || []).reduce((acc, g) => acc + g.fields.length, 0);
+  const inclusionsCount =
+    (formData.inclusions.meals?.length || 0) +
+    (formData.inclusions.drinks?.length || 0) +
+    (formData.inclusions.notIncluded?.length || 0) +
+    (formData.inclusions.paidAddons?.length || 0);
+  const primaryDisplayPriceEgp =
+    formData.pricing?.egyptianB2C?.adultEGP || formData.pricing?.egyptianB2C?.privateTotalEGP || 0;
+  const primaryDisplayPriceEur =
+    formData.pricing?.foreignerB2C?.adultEUR || formData.pricing?.foreignerB2C?.privateTotalEUR || 0;
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* شريط التحكم في وضع المحرر (سريع / متقدم) وطي وفتح البلوكات */}
+      <div className="lg:col-span-12 bg-slate-900/90 border border-slate-800 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-xl p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setEditorMode('quick');
+                resetEssentialBlocks();
+              }}
+              className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                editorMode === 'quick'
+                  ? 'bg-cyan-600 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              الوضع السريع (الأساسيات للنشر)
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditorMode('advanced')}
+              className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                editorMode === 'advanced'
+                  ? 'bg-cyan-600 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              الوضع المتقدم الشامل
+            </button>
+          </div>
+          <span className="text-[11px] text-slate-400 hidden sm:inline">
+            {editorMode === 'quick'
+              ? 'يعرض البيانات الأساسية والتسعير وحالة النشر؛ تنسيق الطاقم يتم في صفحة «منسق الرحلات».'
+              : 'يعرض جميع البلوكات التفصيلية (المخزون، الباقات، SEO، القالب، والتكاليف).'}
+          </span>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => {
+              setEditorMode('advanced');
+              setAllBlocks(true);
+            }}
+            className="px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[11px] font-semibold text-cyan-300 transition-colors cursor-pointer"
+          >
+            فتح جميع البلوكات
+          </button>
+          <button
+            type="button"
+            onClick={resetEssentialBlocks}
+            className="px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[11px] font-semibold text-slate-200 transition-colors cursor-pointer"
+          >
+            الأساسية فقط
+          </button>
+          <button
+            type="button"
+            onClick={() => setAllBlocks(false)}
+            className="px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[11px] font-semibold text-slate-400 hover:text-white transition-colors cursor-pointer"
+          >
+            طي الكل
+          </button>
+        </div>
+      </div>
+
       {/* ========================================================
           1. MAIN COLUMN (العمود الرئيسي - 8 أعمدة)
       ======================================================== */}
-      <div className="lg:col-span-8 space-y-6">
-        {/* 1. الاسم والوصف (مع الحفظ التلقائي للترجمة في حقل JSON) */}
-        <SharedBilingualNameDescBlock
-          title="الاسم والوصف"
-          entityNoun="البيانات"
-          nameAr={formData.name}
-          descriptionAr={formData.description}
-          nameArRequired={true}
-          descriptionArRequired={true}
-          nameArError={validationErrors.some((e) => e.includes(terms.validationNameError))}
-          descriptionArError={validationErrors.some((e) =>
-            e.includes(terms.validationDescriptionError)
+      <div className="lg:col-span-8 space-y-5">
+        {/* 1. الاسم والوصف المختصر والوصف الكامل */}
+        <CollapsibleCreationBlock
+          title="الاسم والوصف المختصر والوصف الكامل"
+          subtitle="تُعرض هذه النصوص مباشرة في بطاقة النشاط للعميل"
+          icon={<Globe className="w-4 h-4 text-cyan-400" />}
+          summary={formData.name.trim() ? 'مكتمل' : 'مطلوب'}
+          isOpen={openBlocks.basic_info}
+          onToggle={() => toggleBlock('basic_info')}
+          hasError={validationErrors.some(
+            (e) =>
+              e.includes(terms.validationNameError) || e.includes(terms.validationDescriptionError)
           )}
-          nameArPlaceholder={terms.nameArPlaceholder}
-          descriptionArPlaceholder={terms.descArPlaceholder}
-          descriptionRows={4}
-          onChangeNameAr={(value) => setFormData((prev) => ({ ...prev, name: value }))}
-          onChangeDescriptionAr={(value) =>
-            setFormData((prev) => ({ ...prev, description: value }))
-          }
-        />
-
-        {/* 1.5 أبرز النقاط (Highlights) */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
-                <Sparkles className="w-4 h-4" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-white">أبرز النقاط</h3>
-                <p className="text-[11px] text-slate-400">
-                  أهم المزايا والنقاط الجاذبة التي تظهر في بطاقة العرض للعملاء ومتجر الأنشطة
-                </p>
-              </div>
-            </div>
-            <span className="text-[11px] font-mono text-amber-300">
-              {(formData.highlights || []).length} نقطة
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              value={newHighlightInput}
-              onChange={(e) => setNewHighlightInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleAddHighlightItem();
-                }
-              }}
-              placeholder="مثال: جولة بحرية متكاملة مع مرشد غوص معتمد..."
-              className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-amber-500"
-            />
-            <button
-              type="button"
-              onClick={() => handleAddHighlightItem()}
-              className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold transition-colors flex items-center gap-1.5 shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              <span>إضافة</span>
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="text-slate-500">اقتراحات سريعة:</span>
-            {[
-              'تذاكر الدخول والرسوم مشمولة',
-              'التوصيل من وإلى الفندق بسيارات مكيفة',
-              'مرشد سياحي محترف ومرافق سلامة',
-              'معدات حديثة ومعتمدة دولياً'
-            ].map((sample) => (
-              <button
-                key={sample}
-                type="button"
-                onClick={() => handleAddHighlightItem(sample)}
-                className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 transition-colors"
-              >
-                + {sample}
-              </button>
-            ))}
-          </div>
-
-          {(formData.highlights || []).length > 0 && (
-            <ul className="space-y-2 pt-1">
-              {(formData.highlights || []).map((hl, idx) => (
-                <li
-                  key={`hl-${idx}`}
-                  className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2"
-                >
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <input
-                    type="text"
-                    value={hl}
-                    onChange={(e) => handleUpdateHighlightItem(idx, e.target.value)}
-                    className="flex-1 bg-transparent text-xs text-white focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveHighlightItem(idx)}
-                    className="p-1 text-slate-500 hover:text-rose-400 transition-colors"
-                    title="حذف النقطة"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+        >
+          <SharedBilingualNameDescBlock
+            variant="embedded"
+            title="الاسم والوصف المختصر والوصف الكامل"
+            entityNoun="البيانات"
+            nameAr={formData.name}
+            summaryAr={formData.summary || ''}
+            descriptionAr={formData.description}
+            nameArRequired={true}
+            descriptionArRequired={true}
+            nameArError={validationErrors.some((e) => e.includes(terms.validationNameError))}
+            descriptionArError={validationErrors.some((e) =>
+              e.includes(terms.validationDescriptionError)
+            )}
+            nameArPlaceholder={terms.nameArPlaceholder}
+            summaryArLabel="الوصف المختصر"
+            summaryArPlaceholder="نبذة مختصرة وجاذبة تظهر مباشرة تحت الاسم في بطاقة العميل..."
+            summaryRows={2}
+            descriptionArLabel="الوصف الكامل"
+            descriptionArPlaceholder={terms.descArPlaceholder}
+            descriptionRows={4}
+            onChangeNameAr={(value) => setFormData((prev) => ({ ...prev, name: value }))}
+            onChangeSummaryAr={(value) => setFormData((prev) => ({ ...prev, summary: value }))}
+            onChangeDescriptionAr={(value) =>
+              setFormData((prev) => ({ ...prev, description: value }))
+            }
+          />
+        </CollapsibleCreationBlock>
 
         {/* Extension Slot: After Basic Info */}
         {overrides?.renderAfterBasicInfo?.({ formData, setFormData })}
 
-        {/* 2. الوسائط (Media) */}
-        <div
-          className={`space-y-4 rounded-2xl ${
-            validationErrors.some((e) => e.includes('صورة')) ? 'ring-1 ring-rose-500/70 p-1' : ''
-          }`}
+        {/* 2. الوسائط والصور (Media) */}
+        <CollapsibleCreationBlock
+          title={terms.mediaSectionTitle}
+          subtitle={terms.mediaStorageHint}
+          icon={<Image className="w-4 h-4 text-cyan-400" />}
+          summary={`${imageCount} صور${videoCount > 0 ? ` · ${videoCount} فيديو` : ''}`}
+          isOpen={openBlocks.media}
+          onToggle={() => toggleBlock('media')}
+          hasError={validationErrors.some((e) => e.includes('صورة'))}
+          errorLabel="صورة مطلوبة"
         >
+        <div className="space-y-4">
           <StandardMediaUploader
             title={terms.mediaSectionTitle}
             initialFiles={currentImageAssets}
@@ -1088,18 +1431,21 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
             </div>
           </div>
         </div>
+        </CollapsibleCreationBlock>
 
         {/* 3. التصنيف (Category) */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
-            <div>
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <FolderTree className="w-4 h-4 text-cyan-400" />
-                <span>Category / التصنيف متعدد المستويات</span>
-              </h3>
-              <p className="text-xs text-slate-400 mt-0.5">{terms.categorySubtitle}</p>
-            </div>
-          </div>
+        <CollapsibleCreationBlock
+          title="Category / التصنيف متعدد المستويات"
+          subtitle={terms.categorySubtitle}
+          icon={<FolderTree className="w-4 h-4 text-cyan-400" />}
+          summary={
+            formData.categoryPath.length > 0
+              ? formData.categoryPath[formData.categoryPath.length - 1]
+              : 'غير محدد'
+          }
+          isOpen={openBlocks.category}
+          onToggle={() => toggleBlock('category')}
+        >
 
           {/* Multi-Level Category Flyout Selector */}
           <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-4 shadow-md">
@@ -1154,27 +1500,151 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
               </div>
             </div>
           )}
-        </div>
+        </CollapsibleCreationBlock>
 
-        {/* 4. التسعير (Pricing) */}
-        <div
-          className={`bg-slate-900 border rounded-2xl p-5 space-y-4 ${
-            validationErrors.some((e) => e.includes(terms.validationPriceError))
-              ? 'border-rose-500/70'
-              : 'border-slate-800'
-          }`}
+        {/* 4. ما أبرز النقاط (مربوطة بالمرجع الموحد حسب الفئة) */}
+        <CollapsibleCreationBlock
+          title={
+            <span className="flex flex-wrap items-center gap-1.5">
+              <span>ما أبرز النقاط</span>
+              {masterCompat.hasCategorySelected && (
+                <span className="text-[10px] font-semibold text-cyan-300 bg-cyan-950/40 border border-cyan-500/40 px-2 py-0.5 rounded">
+                  متوافق مع:{' '}
+                  {masterCompat.selectedCategoryRecord?.name ||
+                    formData.categoryPath[formData.categoryPath.length - 1]}
+                </span>
+              )}
+            </span>
+          }
+          subtitle="اختر النقاط الجاذبة المرتبطة بالفئة من المرجع الموحد لتظهر في بطاقة العميل"
+          icon={<Sparkles className="w-4 h-4 text-cyan-400" />}
+          summary={`${(formData.highlights || []).length} نقطة`}
+          isOpen={openBlocks.highlights}
+          onToggle={() => toggleBlock('highlights')}
         >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
-            <div>
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <DollarSign className="w-4 h-4 text-cyan-400" />
-                <span>Pricing / التسعير والأسعار</span>
-              </h3>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                أفراد B2C: يظهر للعميل · شركات B2B: أسعار جملة داخلية محجوبة عن العميل المباشر
+
+          {!masterCompat.hasCategorySelected ? (
+            <div className="bg-slate-950/70 border border-dashed border-slate-800 rounded-xl p-4 text-center space-y-1 text-xs">
+              <p className="font-bold text-slate-200">
+                نقاط «ما أبرز النقاط» المرتبطة بالمرجع الموحد تظهر بعد اختيار الفئة
+              </p>
+              <p className="text-[11px] text-slate-400">
+                اختر الفئة أولاً من «التصنيف متعدد المستويات» لإظهار أبرز النقاط المتوافقة معها واختيارها مثل ما يشمله وما لا يشمله.
               </p>
             </div>
-          </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={newHighlightInput}
+                  onChange={(e) => setNewHighlightInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddHighlightItem();
+                    }
+                  }}
+                  placeholder="أضف نقطة جديدة لهذه الفئة في المرجع الموحد..."
+                  className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleAddHighlightItem()}
+                  className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold transition-colors flex items-center gap-1.5 shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>+ إضافة للمرجع</span>
+                </button>
+              </div>
+
+              {masterCompat.compatibleHighlights.length === 0 ? (
+                <p className="text-[11px] text-slate-500 bg-slate-950/50 border border-dashed border-slate-800 rounded-lg p-3">
+                  لا توجد نقاط «ما أبرز النقاط» مرتبطة بهذه الفئة حالياً — أضف نقطة من الحقل أعلاه وسيتم ربطها بالفئة في المرجع الموحد.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {masterCompat.compatibleHighlights.map((hlItem) => {
+                    const isSelected = (formData.highlights || []).includes(hlItem.label);
+                    return (
+                      <button
+                        key={hlItem.id}
+                        type="button"
+                        onClick={() =>
+                          handleToggleStringArrayItem('highlights', hlItem.label, 'ما أبرز النقاط')
+                        }
+                        className={`text-[11px] px-2.5 py-1 rounded-lg border transition-all cursor-pointer inline-flex items-center gap-1 ${
+                          isSelected
+                            ? 'bg-cyan-950/70 text-cyan-300 border-cyan-500/50 font-bold'
+                            : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
+                        }`}
+                      >
+                        <span>{isSelected ? '✓' : '+'}</span>
+                        <span>{hlItem.label}</span>
+                        {hlItem.inheritance.status === 'inherited' && (
+                          <span className="text-[9px] text-cyan-300 opacity-85">(موروث)</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {(formData.highlights || []).length > 0 && (
+            <ul className="space-y-1.5 pt-2 border-t border-slate-800/80">
+              {(formData.highlights || []).map((hl, idx) => (
+                <li
+                  key={`hl-${idx}`}
+                  className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5"
+                >
+                  <Check className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                  <input
+                    type="text"
+                    value={hl}
+                    onChange={(e) => handleUpdateHighlightItem(idx, e.target.value)}
+                    className="flex-1 bg-transparent text-xs text-white focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveHighlightItem(idx)}
+                    className="p-1 text-slate-500 hover:text-rose-400 transition-colors"
+                    title="حذف النقطة"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CollapsibleCreationBlock>
+
+        {/* 5. التسعير (Pricing) */}
+        <CollapsibleCreationBlock
+          title="Pricing / التسعير والأسعار"
+          subtitle="أفراد B2C: يظهر للعميل · شركات B2B: أسعار جملة داخلية محجوبة عن العميل المباشر"
+          icon={<DollarSign className="w-4 h-4 text-cyan-400" />}
+          summary={
+            primaryDisplayPriceEgp > 0 || primaryDisplayPriceEur > 0
+              ? `${primaryDisplayPriceEgp > 0 ? `${primaryDisplayPriceEgp} ج.م` : ''}${
+                  primaryDisplayPriceEgp > 0 && primaryDisplayPriceEur > 0 ? ' · ' : ''
+                }${primaryDisplayPriceEur > 0 ? `${primaryDisplayPriceEur} €` : ''}`
+              : 'غير مسعّر'
+          }
+          isOpen={openBlocks.pricing}
+          onToggle={() => toggleBlock('pricing')}
+          hasError={validationErrors.some(
+            (e) =>
+              e.includes(terms.validationPriceError) || e.includes(PROFIT_MARGIN_VALIDATION_TAG)
+          )}
+          errorLabel={
+            validationErrors.some((e) => e.includes(PROFIT_MARGIN_VALIDATION_TAG)) &&
+            !validationErrors.some((e) => e.includes(terms.validationPriceError))
+              ? 'هامش الربح مطلوب'
+              : 'السعر مطلوب'
+          }
+        >
 
           <DynamicPricingRulesEditor
             formData={formData}
@@ -1182,6 +1652,24 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
             pricingProperties={pricingProperties}
             terms={terms}
           />
+
+          {!isAccountOwner && (
+            <DirectProfitMarginPanel
+              formData={formData}
+              setFormData={setFormData}
+              entityDefiniteNoun={terms.definiteNoun}
+              creatorUserId={currentUser?.id || 'user-ahmed'}
+              creatorDisplayName={currentUser?.name || 'صاحب الصفحة'}
+              hasValidationError={validationErrors.some((e) =>
+                e.includes(PROFIT_MARGIN_VALIDATION_TAG)
+              )}
+              validationMessage={validationErrors.find((e) =>
+                e.includes(PROFIT_MARGIN_VALIDATION_TAG)
+              )}
+              variant="compact"
+              onAppliedCalculatedPrice={notifyDbSuccess}
+            />
+          )}
 
           {/* تحديد السن للفرد والطفل والرضيع للعرض في بطاقة العميل */}
           <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2.5">
@@ -1251,115 +1739,20 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
               </div>
             </div>
           </div>
-        </div>
-
-        {/* 4.5 شارة ربط ملف التكلفة التشغيلية (عرض مختصر في شاشة الإنشاء) */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:px-5 space-y-3">
-          {resolvedCostProfiles.length === 0 ? (
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Coins className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span className="text-sm font-bold text-white">التكلفة التشغيلية المرتبطة</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">
-                    غير مربوط بملف تكلفة
-                  </span>
-                </div>
-                <p className="text-xs text-slate-400">
-                  {isNewActivity
-                    ? `احفظ ${terms.definiteNoun} ثم افتح صفحة «التكلفة التشغيلية» لربط بنود التكلفة، والحساب الشامل متاح في «حساب مجمل التكاليف بعد الرحلة / النشاط».`
-                    : `لا يوجد ملف تكلفة تشغيلية مربوط بـ ${terms.definiteNoun} حالياً.`}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {(onOpenOperationalCosts || onDirectOpenOperationalCosts) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (onOpenOperationalCosts) onOpenOperationalCosts();
-                      else if (onDirectOpenOperationalCosts) onDirectOpenOperationalCosts();
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold transition-colors whitespace-nowrap cursor-pointer shadow-sm"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>
-                      {isNewActivity ? 'حفظ وربط التكلفة التشغيلية' : 'ربط ملف بالتكلفة التشغيلية'}
-                    </span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Coins className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span className="text-sm font-bold text-white">التكلفة التشغيلية المرتبطة</span>
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-950/70 text-emerald-300 border border-emerald-500/40 inline-flex items-center gap-1">
-                    <Check className="w-3 h-3" />
-                    <span>
-                      {resolvedCostProfiles.length > 1
-                        ? `مربوط بـ ${resolvedCostProfiles.length} ملفات تشغيل`
-                        : 'مربوط بملف تكلفة'}
-                    </span>
-                  </span>
-                </div>
-
-                {(onOpenOperationalCosts || onDirectOpenOperationalCosts) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (onOpenOperationalCosts) onOpenOperationalCosts();
-                      else if (onDirectOpenOperationalCosts) onDirectOpenOperationalCosts();
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-200 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    <span>فتح التكلفة التشغيلية</span>
-                  </button>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {resolvedCostProfiles.map((prof) => (
-                  <span
-                    key={prof.id}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-200"
-                  >
-                    <Calendar className="w-3 h-3 text-amber-400 shrink-0" />
-                    <span className="font-mono text-amber-200 font-semibold">
-                      {formatCostProfileDateRange(prof)}
-                    </span>
-                    {prof.profileName && (
-                      <span className="text-cyan-300 font-semibold">· {prof.profileName}</span>
-                    )}
-                    <span className="text-[10px] text-slate-400">({prof.items.length} بند)</span>
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
+        </CollapsibleCreationBlock>
 
         {/* Extension Slot: After Pricing */}
         {overrides?.renderAfterPricing?.({ formData, setFormData })}
 
         {/* 5. المخزون والسعة (Inventory & Capacity) */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <div>
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-cyan-400" />
-                <span>Inventory & Capacity / المخزون والسعة الاستيعابية</span>
-              </h3>
-              <p className="text-xs text-slate-400 mt-0.5">{terms.inventoryDesc}</p>
-            </div>
-            <div className="text-xs font-mono text-slate-400">
-              الحد الأدنى: <span className="text-white font-bold">{formData.minPax}</span> · الحد
-              الأقصى: <span className="text-white font-bold">{formData.maxPax}</span>
-            </div>
-          </div>
+        <CollapsibleCreationBlock
+          title="Inventory & Capacity / المخزون والسعة الاستيعابية"
+          subtitle={terms.inventoryDesc}
+          icon={<Calendar className="w-4 h-4 text-cyan-400" />}
+          summary={`الحد: ${formData.minPax} – ${formData.maxPax} · ${(formData.slots || []).length} مواعيد`}
+          isOpen={openBlocks.inventory}
+          onToggle={() => toggleBlock('inventory')}
+        >
 
           {/* Inventory Tracked Checkbox */}
           <div className="flex items-center gap-2 text-xs text-slate-300">
@@ -1531,35 +1924,262 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
               </div>
             </div>
 
-            <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl text-xs space-y-1.5">
-              <div className="flex items-center justify-between">
+            <div className="p-3.5 bg-slate-950 border border-slate-800 rounded-xl text-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-bold text-white">
-                  سياسة الإلغاء والاسترداد: {formData.cancellationPolicy.name || 'غير محددة'}
+                  سياسة الإلغاء والاسترداد: {formData.cancellationPolicy?.name || 'غير محددة'}
                 </span>
-                {formData.cancellationPolicy.isPlatformDefault && (
-                  <span className="text-emerald-400 text-[11px]">سياسة المنصة الجاهزة</span>
+                {formData.cancellationPolicy?.isPlatformDefault ? (
+                  <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-semibold">
+                    سياسة المنصة الجاهزة
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-[11px] font-semibold">
+                    سياسة مخصصة
+                  </span>
                 )}
               </div>
-              <p className="text-slate-400 text-[11px] leading-relaxed">
-                {formData.cancellationPolicy.customTerms || 'لم يتم تحديد شروط إلغاء بعد.'}
-              </p>
+
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  {
+                    id: 'platform_flex_24',
+                    label: 'مرنة (مجاني حتى 24 س)',
+                    name: 'مرنة: إلغاء مجاني حتى 24 ساعة',
+                    isPlatformDefault: true,
+                    fullRefundHoursNotice: 24,
+                    partialRefundPercentage: 50,
+                    partialRefundHoursNotice: 12,
+                    customTerms:
+                      'إلغاء مجاني مع استرداد كامل (100%) قبل الموعد بـ 24 ساعة على الأقل، واسترداد جزئي 50% قبل 12 ساعة.'
+                  },
+                  {
+                    id: 'platform_flex_48',
+                    label: 'مرنة جداً (مجاني حتى 48 س)',
+                    name: 'مرنة جداً: إلغاء مجاني حتى 48 ساعة',
+                    isPlatformDefault: true,
+                    fullRefundHoursNotice: 48,
+                    partialRefundPercentage: 50,
+                    partialRefundHoursNotice: 24,
+                    customTerms:
+                      'استرداد كامل (100%) عند الإلغاء قبل الموعد بـ 48 ساعة، واسترداد جزئي 50% قبل 24 ساعة.'
+                  },
+                  {
+                    id: 'moderate_72',
+                    label: 'متوسطة (قبل 72 س)',
+                    name: 'متوسطة: استرداد كامل قبل 72 ساعة',
+                    isPlatformDefault: false,
+                    fullRefundHoursNotice: 72,
+                    partialRefundPercentage: 0,
+                    partialRefundHoursNotice: 0,
+                    customTerms:
+                      'استرداد كامل قبل الموعد بـ 72 ساعة، ولا يوجد استرداد مالي عند الإلغاء بعد ذلك.'
+                  },
+                  {
+                    id: 'non_refundable',
+                    label: 'غير قابل للاسترداد',
+                    name: 'صارمة: حجز غير قابل للاسترداد',
+                    isPlatformDefault: false,
+                    fullRefundHoursNotice: 0,
+                    partialRefundPercentage: 0,
+                    partialRefundHoursNotice: 0,
+                    customTerms:
+                      'هذا النشاط غير قابل للاسترداد بعد تأكيد الحجز وإصدار التذكرة.'
+                  }
+                ].map((preset) => {
+                  const isActive = formData.cancellationPolicy?.id === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() =>
+                        setFormData({
+                          ...formData,
+                          cancellationPolicy: {
+                            id: preset.id,
+                            name: preset.name,
+                            isPlatformDefault: preset.isPlatformDefault,
+                            fullRefundHoursNotice: preset.fullRefundHoursNotice,
+                            partialRefundPercentage: preset.partialRefundPercentage,
+                            partialRefundHoursNotice: preset.partialRefundHoursNotice,
+                            customTerms: preset.customTerms
+                          }
+                        })
+                      }
+                      className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-cyan-600/20 border-cyan-500 text-cyan-300'
+                          : 'bg-slate-900 border-slate-800 hover:border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                <div className="md:col-span-2">
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    عنوان سياسة الإلغاء (يظهر للعميل)
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.cancellationPolicy?.name || ''}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        cancellationPolicy: {
+                          ...(formData.cancellationPolicy || {
+                            id: 'custom',
+                            isPlatformDefault: false,
+                            fullRefundHoursNotice: 24,
+                            partialRefundPercentage: 0,
+                            partialRefundHoursNotice: 0
+                          }),
+                          id: formData.cancellationPolicy?.id || 'custom',
+                          name: e.target.value,
+                          isPlatformDefault: false
+                        }
+                      })
+                    }
+                    placeholder="مثال: مرنة: إلغاء مجاني حتى 24 ساعة"
+                    className="w-full bg-slate-900 border border-slate-800 focus:border-cyan-500 rounded-lg px-3 py-2 text-white text-xs outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    استرداد كامل (100%) قبل الموعد بـ (ساعة)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={formData.cancellationPolicy?.fullRefundHoursNotice ?? ''}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        cancellationPolicy: {
+                          ...(formData.cancellationPolicy || {
+                            id: 'custom',
+                            name: '',
+                            isPlatformDefault: false,
+                            partialRefundPercentage: 0,
+                            partialRefundHoursNotice: 0
+                          }),
+                          fullRefundHoursNotice: Math.max(0, parseInt(e.target.value, 10) || 0)
+                        }
+                      })
+                    }
+                    placeholder="24"
+                    className="w-full bg-slate-900 border border-slate-800 focus:border-cyan-500 rounded-lg px-3 py-2 text-cyan-300 font-mono font-bold text-xs outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      استرداد جزئي (%)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={formData.cancellationPolicy?.partialRefundPercentage ?? ''}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          cancellationPolicy: {
+                            ...(formData.cancellationPolicy || {
+                              id: 'custom',
+                              name: '',
+                              isPlatformDefault: false,
+                              fullRefundHoursNotice: 24,
+                              partialRefundHoursNotice: 0
+                            }),
+                            partialRefundPercentage: Math.min(
+                              100,
+                              Math.max(0, parseInt(e.target.value, 10) || 0)
+                            )
+                          }
+                        })
+                      }
+                      placeholder="50"
+                      className="w-full bg-slate-900 border border-slate-800 focus:border-cyan-500 rounded-lg px-3 py-2 text-amber-300 font-mono font-bold text-xs outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">
+                      قبل الموعد بـ (ساعة)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={formData.cancellationPolicy?.partialRefundHoursNotice ?? ''}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          cancellationPolicy: {
+                            ...(formData.cancellationPolicy || {
+                              id: 'custom',
+                              name: '',
+                              isPlatformDefault: false,
+                              fullRefundHoursNotice: 24,
+                              partialRefundPercentage: 0
+                            }),
+                            partialRefundHoursNotice: Math.max(0, parseInt(e.target.value, 10) || 0)
+                          }
+                        })
+                      }
+                      placeholder="12"
+                      className="w-full bg-slate-900 border border-slate-800 focus:border-cyan-500 rounded-lg px-3 py-2 text-amber-300 font-mono font-bold text-xs outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    تفاصيل وشروط سياسة الإلغاء للعميل
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={formData.cancellationPolicy?.customTerms || ''}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        cancellationPolicy: {
+                          ...(formData.cancellationPolicy || {
+                            id: 'custom',
+                            name: '',
+                            isPlatformDefault: false,
+                            fullRefundHoursNotice: 24,
+                            partialRefundPercentage: 0,
+                            partialRefundHoursNotice: 0
+                          }),
+                          customTerms: e.target.value
+                        }
+                      })
+                    }
+                    placeholder="اكتب شروط الإلغاء والاسترداد التي تظهر في بطاقة النشاط..."
+                    className="w-full bg-slate-900 border border-slate-800 focus:border-cyan-500 rounded-lg px-3 py-2 text-slate-200 text-xs outline-none resize-y"
+                  />
+                </div>
+              </div>
             </div>
           </div>
-        </div>
+        </CollapsibleCreationBlock>
 
         {/* 6. الشحن واللوجستيات والموقع الجغرافي وخط السير */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <div>
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Truck className="w-4 h-4 text-cyan-400" />
-                <span>الموقع الجغرافي والنقل واللوجستيات وخط السير (GIS & Logistics)</span>
-              </h3>
-              <p className="text-xs text-slate-400 mt-0.5">
-                تحديد الدولة والمدينة وموقع التنفيذ، خدمات التوصيل ونقاط التجمع، وبناء محطات خط
-                السير الملاحي.
-              </p>
-            </div>
+        <CollapsibleCreationBlock
+          title="الموقع الجغرافي والنقل واللوجستيات وخط السير (GIS & Logistics)"
+          subtitle="تحديد الدولة والمدينة وموقع التنفيذ، خدمات التوصيل ونقاط التجمع، وبناء محطات خط السير الملاحي."
+          icon={<Truck className="w-4 h-4 text-cyan-400" />}
+          summary={`${formData.location?.city || 'بدون مدينة'} · ${formData.location?.itinerary?.length || 0} محطات`}
+          isOpen={openBlocks.logistics}
+          onToggle={() => toggleBlock('logistics')}
+        >
+          <div className="mb-3 bg-cyan-950/35 border border-cyan-500/30 rounded-xl px-3.5 py-2.5 text-[11px] text-cyan-200">
+            ملاحظة تشغيلية: تعيين السائقين والمركبات والمرشدين وعروض الأسعار لكل حجز يُدار ديناميكياً من شاشة «منسق الرحلات والطاقم» فور وصول الحجز.
           </div>
 
           {/* Country, City, Primary Site (GIS Location) & Transfer Pickup/Dropoff */}
@@ -2302,31 +2922,31 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
               </div>
             </div>
           </div>
-        </div>
+        </CollapsibleCreationBlock>
 
         {/* 7. الخيارات والباقات (Variants) */}
-        {!hiddenSections.includes('variants') && (
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-white flex items-center gap-2">
-                  <Tag className="w-4 h-4 text-cyan-400" />
-                  <span>Variants / الباقات والخيارات المتاحة</span>
-                </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  تحديد خيارات مثل: باقة فردية، باقة زوجية، يخت خاص، أو إضافات خاصة.
-                </p>
-              </div>
-
+        {editorMode === 'advanced' && !hiddenSections.includes('variants') && (
+          <CollapsibleCreationBlock
+            title="Variants / الباقات والخيارات المتاحة"
+            subtitle="تحديد خيارات مثل: باقة فردية، باقة زوجية، يخت خاص، أو إضافات خاصة."
+            icon={<Tag className="w-4 h-4 text-cyan-400" />}
+            summary={`${variants.length} خيارات`}
+            isOpen={openBlocks.variants}
+            onToggle={() => toggleBlock('variants')}
+            headerActions={
               <button
                 type="button"
-                onClick={() => setShowAddVariantModal(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 rounded-lg text-xs font-semibold transition-colors"
+                onClick={() => {
+                  setOpenBlocks((prev) => ({ ...prev, variants: true }));
+                  setShowAddVariantModal(true);
+                }}
+                className="flex items-center gap-1.5 px-3 py-1 bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>+ Add options like size or package</span>
+                <span>+ إضافة خيار / باقة</span>
               </button>
-            </div>
+            }
+          >
 
             {variants.length > 0 ? (
               <div className="border border-slate-800 rounded-xl overflow-hidden bg-slate-950">
@@ -2369,43 +2989,65 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                 لإضافة باقة عند الحاجة.
               </div>
             )}
-          </div>
+          </CollapsibleCreationBlock>
         )}
 
         {/* 9. المعدات المستخدمة */}
         {!hiddenSections.includes('equipment') && (
-          <ActivityEquipmentSelector
-            formData={formData}
-            setFormData={setFormData}
-            equipments={equipments}
-            equipmentTypes={equipmentTypes}
-            allActivities={allActivities}
-            onNavigateToEquipment={onNavigateToEquipment}
-            notifyDbSuccess={notifyDbSuccess}
-            hasCategorySelected={masterCompat.hasCategorySelected}
-            compatibleEquipmentIds={masterCompat.compatibleEquipments.map((e) => e.id)}
-            compatibleEquipmentUnitKindNames={masterCompat.compatibleEquipmentUnitKinds.map(
-              (u) => u.name
-            )}
-            selectedCategoryName={
-              masterCompat.selectedCategoryRecord?.name ||
-              formData.categoryPath[formData.categoryPath.length - 1]
+          <CollapsibleCreationBlock
+            title={
+              <span className="flex flex-wrap items-center gap-2">
+                <span>{terms.equipmentSectionTitle}</span>
+                {masterCompat.hasCategorySelected &&
+                  (masterCompat.selectedCategoryRecord?.name ||
+                    formData.categoryPath[formData.categoryPath.length - 1]) && (
+                    <span className="text-[10px] font-semibold text-emerald-300 bg-emerald-950/50 border border-emerald-500/40 px-2 py-0.5 rounded">
+                      متوافقة مع:{' '}
+                      {masterCompat.selectedCategoryRecord?.name ||
+                        formData.categoryPath[formData.categoryPath.length - 1]}
+                    </span>
+                  )}
+              </span>
             }
-            terms={terms}
-          />
+            subtitle="تظهر فقط المعدات المتوافقة مع التصنيف المختار من المرجع الموحد. يتم الربط عبر المعرّف المرجعي فقط."
+            icon={<Wrench className="w-4 h-4 text-cyan-400" />}
+            summary={`${(formData.equipmentIds || []).length} مرتبطة`}
+            isOpen={openBlocks.equipment}
+            onToggle={() => toggleBlock('equipment')}
+          >
+            <ActivityEquipmentSelector
+              embedded={true}
+              formData={formData}
+              setFormData={setFormData}
+              equipments={equipments}
+              equipmentTypes={equipmentTypes}
+              allActivities={allActivities}
+              onNavigateToEquipment={onNavigateToEquipment}
+              notifyDbSuccess={notifyDbSuccess}
+              hasCategorySelected={masterCompat.hasCategorySelected}
+              compatibleEquipmentIds={masterCompat.compatibleEquipments.map((e) => e.id)}
+              compatibleEquipmentUnitKindNames={masterCompat.compatibleEquipmentUnitKinds.map(
+                (u) => u.name
+              )}
+              selectedCategoryName={
+                masterCompat.selectedCategoryRecord?.name ||
+                formData.categoryPath[formData.categoryPath.length - 1]
+              }
+              terms={terms}
+            />
+          </CollapsibleCreationBlock>
         )}
 
         {/* 10. الموارد ومنع التعارض المتزامن */}
         {formData.resources.length > 0 && (
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-white">الموارد ومنع التعارض المتزامن</h3>
-                <p className="text-xs text-slate-400">
-                  {`ربط ${terms.definiteNoun} بمعدات أو مركبات أو يخوت محددة، والتحقق التلقائي من توافرها ومنع ازدواجية الحجز (بيانات تشغيلية داخلية لا تظهر للعميل).`}
-                </p>
-              </div>
-            </div>
+          <CollapsibleCreationBlock
+            title="الموارد ومنع التعارض المتزامن"
+            subtitle={`ربط ${terms.definiteNoun} بمعدات أو مركبات أو يخوت محددة، والتحقق التلقائي من توافرها ومنع ازدواجية الحجز.`}
+            icon={<Database className="w-4 h-4 text-cyan-400" />}
+            summary={`${formData.resources.length} موارد`}
+            isOpen={openBlocks.resources}
+            onToggle={() => toggleBlock('resources')}
+          >
             <div className="space-y-2">
               {formData.resources.map((res) => (
                 <div
@@ -2427,23 +3069,18 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                 </div>
               ))}
             </div>
-          </div>
+          </CollapsibleCreationBlock>
         )}
 
         {/* 11. خصائص ومواصفات النشاط / الرحلة (مستقلة تماماً عن صفات المعدات) */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
-            <div>
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
-                <Layers className="w-4 h-4 text-cyan-400" />
-                <span>{`خصائص ومواصفات ${terms.definiteNoun} (المرجع الموحد)`}</span>
-              </h3>
-              <p className="text-xs text-slate-400 mt-0.5">{terms.specsSectionDesc}</p>
-            </div>
-            <span className="text-[11px] font-mono text-cyan-300 bg-cyan-950/50 border border-cyan-800/40 px-2.5 py-1 rounded-lg">
-              {(formData.metaGroups || []).reduce((acc, g) => acc + g.fields.length, 0)} خاصية مسجلة
-            </span>
-          </div>
+        <CollapsibleCreationBlock
+          title={`خصائص ومواصفات ${terms.definiteNoun} (المرجع الموحد)`}
+          subtitle={terms.specsSectionDesc}
+          icon={<Layers className="w-4 h-4 text-cyan-400" />}
+          summary={`${specsCount} خاصية مسجلة`}
+          isOpen={openBlocks.specs}
+          onToggle={() => toggleBlock('specs')}
+        >
 
           <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 space-y-3.5">
             {!masterCompat.hasCategorySelected ? (
@@ -2814,15 +3451,14 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
               {terms.specsEmptyState}
             </div>
           )}
-        </div>
+        </CollapsibleCreationBlock>
 
         {/* 12. ما يشمله وما لا يشمله + شروط السلامة والتأمين */}
-        <div className="grid grid-cols-1 gap-6">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
-              <h4 className="text-sm font-bold text-white flex flex-wrap items-center gap-1.5">
-                <Tag className="w-4 h-4 text-emerald-400" />
-                <span>ما يشمله وما لا يشمله</span>
+        <div className="grid grid-cols-1 gap-5">
+          <CollapsibleCreationBlock
+            title={
+              <span className="flex flex-wrap items-center gap-1.5">
+                <span>ما يشمله وما لا يشمله والإضافات المدفوعة</span>
                 {masterCompat.hasCategorySelected && (
                   <span className="text-[10px] font-semibold text-emerald-300 bg-emerald-950/50 border border-emerald-500/40 px-2 py-0.5 rounded">
                     متوافق مع:{' '}
@@ -2830,9 +3466,14 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                       formData.categoryPath[formData.categoryPath.length - 1]}
                   </span>
                 )}
-              </h4>
-              <span className="text-[10px] text-cyan-400 font-mono">المرجع الموحد · توريث هرمي</span>
-            </div>
+              </span>
+            }
+            subtitle="المرجع الموحد · توريث هرمي للبنود المشمولة والمستثناة والإضافات"
+            icon={<Tag className="w-4 h-4 text-emerald-400" />}
+            summary={`${inclusionsCount} بند`}
+            isOpen={openBlocks.inclusions}
+            onToggle={() => toggleBlock('inclusions')}
+          >
 
             {!masterCompat.hasCategorySelected ? (
               <div className="bg-slate-950/70 border border-dashed border-slate-800 rounded-xl p-5 text-center space-y-1.5 text-xs">
@@ -2849,7 +3490,7 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                 {/* Inclusions */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-emerald-400 font-semibold text-xs">
+                    <span className="text-cyan-300 font-semibold text-xs">
                       {terms.inclusionsFreeHeaderPrefix} ({masterCompat.compatibleInclusions.length}{' '}
                       متوافق):
                     </span>
@@ -2869,12 +3510,12 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                             handleAddInclusionToDb(newInclusionInput);
                           }
                         }}
-                        className="flex-1 bg-slate-950 border border-slate-800 rounded px-2.5 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                        className="flex-1 bg-slate-950 border border-slate-800 rounded px-2.5 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
                       />
                       <button
                         type="button"
                         onClick={() => handleAddInclusionToDb(newInclusionInput)}
-                        className="px-3 py-1 bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-300 border border-emerald-500/40 rounded text-xs font-semibold whitespace-nowrap cursor-pointer"
+                        className="px-3 py-1 bg-cyan-600/30 hover:bg-cyan-600/50 text-cyan-300 border border-cyan-500/40 rounded text-xs font-semibold whitespace-nowrap cursor-pointer"
                       >
                         + إضافة للمشمول
                       </button>
@@ -2927,14 +3568,14 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                             }}
                             className={`text-[11px] px-2.5 py-1 rounded-lg border transition-all cursor-pointer inline-flex items-center gap-1 ${
                               isSelected
-                                ? 'bg-emerald-950/70 text-emerald-300 border-emerald-500/50 font-bold'
+                                ? 'bg-cyan-950/70 text-cyan-300 border-cyan-500/50 font-bold'
                                 : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
                             }`}
                           >
                             <span>{isSelected ? '✓' : '+'}</span>
                             <span>{inc}</span>
                             {incItem.inheritance.status === 'inherited' && (
-                              <span className="text-[9px] text-sky-400/90">(موروث)</span>
+                              <span className="text-[9px] text-cyan-300 opacity-85">(موروث)</span>
                             )}
                           </button>
                         );
@@ -2946,7 +3587,7 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                 {/* Exclusions */}
                 <div className="space-y-2 pt-2 border-t border-slate-800/80">
                   <div className="flex items-center justify-between">
-                    <span className="text-amber-400 font-semibold text-xs">
+                    <span className="text-cyan-300 font-semibold text-xs">
                       ✕ غير مشمول ({masterCompat.compatibleExclusions.length} متوافق):
                     </span>
                     <span className="text-[10px] text-slate-400">انقر للتبديل</span>
@@ -2965,12 +3606,12 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                             handleAddExclusionToDb(newExclusionInput);
                           }
                         }}
-                        className="flex-1 bg-slate-950 border border-slate-800 rounded px-2.5 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
+                        className="flex-1 bg-slate-950 border border-slate-800 rounded px-2.5 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
                       />
                       <button
                         type="button"
                         onClick={() => handleAddExclusionToDb(newExclusionInput)}
-                        className="px-3 py-1 bg-amber-600/30 hover:bg-amber-600/50 text-amber-300 border border-amber-500/40 rounded text-xs font-semibold whitespace-nowrap cursor-pointer"
+                        className="px-3 py-1 bg-cyan-600/30 hover:bg-cyan-600/50 text-cyan-300 border border-cyan-500/40 rounded text-xs font-semibold whitespace-nowrap cursor-pointer"
                       >
                         + إضافة لغير المشمول
                       </button>
@@ -3021,14 +3662,14 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                             }}
                             className={`text-[11px] px-2.5 py-1 rounded-lg border transition-all cursor-pointer inline-flex items-center gap-1 ${
                               isSelected
-                                ? 'bg-amber-950/70 text-amber-300 border-amber-500/50 font-bold'
+                                ? 'bg-cyan-950/70 text-cyan-300 border-cyan-500/50 font-bold'
                                 : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
                             }`}
                           >
                             <span>{isSelected ? '✕' : '+'}</span>
                             <span>{notInc}</span>
                             {excItem.inheritance.status === 'inherited' && (
-                              <span className="text-[9px] text-sky-400/90">(موروث)</span>
+                              <span className="text-[9px] text-cyan-300 opacity-85">(موروث)</span>
                             )}
                           </button>
                         );
@@ -3036,6 +3677,158 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                     </div>
                   )}
                 </div>
+
+                {/* بنود الإرشادات المرتبطة بالفئة من المرجع الموحد */}
+                {(
+                  [
+                    {
+                      field: 'importantInfo' as const,
+                      kind: 'important_info' as const,
+                      title: 'معلومات مهمة',
+                      items: masterCompat.compatibleImportantInfo,
+                      colorClass: 'text-cyan-300',
+                      activeClass: 'bg-cyan-950/70 text-cyan-300 border-cyan-500/50 font-bold',
+                      btnClass:
+                        'bg-cyan-600/30 hover:bg-cyan-600/50 text-cyan-300 border-cyan-500/40'
+                    },
+                    {
+                      field: 'whatToBring' as const,
+                      kind: 'what_to_bring' as const,
+                      title: 'يلزم إحضاره',
+                      items: masterCompat.compatibleWhatToBring,
+                      colorClass: 'text-cyan-300',
+                      activeClass:
+                        'bg-cyan-950/70 text-cyan-300 border-cyan-500/50 font-bold',
+                      btnClass:
+                        'bg-cyan-600/30 hover:bg-cyan-600/50 text-cyan-300 border-cyan-500/40'
+                    },
+                    {
+                      field: 'notAllowed' as const,
+                      kind: 'not_allowed' as const,
+                      title: 'غير مسموح به',
+                      items: masterCompat.compatibleNotAllowed,
+                      colorClass: 'text-cyan-300',
+                      activeClass: 'bg-cyan-950/70 text-cyan-300 border-cyan-500/50 font-bold',
+                      btnClass:
+                        'bg-cyan-600/30 hover:bg-cyan-600/50 text-cyan-300 border-cyan-500/40'
+                    },
+                    {
+                      field: 'knowBeforeYouGo' as const,
+                      kind: 'know_before_go' as const,
+                      title: 'أمور يجب معرفتها أولاً',
+                      items: masterCompat.compatibleKnowBeforeGo,
+                      colorClass: 'text-cyan-300',
+                      activeClass:
+                        'bg-cyan-950/70 text-cyan-300 border-cyan-500/50 font-bold',
+                      btnClass:
+                        'bg-cyan-600/30 hover:bg-cyan-600/50 text-cyan-300 border-cyan-500/40'
+                    },
+                    {
+                      field: 'notSuitableFor' as const,
+                      kind: 'not_suitable_for' as const,
+                      title: 'غير مناسب للفئات التالية',
+                      items: masterCompat.compatibleNotSuitableFor,
+                      colorClass: 'text-cyan-300',
+                      activeClass:
+                        'bg-cyan-950/70 text-cyan-300 border-cyan-500/50 font-bold',
+                      btnClass:
+                        'bg-cyan-600/30 hover:bg-cyan-600/50 text-cyan-300 border-cyan-500/40'
+                    }
+                  ] as const
+                ).map((section) => {
+                  const kindMeta = getInclusionKindMeta(section.kind);
+                  const selectedValues = (formData[section.field] as string[] | undefined) || [];
+                  return (
+                    <div
+                      key={section.field}
+                      className="space-y-2 pt-2 border-t border-slate-800/80"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`${section.colorClass} font-semibold text-xs`}>
+                          {kindMeta.badgePrefix} {section.title} ({section.items.length} متوافق):
+                        </span>
+                        <span className="text-[10px] text-slate-400">
+                          مختار: {selectedValues.length} · انقر للتبديل
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 pb-1">
+                        <input
+                          type="text"
+                          placeholder={`أضف بند «${section.title}» جديد لهذه الفئة في المرجع الموحد...`}
+                          value={newGuidelineInputs[section.field]}
+                          onChange={(e) =>
+                            setNewGuidelineInputs((prev) => ({
+                              ...prev,
+                              [section.field]: e.target.value
+                            }))
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleCreateAndSelectGuideline(
+                                section.field,
+                                section.kind,
+                                section.title
+                              );
+                            }
+                          }}
+                          className="flex-1 bg-slate-950 border border-slate-800 rounded px-2.5 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleCreateAndSelectGuideline(
+                              section.field,
+                              section.kind,
+                              section.title
+                            )
+                          }
+                          className={`px-3 py-1 border rounded text-xs font-semibold whitespace-nowrap cursor-pointer ${section.btnClass}`}
+                        >
+                          + إضافة للمرجع
+                        </button>
+                      </div>
+
+                      {section.items.length === 0 ? (
+                        <p className="text-[11px] text-slate-500 bg-slate-950/50 border border-dashed border-slate-800 rounded-lg p-3">
+                          لا توجد بنود «{section.title}» مرتبطة بهذه الفئة حالياً — أضف بنداً من
+                          الحقل أعلاه أو اربطها من المرجع الموحد.
+                        </p>
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                          {section.items.map((item) => {
+                            const isSelected = selectedValues.includes(item.label);
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                onClick={() =>
+                                  handleToggleStringArrayItem(
+                                    section.field,
+                                    item.label,
+                                    section.title
+                                  )
+                                }
+                                className={`text-[11px] px-2.5 py-1 rounded-lg border transition-all cursor-pointer inline-flex items-center gap-1 ${
+                                  isSelected
+                                    ? section.activeClass
+                                    : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
+                                }`}
+                              >
+                                <span>{isSelected ? '✓' : '+'}</span>
+                                <span>{item.label}</span>
+                                {item.inheritance.status === 'inherited' && (
+                                  <span className="text-[9px] text-cyan-300 opacity-85">(موروث)</span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </>
             )}
 
@@ -3061,14 +3854,19 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
               terms={terms}
               personProfiles={personProfiles}
             />
-          </div>
+          </CollapsibleCreationBlock>
 
           {/* Safety Rules */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-            <h4 className="text-sm font-bold text-white border-b border-slate-800 pb-2 flex items-center gap-1.5">
-              <Shield className="w-4 h-4 text-cyan-400" />
-              <span>شروط السلامة والتأمين</span>
-            </h4>
+          <CollapsibleCreationBlock
+            title="شروط السلامة والتأمين"
+            subtitle="الحد الأدنى للعمر، تعليمات السلامة، والتغطية التأمينية"
+            icon={<Shield className="w-4 h-4 text-cyan-400" />}
+            summary={
+              formData.safetyRules.minAge > 0 ? `+${formData.safetyRules.minAge} سنة` : 'اختياري'
+            }
+            isOpen={openBlocks.safety}
+            onToggle={() => toggleBlock('safety')}
+          >
             <div className="text-xs space-y-2.5 text-slate-300">
               <div>
                 <span className="text-slate-400 block mb-1">الحد الأدنى للعمر (سنوات):</span>
@@ -3142,29 +3940,31 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                 />
               </div>
             </div>
-          </div>
+          </CollapsibleCreationBlock>
         </div>
 
         {/* معاينة محركات البحث (Search Engine Listing) */}
-        {!hiddenSections.includes('seo') && (
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-white flex items-center gap-2">
-                  <Search className="w-4 h-4 text-cyan-400" />
-                  <span>Search Engine Listing / معاينة الظهور في محركات البحث</span>
-                </h3>
-                <p className="text-xs text-slate-400 mt-0.5">{terms.seoSubtitle}</p>
-              </div>
-
+        {editorMode === 'advanced' && !hiddenSections.includes('seo') && (
+          <CollapsibleCreationBlock
+            title="Search Engine Listing / معاينة الظهور في محركات البحث"
+            subtitle={terms.seoSubtitle}
+            icon={<Search className="w-4 h-4 text-cyan-400" />}
+            summary={activeSlug ? `/${activeSlug}` : 'SEO'}
+            isOpen={openBlocks.seo}
+            onToggle={() => toggleBlock('seo')}
+            headerActions={
               <button
                 type="button"
-                onClick={() => setIsSeoEditing(!isSeoEditing)}
-                className="text-xs text-cyan-400 hover:text-cyan-300 font-semibold"
+                onClick={() => {
+                  setOpenBlocks((prev) => ({ ...prev, seo: true }));
+                  setIsSeoEditing(!isSeoEditing);
+                }}
+                className="text-[11px] text-cyan-400 hover:text-cyan-300 font-semibold px-2 py-1 rounded bg-slate-950 border border-slate-800 cursor-pointer"
               >
-                {isSeoEditing ? 'إغلاق التعديل' : 'Edit / تعديل SEO'}
+                {isSeoEditing ? 'إغلاق التعديل' : 'تعديل SEO'}
               </button>
-            </div>
+            }
+          >
 
             {/* Google Live Search Preview Card */}
             <div
@@ -3172,7 +3972,7 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
               dir="ltr"
             >
               <div className="text-[11px] text-emerald-400 font-mono truncate">
-                https://zanoza-tour.com/{terms.seoBasePath}/{activeSlug}
+                https://sanosa-tour.com/{terms.seoBasePath}/{activeSlug}
               </div>
               <div className="text-sm font-semibold text-sky-400 hover:underline cursor-pointer truncate">
                 {activeSeoTitle}
@@ -3225,61 +4025,152 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                 </div>
               </div>
             )}
-          </div>
+          </CollapsibleCreationBlock>
         )}
+
+        {/* آخر بلوك: التكلفة التشغيلية المرتبطة */}
+        <CollapsibleCreationBlock
+          title="التكلفة التشغيلية المرتبطة"
+          icon={<Coins className="w-4 h-4 text-amber-400" />}
+          summary={
+            resolvedCostProfiles.length > 0
+              ? `${resolvedCostProfiles.length} ملف تكلفة`
+              : 'غير مربوط'
+          }
+          isOpen={openBlocks.operationalCosts}
+          onToggle={() => toggleBlock('operationalCosts')}
+        >
+          <div className="mb-3 bg-amber-950/35 border border-amber-500/30 rounded-xl px-3.5 py-2 text-[11px] text-amber-200">
+            تنبيه التكاليف: ملف التكلفة التشغيلية اختياري للتسعير التقديري؛ وعند تعيين طاقم فعلي عبر «منسق الرحلات والطاقم» تُعتمد أسعار الاتفاق الفعلية تلقائياً في التسوية المالية.
+          </div>
+          {resolvedCostProfiles.length === 0 ? (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Coins className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span className="text-sm font-bold text-white">التكلفة التشغيلية المرتبطة</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">
+                    غير مربوط بملف تكلفة
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400">
+                  {isNewActivity
+                    ? `احفظ ${terms.definiteNoun} ثم افتح صفحة «التكلفة التشغيلية» لربط بنود التكلفة، والحساب الشامل متاح في «حساب مجمل التكاليف بعد الرحلة / النشاط».`
+                    : `لا يوجد ملف تكلفة تشغيلية مربوط بـ ${terms.definiteNoun} حالياً.`}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {(onOpenOperationalCosts || onDirectOpenOperationalCosts) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onOpenOperationalCosts) onOpenOperationalCosts();
+                      else if (onDirectOpenOperationalCosts) onDirectOpenOperationalCosts();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold transition-colors whitespace-nowrap cursor-pointer shadow-sm"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>
+                      {isNewActivity ? 'حفظ وربط التكلفة التشغيلية' : 'ربط ملف بالتكلفة التشغيلية'}
+                    </span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Coins className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span className="text-sm font-bold text-white">التكلفة التشغيلية المرتبطة</span>
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-950/70 text-emerald-300 border border-emerald-500/40 inline-flex items-center gap-1">
+                    <Check className="w-3 h-3" />
+                    <span>
+                      {resolvedCostProfiles.length > 1
+                        ? `مربوط بـ ${resolvedCostProfiles.length} ملفات تشغيل`
+                        : 'مربوط بملف تكلفة'}
+                    </span>
+                  </span>
+                </div>
+
+                {(onOpenOperationalCosts || onDirectOpenOperationalCosts) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onOpenOperationalCosts) onOpenOperationalCosts();
+                      else if (onDirectOpenOperationalCosts) onDirectOpenOperationalCosts();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-200 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>فتح التكلفة التشغيلية</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {resolvedCostProfiles.map((prof) => (
+                  <span
+                    key={prof.id}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-200"
+                  >
+                    <Calendar className="w-3 h-3 text-amber-400 shrink-0" />
+                    <span className="font-mono text-amber-200 font-semibold">
+                      {formatCostProfileDateRange(prof)}
+                    </span>
+                    {prof.profileName && (
+                      <span className="text-cyan-300 font-semibold">· {prof.profileName}</span>
+                    )}
+                    <span className="text-[10px] text-slate-400">({prof.items.length} بند)</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </CollapsibleCreationBlock>
       </div>
 
       {/* ========================================================
           2. SIDEBAR COLUMN (العمود الجانبي - 4 أعمدة)
       ======================================================== */}
-      <div className="lg:col-span-4 space-y-6 lg:sticky lg:top-4">
+      <div className="lg:col-span-4 space-y-5 lg:sticky lg:top-4">
         {/* Extension Slot: Sidebar Top */}
         {overrides?.renderSidebarTop?.({ formData, setFormData })}
 
         {/* 1. الحالة (Status) */}
-        <div
-          className={`bg-slate-900 border rounded-2xl p-5 space-y-3.5 ${
-            validationErrors.some((e) => e.includes(terms.validationStatusError))
-              ? 'border-rose-500/70'
-              : 'border-slate-800'
-          }`}
-        >
-          <div className="border-b border-slate-800 pb-2 flex items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <span>{terms.statusCardTitle}</span>
-            </h3>
-            <div className="flex items-center gap-2">
-              <span
-                className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
-                  formData.status === 'published'
-                    ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
-                    : !formData.status
-                    ? 'bg-rose-950/50 border-rose-500/40 text-rose-300'
-                    : 'bg-amber-950/60 border-amber-500/40 text-amber-300'
-                }`}
+        <CollapsibleCreationBlock
+          title={terms.statusCardTitle}
+          summary={
+            !formData.status
+              ? 'غير محددة *'
+              : storedStatuses.find((s) => s.id === formData.status)?.badgeText ||
+                (formData.status === 'published'
+                  ? 'نشط'
+                  : formData.status === 'pending_review'
+                  ? 'قيد المراجعة'
+                  : 'مسودة')
+          }
+          isOpen={openBlocks.status}
+          onToggle={() => toggleBlock('status')}
+          hasError={validationErrors.some((e) => e.includes(terms.validationStatusError))}
+          headerActions={
+            setShowAddStatusModal ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenBlocks((prev) => ({ ...prev, status: true }));
+                  setShowAddStatusModal(true);
+                }}
+                className="text-[10px] text-cyan-400 hover:text-cyan-300 flex items-center gap-0.5 font-semibold cursor-pointer"
+                title="إضافة حالة مخصصة جديدة لقاعدة البيانات"
               >
-                {!formData.status
-                  ? 'غير محددة *'
-                  : storedStatuses.find((s) => s.id === formData.status)?.badgeText ||
-                    (formData.status === 'published'
-                      ? 'نشط'
-                      : formData.status === 'pending_review'
-                      ? 'قيد المراجعة'
-                      : 'مسودة')}
-              </span>
-              {setShowAddStatusModal && (
-                <button
-                  type="button"
-                  onClick={() => setShowAddStatusModal(true)}
-                  className="text-[10px] text-cyan-400 hover:text-cyan-300 flex items-center gap-0.5 font-semibold cursor-pointer"
-                  title="إضافة حالة مخصصة جديدة لقاعدة البيانات"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>حالة جديدة</span>
-                </button>
-              )}
-            </div>
-          </div>
+                <Plus className="w-3 h-3" />
+                <span>حالة جديدة</span>
+              </button>
+            ) : undefined
+          }
+        >
 
           <div className="space-y-1.5">
             <select
@@ -3306,16 +4197,24 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
               )}
             </select>
           </div>
-        </div>
+        </CollapsibleCreationBlock>
 
         {/* 1.5. المدة (Duration) */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3.5">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-            <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-              <Clock className="w-4 h-4 text-cyan-400" />
-              <span>{terms.durationCardTitle}</span>
-            </h3>
-          </div>
+        <CollapsibleCreationBlock
+          title={terms.durationCardTitle}
+          icon={<Clock className="w-4 h-4 text-cyan-400" />}
+          summary={
+            [
+              formData.duration.days ? `${formData.duration.days} ي` : '',
+              formData.duration.hours ? `${formData.duration.hours} س` : '',
+              formData.duration.minutes ? `${formData.duration.minutes} د` : ''
+            ]
+              .filter(Boolean)
+              .join(' · ') || 'غير محددة'
+          }
+          isOpen={openBlocks.duration}
+          onToggle={() => toggleBlock('duration')}
+        >
 
           <div>
             <span className="text-[11px] text-slate-400 block mb-1.5 font-medium">
@@ -3373,27 +4272,43 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
               </div>
             </div>
           </div>
-        </div>
+        </CollapsibleCreationBlock>
 
         {/* 2. النشر (Publishing) */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <div>
-              <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <Share2 className="w-4 h-4 text-cyan-400" />
-                <span>Publishing / النشر</span>
-              </h3>
-              <p className="text-[11px] text-slate-400 mt-0.5">{terms.publishingSubtitle}</p>
-            </div>
-
+        <CollapsibleCreationBlock
+          title="Publishing / النشر"
+          subtitle={terms.publishingSubtitle}
+          icon={<Share2 className="w-4 h-4 text-cyan-400" />}
+          summary={`${
+            [
+              formData.channels?.ownerStorefront,
+              formData.channels?.tourismMarketplace,
+              formData.channels?.mobileApp,
+              formData.channels?.b2bAgencies
+            ].filter(Boolean).length +
+            storedChannels.filter(
+              (c) =>
+                !['ownerStorefront', 'tourismMarketplace', 'mobileApp', 'b2bAgents'].includes(c.id) &&
+                (Array.isArray(formData.channels?.customChannelIds)
+                  ? formData.channels.customChannelIds.includes(c.id)
+                  : !!c.active)
+            ).length
+          } قنوات`}
+          isOpen={openBlocks.publishing}
+          onToggle={() => toggleBlock('publishing')}
+          headerActions={
             <button
               type="button"
-              onClick={() => setShowAddChannelModal(true)}
-              className="text-[10px] text-cyan-400 hover:text-cyan-300 font-semibold"
+              onClick={() => {
+                setOpenBlocks((prev) => ({ ...prev, publishing: true }));
+                setShowAddChannelModal(true);
+              }}
+              className="text-[10px] text-cyan-400 hover:text-cyan-300 font-semibold cursor-pointer"
             >
               + إضافة قناة
             </button>
-          </div>
+          }
+        >
 
           {(() => {
             const activeChannels = storedChannels.filter((chan) =>
@@ -3405,6 +4320,8 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                 ? !!formData.channels?.mobileApp
                 : chan.id === 'b2bAgents'
                 ? !!formData.channels?.b2bAgencies
+                : Array.isArray(formData.channels?.customChannelIds)
+                ? formData.channels.customChannelIds.includes(chan.id)
                 : !!chan.active
             );
             const activeChannelsCount = activeChannels.length;
@@ -3436,6 +4353,8 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                   ? !!formData.channels?.mobileApp
                   : chan.id === 'b2bAgents'
                   ? !!formData.channels?.b2bAgencies
+                  : Array.isArray(formData.channels?.customChannelIds)
+                  ? formData.channels.customChannelIds.includes(chan.id)
                   : !!chan.active;
 
               const toggleChan = () => {
@@ -3472,9 +4391,29 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                     }
                   });
                 } else {
+                  const nextActive = !isChanActive;
                   setStoredChannels((prev) =>
-                    prev.map((c) => (c.id === chan.id ? { ...c, active: !c.active } : c))
+                    prev.map((c) => (c.id === chan.id ? { ...c, active: nextActive } : c))
                   );
+                  const currentIds = Array.isArray(formData.channels?.customChannelIds)
+                    ? formData.channels.customChannelIds
+                    : storedChannels
+                        .filter(
+                          (c) =>
+                            !['ownerStorefront', 'tourismMarketplace', 'mobileApp', 'b2bAgents'].includes(c.id) &&
+                            c.active
+                        )
+                        .map((c) => c.id);
+                  const nextIds = nextActive
+                    ? Array.from(new Set([...currentIds, chan.id]))
+                    : currentIds.filter((id) => id !== chan.id);
+                  setFormData({
+                    ...formData,
+                    channels: {
+                      ...formData.channels,
+                      customChannelIds: nextIds
+                    }
+                  });
                 }
                 notifyDbSuccess(`✓ تم تحديث حالة قناة النشر: ${chan.name}`);
               };
@@ -3525,16 +4464,20 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
               );
             })}
           </div>
-        </div>
+        </CollapsibleCreationBlock>
 
         {/* 3. التنظيم والمالك (Product Organization) */}
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-          <div className="border-b border-slate-800 pb-2">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <Building2 className="w-4 h-4 text-cyan-400" />
-              <span>{terms.organizationCardTitle}</span>
-            </h3>
-          </div>
+        <CollapsibleCreationBlock
+          title={terms.organizationCardTitle}
+          icon={<Building2 className="w-4 h-4 text-cyan-400" />}
+          summary={
+            selectedCollections.length > 0 ? `${selectedCollections.length} مجموعة` : formData.owner?.name || 'المالك'
+          }
+          isOpen={openBlocks.organization}
+          onToggle={() => toggleBlock('organization')}
+          hasError={validationErrors.some((e) => e.includes(PROFIT_MARGIN_VALIDATION_TAG))}
+          errorLabel="هامش الربح مطلوب"
+        >
 
           <div className="space-y-1">
             <label className="text-[11px] text-slate-400 block font-medium">
@@ -3590,9 +4533,6 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                 onClick={() => {
                   const nextVal = !isAccountOwner;
                   handleToggleOwnership(nextVal);
-                  if (!nextVal) {
-                    setShowAddOwnerBlock(true);
-                  }
                 }}
                 className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer ${
                   isAccountOwner
@@ -3625,76 +4565,179 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                 <div className="flex items-center justify-between border-b border-slate-800/80 pb-2">
                   <span className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
                     <Building2 className="w-3.5 h-3.5 text-amber-400" />
-                    <span>تحديد المالك أو إضافة مالك جديد</span>
+                    <span>اختيار المالك من المسجلين مسبقاً</span>
                   </span>
                 </div>
 
-                <div className="space-y-1">
+                <div className="space-y-2" ref={ownerPickerRef}>
                   <label className="text-[10px] text-slate-400 block font-medium">
-                    اختر من الملاك المسجلين مسبقاً:
+                    ابحث واختر من الملاك / المشتركين المسجلين مسبقاً (يُقبل فقط اسم موجود بالقائمة):
                   </label>
-                  <select
-                    value={formData.owner?.name || ''}
-                    onChange={(e) => {
-                      if (e.target.value === 'ADD_NEW_ACTION') {
-                        setShowAddOwnerBlock(true);
-                        return;
-                      }
-                      const selected = registeredOwners.find((o) => o.name === e.target.value);
-                      if (selected) {
-                        const matchedSup = registeredSuppliers.find(
-                          (s) =>
-                            s.id === selected.id ||
-                            s.linkedPlatformUserId === selected.id ||
-                            (s.name === selected.name && s.companyName === selected.companyName)
-                        );
-                        setConfirmSubscribeSupplier(false);
-                        setSubscribedResultNotice(null);
-                        setFormData((prev) => ({
-                          ...prev,
-                          owner: {
-                            ...prev.owner,
-                            id: matchedSup?.linkedPlatformUserId || selected.id,
-                            name: selected.name,
-                            companyName: selected.companyName,
-                            phone: selected.phone,
-                            tier: selected.tier
-                          },
-                          supplierCustody: {
-                            isExternalSupplier: true,
-                            supplierId: matchedSup?.id || selected.id,
-                            supplierStatus: matchedSup?.platformStatus || 'pending_signup',
-                            addedByUserId:
-                              prev.supplierCustody?.addedByUserId ||
-                              currentUser?.id ||
-                              'user-ahmed',
-                            addedByUserName:
-                              prev.supplierCustody?.addedByUserName ||
-                              currentUser?.name ||
-                              'صاحب الصفحة',
-                            addedByCompanyName:
-                              prev.supplierCustody?.addedByCompanyName ||
-                              currentUser?.companyName,
-                            claimedUserId: matchedSup?.linkedPlatformUserId
+                  {registeredOwners.length === 0 ? (
+                    <div className="p-3 rounded-lg bg-slate-900 border border-amber-500/30 text-[11px] text-amber-200 space-y-2">
+                      <div>لا يوجد مالك مسجل في القائمة حالياً.</div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onNavigateToAddSubscriberUser) {
+                            onNavigateToAddSubscriberUser();
+                          } else {
+                            setShowAddOwnerBlock(true);
                           }
-                        }));
-                        notifyDbSuccess(`✓ تم تعيين المورد: ${selected.name} — ستُحفظ الأسعار في يومياته`);
-                      }
-                    }}
-                    className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-white focus:border-cyan-500 font-medium"
-                  >
-                    {registeredOwners.map((o) => {
-                      const sup = registeredSuppliers.find((s) => s.id === o.id);
-                      const statusHint =
-                        sup?.platformStatus === 'subscribed' ? '✓ مشترك بالمنصة' : 'مورد غير مشترك بعد';
-                      return (
-                        <option key={`${o.id}-${o.name}`} value={o.name}>
-                          {o.name} — {o.companyName} ({statusHint})
-                        </option>
+                        }}
+                        className="w-full py-2 px-3 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>إضافة مالك (فتح صفحة إضافة مستخدم - مشتركين)</span>
+                      </button>
+                    </div>
+                  ) : (
+                    (() => {
+                      const q = ownerSearchQuery.trim().toLowerCase();
+                      const currentSelectedValid = registeredOwners.find(
+                        (o) =>
+                          o.id === formData.owner?.id ||
+                          o.name.trim() === (formData.owner?.name || '').trim()
                       );
-                    })}
-                    <option value="ADD_NEW_ACTION">+ إدخال بيانات مالك / مورد جديد بالأسفل...</option>
-                  </select>
+                      const isShowingCurrentExact =
+                        Boolean(currentSelectedValid) &&
+                        q === (currentSelectedValid?.name || '').trim().toLowerCase();
+                      const filteredOwners =
+                        !q || (ownerDropdownOpen && isShowingCurrentExact)
+                          ? registeredOwners
+                          : registeredOwners.filter(
+                              (o) =>
+                                o.name.toLowerCase().includes(q) ||
+                                (o.companyName || '').toLowerCase().includes(q) ||
+                                (o.phone || '').toLowerCase().includes(q)
+                            );
+
+                      return (
+                        <div className="relative space-y-1.5">
+                          <div className="relative">
+                            <Search className="w-3.5 h-3.5 text-slate-500 absolute right-2.5 top-2.5 pointer-events-none" />
+                            <input
+                              type="text"
+                              value={ownerSearchQuery}
+                              onFocus={() => {
+                                setOwnerDropdownOpen(true);
+                                setOwnerSearchError(null);
+                              }}
+                              onChange={(e) => {
+                                setOwnerSearchQuery(e.target.value);
+                                setOwnerDropdownOpen(true);
+                                setOwnerSearchError(null);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  commitStrictOwnerSearch();
+                                } else if (e.key === 'Escape') {
+                                  setOwnerSearchQuery(
+                                    currentSelectedValid ? currentSelectedValid.name : ''
+                                  );
+                                  setOwnerDropdownOpen(false);
+                                }
+                              }}
+                              onBlur={() => {
+                                setTimeout(() => {
+                                  if (
+                                    ownerPickerRef.current &&
+                                    !ownerPickerRef.current.contains(document.activeElement)
+                                  ) {
+                                    commitStrictOwnerSearch();
+                                  }
+                                }, 140);
+                              }}
+                              placeholder="اكتب للبحث عن اسم المالك أو الشركة..."
+                              className="w-full bg-slate-900 border border-slate-800 focus:border-cyan-500 rounded-lg pr-8 pl-8 py-2 text-xs text-white font-medium outline-none"
+                            />
+                            <button
+                              type="button"
+                              aria-label="Toggle owners list"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => setOwnerDropdownOpen((v) => !v)}
+                              className="absolute left-2 top-2 text-slate-400 hover:text-white cursor-pointer"
+                            >
+                              <ChevronDown className="w-4 h-4" />
+                            </button>
+                          </div>
+
+                          {ownerSearchError && (
+                            <div className="text-[11px] text-rose-300 bg-rose-950/50 border border-rose-500/30 rounded-lg px-2.5 py-1.5">
+                              {ownerSearchError}
+                            </div>
+                          )}
+
+                          {ownerDropdownOpen && (
+                            <div className="w-full max-h-56 overflow-y-auto bg-slate-900 border border-slate-700 rounded-xl shadow-xl divide-y divide-slate-800/80 z-20">
+                              {filteredOwners.length === 0 ? (
+                                <div className="p-3 space-y-2 text-[11px] text-amber-200">
+                                  <div>لا يوجد مالك بهذا الاسم في القائمة المسجلة.</div>
+                                  <button
+                                    type="button"
+                                    onMouseDown={(e) => e.preventDefault()}
+                                    onClick={() => {
+                                      setOwnerDropdownOpen(false);
+                                      if (onNavigateToAddSubscriberUser) {
+                                        onNavigateToAddSubscriberUser();
+                                      } else {
+                                        setShowAddOwnerBlock(true);
+                                      }
+                                    }}
+                                    className="w-full py-1.5 px-2.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                                  >
+                                    <UserPlus className="w-3.5 h-3.5" />
+                                    <span>إضافة مالك جديد (صفحة إضافة مستخدم - مشتركين)</span>
+                                  </button>
+                                </div>
+                              ) : (
+                                filteredOwners.map((o) => {
+                                  const sup = registeredSuppliers.find(
+                                    (s) => s.id === o.id || s.linkedPlatformUserId === o.id
+                                  );
+                                  const isSubscribedOwner = sup?.platformStatus === 'subscribed';
+                                  const isSelectedOwner =
+                                    currentSelectedValid?.id === o.id &&
+                                    currentSelectedValid?.name === o.name;
+                                  return (
+                                    <button
+                                      key={`${o.id}-${o.name}`}
+                                      type="button"
+                                      onMouseDown={(e) => e.preventDefault()}
+                                      onClick={() => selectRegisteredOwnerStrict(o)}
+                                      className={`w-full text-right px-3 py-2 text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                        isSelectedOwner
+                                          ? 'bg-cyan-950/70 text-cyan-200'
+                                          : 'hover:bg-slate-800/80 text-white'
+                                      }`}
+                                    >
+                                      <div className="min-w-0">
+                                        <div className="font-bold truncate">{o.name}</div>
+                                        <div className="text-[10px] text-slate-400 truncate">
+                                          {o.companyName}
+                                          {o.phone ? ` · ${o.phone}` : ''}
+                                        </div>
+                                      </div>
+                                      <span
+                                        className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${
+                                          isSubscribedOwner
+                                            ? 'bg-emerald-950/70 text-emerald-300 border border-emerald-500/30'
+                                            : 'bg-amber-950/70 text-amber-300 border border-amber-500/30'
+                                        }`}
+                                      >
+                                        {isSubscribedOwner ? '✓ مشترك' : 'غير مشترك'}
+                                      </span>
+                                    </button>
+                                  );
+                                })
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()
+                  )}
                 </div>
 
                 {formData.owner && formData.owner.name && (() => {
@@ -3747,6 +4790,23 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                           </div>
                         )}
                       </div>
+
+                      {/* Mandatory Direct Profit Margin for External Owner */}
+                      <DirectProfitMarginPanel
+                        formData={formData}
+                        setFormData={setFormData}
+                        entityDefiniteNoun={terms.definiteNoun}
+                        creatorUserId={currentUser?.id || 'user-ahmed'}
+                        creatorDisplayName={currentUser?.name || 'صاحب الصفحة'}
+                        hasValidationError={validationErrors.some((e) =>
+                          e.includes(PROFIT_MARGIN_VALIDATION_TAG)
+                        )}
+                        validationMessage={validationErrors.find((e) =>
+                          e.includes(PROFIT_MARGIN_VALIDATION_TAG)
+                        )}
+                        variant="full"
+                        onAppliedCalculatedPrice={notifyDbSuccess}
+                      />
 
                       {/* Custody & Journal Policy Banner */}
                       <div
@@ -3818,6 +4878,9 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                                     {entry.pricingSnapshot?.foreignerB2C?.adultEUR || 0} · B2B{' '}
                                     {entry.pricingSnapshot?.egyptianB2B?.adultEGP || 0}/€
                                     {entry.pricingSnapshot?.foreignerB2B?.adultEUR || 0}
+                                    {entry.creatorProfitMarginSnapshot
+                                      ? ` · هامش الربح: ${formatExternalProfitMarginLabel(entry.creatorProfitMarginSnapshot)}`
+                                      : ''}
                                   </span>
                                   <span>{entry.recordedAt.split('T')[0]}</span>
                                 </div>
@@ -3897,7 +4960,9 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                                               prev.supplierCustody?.addedByCompanyName ||
                                               currentUser?.companyName,
                                             claimedUserId: res.user.id,
-                                            claimedAt: new Date().toISOString()
+                                            claimedAt: new Date().toISOString(),
+                                            creatorProfitMargin:
+                                              prev.supplierCustody?.creatorProfitMargin
                                           }
                                         }));
                                         setSubscribedResultNotice({
@@ -3951,12 +5016,22 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
                 <div className="pt-1 border-t border-slate-800/80">
                   <button
                     type="button"
-                    onClick={() => setShowAddOwnerBlock(!showAddOwnerBlock)}
-                    className="w-full py-1.5 bg-slate-900 hover:bg-slate-850 text-cyan-400 border border-dashed border-cyan-500/40 text-[11px] rounded-lg transition font-semibold flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+                    onClick={() => {
+                      if (onNavigateToAddSubscriberUser) {
+                        onNavigateToAddSubscriberUser();
+                      } else {
+                        setShowAddOwnerBlock(!showAddOwnerBlock);
+                      }
+                    }}
+                    className="w-full py-2 bg-slate-900 hover:bg-slate-800 text-cyan-400 border border-dashed border-cyan-500/40 hover:border-cyan-400 text-[11px] rounded-lg transition font-semibold flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
                   >
                     <UserPlus className="w-3.5 h-3.5" />
                     <span>
-                      {showAddOwnerBlock ? 'إخفاء نموذج الإضافة' : terms.ownerAddButtonLabel}
+                      {onNavigateToAddSubscriberUser
+                        ? '+ إضافة مالك جديد (صفحة إضافة مستخدم - مشتركين)'
+                        : showAddOwnerBlock
+                          ? 'إخفاء نموذج الإضافة'
+                          : terms.ownerAddButtonLabel}
                     </span>
                   </button>
                 </div>
@@ -4203,17 +5278,16 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
               className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-white focus:border-cyan-500"
             />
           </div>
-        </div>
+        </CollapsibleCreationBlock>
 
         {/* 4. قالب العرض (Theme Template) */}
-        {!hiddenSections.includes('themeTemplate') && (
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-            <div className="border-b border-slate-800 pb-2">
-              <h3 className="text-sm font-bold text-white flex items-center justify-between">
-                <span>Theme Template / قالب العرض</span>
-              </h3>
-            </div>
-
+        {editorMode === 'advanced' && !hiddenSections.includes('themeTemplate') && (
+          <CollapsibleCreationBlock
+            title="Theme Template / قالب العرض"
+            summary={themeTemplate || 'افتراضي'}
+            isOpen={openBlocks.themeTemplate}
+            onToggle={() => toggleBlock('themeTemplate')}
+          >
             <div className="space-y-1.5">
               <select
                 value={themeTemplate}
@@ -4230,7 +5304,7 @@ export const CreationReferenceTwoColumnView: React.FC<CreationReferenceTwoColumn
             </div>
 
             <p className="text-[10px] text-slate-500 leading-normal">{terms.themeHelperText}</p>
-          </div>
+          </CollapsibleCreationBlock>
         )}
       </div>
 
